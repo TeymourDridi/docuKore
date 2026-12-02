@@ -1,5 +1,6 @@
 package com.docukore.cabinet.patient;
 
+import com.docukore.support.AuditFailureLogCapture;
 import com.docukore.support.OwnedTestDatabase;
 import com.docukore.support.SharedSpringBootTest;
 import com.docukore.support.TestFixtures;
@@ -519,16 +520,39 @@ class PatientCreationHttpIntegrationTest extends SharedSpringBootTest
         String audit = table(first, "audit_logs");
         jdbc.execute("ALTER TABLE " + audit
             + " ADD CONSTRAINT task951_reject_create CHECK (operation <> 'CREATE') NOT VALID");
+        Map<String, Object> request = patient("32 123 456");
+        String note = "Fictional confidential rejected patient note";
+        request.put("initialNote", note);
         try
         {
-            assertEquals(500, browser.post(patient("32 123 456")).statusCode());
-            assertEquals(before, rowCounts(first));
+            try (var capture = AuditFailureLogCapture.open())
+            {
+                HttpResponse<String> response = browser.post(request);
+                assertEquals(500, response.statusCode());
+                JsonNode error = JSON.readTree(response.body());
+                assertEquals(2, error.size());
+                assertEquals("UNAVAILABLE", error.get("code").asString());
+                assertEquals("Please try again later.", error.get("message").asString());
+                assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(""));
+                String requestId = response.headers().firstValue("X-Request-ID").orElseThrow();
+                assertEquals(requestId, UUID.fromString(requestId).toString());
+                capture.assertSafe("CONSTRAINT", requestId, first.schemaName(), first.cabinetId().toString(),
+                    owner.toString(), "task951_reject_create", "32 123 456", "+21632123456", note);
+                assertEquals(before, rowCounts(first));
+            }
         } finally
         {
             jdbc.execute("ALTER TABLE " + audit + " DROP CONSTRAINT task951_reject_create");
         }
-        assertEquals(201, browser.post(patient("32 123 456")).statusCode());
+        HttpResponse<String> recovered = browser.post(request);
+        assertEquals(201, recovered.statusCode());
+        UUID patientId = UUID.fromString(JSON.readTree(recovered.body()).get("id").asString());
         assertCreationCounts(before, first, 1);
+        assertAudit(first, patientId, owner);
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + audit
+            + " WHERE entity_id = ? AND user_role = 'OWNER' AND changed_fields IS NULL"
+            + " AND previous_values IS NULL AND new_values IS NULL AND user_agent IS NULL AND metadata IS NULL",
+            Integer.class, patientId));
     }
 
     @AfterAll
