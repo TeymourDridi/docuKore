@@ -1,0 +1,66 @@
+<section class="consultation-form-panel" aria-labelledby="consultation-create-title">
+  <h3 id="consultation-create-title">{{ i18n.text('consultationCreateTitle') }}</h3>
+  <p class="required-hint">{{ i18n.text('patientRequiredHint') }}</p>
+  <form
+    [formGroup]="form"
+    [attr.aria-busy]="saving() ? 'true' : null"
+    (ngSubmit)="submit(dateInput.validity.badInput)"
+    autocomplete="off"
+  >
+    @let dateError = fieldError('consultationDate');
+    <div class="field">
+      <label for="consultation-create-date">
+        {{ i18n.text('consultationDateLabel') }} <span aria-hidden="true">*</span>
+      </label>
+      <input
+        #dateInput
+        id="consultation-create-date"
+        type="datetime-local"
+        formControlName="consultationDate"
+        required
+        min="0001-01-01T00:00"
+        step="60"
+        [readOnly]="saving()"
+        [attr.aria-invalid]="dateError ? 'true' : null"
+        [attr.aria-describedby]="dateError ? 'consultation-create-date-error' : null"
+        (input)="clearFieldError('consultationDate')"
+      />
+      @if (dateError) {
+        <p class="field-error" id="consultation-create-date-error">{{ i18n.text(dateError) }}</p>
+      }
+    </div>
+    @let noteError = fieldError('note');
+    <div class="field">
+      <label for="consultation-create-note">{{ i18n.text('consultationNoteLabel') }}</label>
+      <textarea
+        id="consultation-create-note"
+        rows="4"
+        dir="auto"
+        formControlName="note"
+        [readOnly]="saving()"
+        [attr.aria-invalid]="noteError ? 'true' : null"
+        [attr.aria-describedby]="noteError ? 'consultation-create-note-error' : null"
+        (input)="clearFieldError('note')"
+      ></textarea>
+      @if (noteError) {
+        <p class="field-error" id="consultation-create-note-error">{{ i18n.text(noteError) }}</p>
+      }
+    </div>
+    @if (submitFailed()) {
+      <p class="submit-error" role="alert">{{ i18n.text('consultationCreateError') }}</p>
+    }
+    <div class="actions">
+      <button class="primary" type="submit" [disabled]="saving()">
+        {{ i18n.text(saving() ? 'consultationCreateSaving' : 'consultationCreateSubmit') }}
+      </button>
+      <button class="secondary" type="button" [disabled]="saving()" (click)="cancel()">
+        {{ i18n.text('patientCancel') }}
+      </button>
+    </div>
+  </form>
+  <div aria-live="polite" class="visually-hidden">
+    @if (saving()) {
+      {{ i18n.text('consultationCreateSaving') }}
+    }
+  </div>
+</section>

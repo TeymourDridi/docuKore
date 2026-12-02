@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import {
   CreatePatientRequest,
+  PatientDeletionImpact,
   PatientDetail,
   PatientId,
   PatientListQuery,
@@ -28,6 +29,18 @@ export class PatientApi {
 
   getPatient(patientId: PatientId): Observable<PatientDetail> {
     return this.http.get<PatientDetail>(`/api/patients/${patientId}`);
+  }
+
+  getDeletionImpact(patientId: PatientId): Observable<PatientDeletionImpact> {
+    return this.http.get<PatientDeletionImpact>(
+      `/api/patients/${encodeURIComponent(patientId)}/deletion-impact`
+    );
+  }
+
+  deletePatient(patientId: PatientId, confirmationToken: string): Observable<void> {
+    return this.http.delete<void>(`/api/patients/${encodeURIComponent(patientId)}`, {
+      headers: { 'X-Deletion-Confirmation': confirmationToken },
+    });
   }
 
   createPatient(request: CreatePatientRequest): Observable<PatientDetail> {

@@ -23,6 +23,17 @@ export interface PatientDetail extends PatientListItem {
   readonly initialNote: string | null;
 }
 
+export interface PatientDeletionImpact {
+  readonly consultations: number;
+  readonly allergies: number;
+  readonly conditions: number;
+  readonly medicalAlerts: number;
+  readonly confirmationToken: string;
+}
+
+/** Transient router info only; never saved to browser history or storage. */
+export const patientDeletedNavigation = Symbol('patientDeletedNavigation');
+
 /** Explicit directory page, independent of any Spring Page serialization. */
 export interface PatientPage {
   readonly content: readonly PatientListItem[];

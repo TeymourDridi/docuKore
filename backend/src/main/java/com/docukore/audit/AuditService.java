@@ -32,7 +32,8 @@ public class AuditService
             "PRINT", "SHARE");
     /** Fixed resource categories, never free-text clinical content. */
     private static final Set<String> ENTITY_TYPES = Set.of("patient", "consultation", "document", "prescription",
-            "appointment", "membership", "cabinet", "medical_record", "payment");
+            "appointment", "membership", "cabinet", "medical_record", "payment", "patient_allergy",
+            "patient_condition", "patient_medical_alert");
 
     /** Insert-only tenant persistence. */
     private final AuditEventRepository auditRepository;

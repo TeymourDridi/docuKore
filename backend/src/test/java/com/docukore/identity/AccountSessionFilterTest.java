@@ -205,7 +205,7 @@ class AccountSessionFilterTest
     private static AccountRepository.Account account(String status)
     {
         return new AccountRepository.Account(UUID.fromString(SENSITIVE[8]), SENSITIVE[0], SENSITIVE[1], SENSITIVE[2],
-                SENSITIVE[3], status, "local", Instant.EPOCH);
+                SENSITIVE[3], status, "local", Instant.EPOCH, false);
     }
 
     private void assertPrivateEvents()

@@ -95,7 +95,7 @@ class CabinetProvisioningAttemptTransactionTest
         Flyway.configure().dataSource(DATA_SOURCE).schemas(PLATFORM).defaultSchema(PLATFORM)
             .locations("classpath:db/migration/platform").createSchemas(false)
             .cleanDisabled(true).baselineOnMigrate(false).load().migrate();
-        assertEquals(12, JDBC.queryForObject("SELECT count(*) FROM " + QUOTED_PLATFORM
+        assertEquals(14, JDBC.queryForObject("SELECT count(*) FROM " + QUOTED_PLATFORM
             + ".flyway_schema_history WHERE success AND version IS NOT NULL", Integer.class));
         initializeFreshSequence();
         REPOSITORY = new CabinetRegistrationRepository(DATA_SOURCE, manager, PLATFORM);

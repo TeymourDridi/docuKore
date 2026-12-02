@@ -1,10 +1,12 @@
 import { Routes } from '@angular/router';
 import { accountGuard, signedOutGuard } from './auth/auth.guards';
+import { WorkspaceTeamAccess } from './layout/workspace-shell/workspace-team-access';
 
 export const routes: Routes = [
   {
     path: 'workspace',
     canActivate: [accountGuard],
+    providers: [WorkspaceTeamAccess],
     loadComponent: () =>
       import('./layout/workspace-shell/workspace-shell').then((m) => m.WorkspaceShell),
     loadChildren: () =>

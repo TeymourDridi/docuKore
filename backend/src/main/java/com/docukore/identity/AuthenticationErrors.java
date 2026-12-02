@@ -39,6 +39,11 @@ public class AuthenticationErrors
         write(response, 401, "AUTHENTICATION_FAILED", "Authentication failed.");
     }
 
+    static void emailNotVerified(HttpServletResponse response) throws IOException
+    {
+        write(response, 401, "EMAIL_NOT_VERIFIED", "Verify your email before signing in.");
+    }
+
     static void forbidden(HttpServletResponse response) throws IOException
     {
         write(response, 403, "ACCESS_DENIED", "Request denied.");

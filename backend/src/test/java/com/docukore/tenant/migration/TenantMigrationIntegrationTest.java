@@ -11,9 +11,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -65,20 +68,104 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void freshSchemasHaveSeventeenTablesAndIndependentTenVersionHistories()
+    void freshSchemasHaveTwentyTwoTablesAndIndependentFifteenVersionHistories()
     {
         String first = tenant("latest");
         String second = tenant("latest");
-        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"), history(first));
+        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"),
+            history(first));
         assertEquals(history(first), history(second));
-        assertEquals(17, jdbc.queryForObject(
+        assertEquals(22, jdbc.queryForObject(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = ? "
                 + "AND table_type = 'BASE TABLE' AND table_name <> 'flyway_schema_history_tenant'",
             Integer.class, first));
         assertEquals(0, jdbc.queryForObject(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = ? "
-                + "AND table_name = 'patients'",
+                + "AND table_name IN ('patients', 'consultations', 'patient_conditions')",
             Integer.class, platformSchema));
+    }
+
+    @Test
+    void freshTenantConsultationsStoreAnOptionalNoteAndExplicitTimestamps()
+    {
+        String schema = tenant("latest");
+        UUID patientId = patient(schema, "P001");
+        UUID id = consult(schema, patientId, null);
+
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".consultations"
+            + " WHERE id = ? AND patient_id = ? AND note IS NULL"
+            + " AND consultation_date = TIMESTAMPTZ '2025-01-02 09:00:00+00'"
+            + " AND created_at = TIMESTAMPTZ '2025-01-02 10:00:00+00'"
+            + " AND updated_at = TIMESTAMPTZ '2025-01-02 11:00:00+00'", Integer.class, id, patientId));
+        assertEquals(List.of("consultation_date", "created_at", "updated_at"), jdbc.queryForList(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = ? AND table_name = 'consultations'"
+                + " AND data_type = 'timestamp with time zone' ORDER BY column_name", String.class, schema));
+        assertEquals("text", jdbc.queryForObject(
+            "SELECT data_type FROM information_schema.columns WHERE table_schema = ? AND table_name = 'consultations'"
+                + " AND column_name = 'note'", String.class, schema));
+    }
+
+    @Test
+    void consultationForeignKeyRestrictsDeletionAndCannotReferenceAnotherTenant()
+    {
+        String schema = tenant("latest");
+        UUID otherTenantPatient = patient(tenant("latest"), "P001");
+        assertDatabaseError("23503", "consultations_patient_fk", () -> consult(schema, otherTenantPatient, null));
+
+        UUID patientId = patient(schema, "P001");
+        consult(schema, patientId, null);
+        assertDatabaseError("23001", "consultations_patient_fk",
+            () -> jdbc.update("DELETE FROM " + schema + ".patients WHERE id = ?", patientId));
+    }
+
+    @Test
+    void consultationsRequireTheirIdPatientAndTimestamps()
+    {
+        String schema = tenant("latest");
+        UUID patientId = patient(schema, "P001");
+        UUID id = consult(schema, patientId, null);
+
+        for (String column : List.of("id", "patient_id", "consultation_date", "created_at", "updated_at"))
+        {
+            var failure = databaseFailure(() -> jdbc.update(
+                "UPDATE " + schema + ".consultations SET " + column + " = NULL WHERE id = ?", id));
+            assertEquals("23502", failure.getSQLState(), column);
+            assertEquals(column, failure.getServerErrorMessage().getColumn());
+        }
+    }
+
+    @Test
+    void consultationsUseAUuidPrimaryKey()
+    {
+        String schema = tenant("latest");
+        assertEquals(List.of("id"), jdbc.queryForList(
+            "SELECT y.column_name FROM information_schema.table_constraints c"
+                + " JOIN information_schema.key_column_usage y USING (table_schema, table_name, constraint_name)"
+                + " WHERE c.table_schema = ? AND c.table_name = 'consultations' AND c.constraint_type = 'PRIMARY KEY'",
+            String.class, schema));
+        assertEquals(List.of("id", "patient_id"), jdbc.queryForList(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = ? AND table_name = 'consultations'"
+                + " AND data_type = 'uuid' ORDER BY column_name", String.class, schema));
+    }
+
+    @Test
+    void consultationHistoryIndexSortsByPatientThenMostRecentWithIdTieBreaker()
+    {
+        String schema = tenant("latest");
+        String definition = jdbc.queryForObject("SELECT indexdef FROM pg_catalog.pg_indexes"
+            + " WHERE schemaname = ? AND tablename = 'consultations' AND indexname = ?",
+            String.class, schema, "idx_consultations_patient_history");
+        assertTrue(definition.endsWith(" USING btree (patient_id, consultation_date DESC, id DESC)"), definition);
+    }
+
+    private UUID consult(String schema, UUID patientId, String note)
+    {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + schema + ".consultations"
+            + " (id, patient_id, consultation_date, note, created_at, updated_at)"
+            + " VALUES (?, ?, TIMESTAMPTZ '2025-01-02 10:00:00+01', ?,"
+            + " TIMESTAMPTZ '2025-01-02 11:00:00+01', TIMESTAMPTZ '2025-01-02 12:00:00+01')", id, patientId, note);
+        return id;
     }
 
     @Test
@@ -307,14 +394,14 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void upgradingSixVersionsPreservesExistingRowsAndOriginalInput()
+    void upgradingFromV6PreservesExistingRowsAndOriginalInput()
     {
         String schema = tenant("6");
         UUID id = patient(schema, "P001");
         contact(schema, id, "PHONE", PHONE, true);
         assertEquals(List.of("1", "2", "3", "4", "5", "6"), history(schema));
         tenantFlyway(schema, "latest").migrate();
-        assertEquals(10, history(schema).size());
+        assertEquals(15, history(schema).size());
         assertEquals(1, jdbc.queryForObject(
             "SELECT count(*) FROM " + schema + ".patients WHERE id = ?",
             Integer.class, id));
@@ -332,7 +419,7 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         List<String> originalHistory = history(schema);
         tenantFlyway(schema, "latest").migrate();
         assertEquals(originalHistory, history(schema).subList(0, 8));
-        assertEquals("10", history(schema).getLast());
+        assertEquals("15", history(schema).getLast());
         assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".patients", Integer.class));
         assertEquals("PAT-000042", jdbc.queryForObject(
             "SELECT patient_number FROM " + schema + ".patients WHERE id = ?", String.class, id));
@@ -361,13 +448,307 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         var applied = jdbc.queryForList("SELECT * FROM " + schema
             + ".flyway_schema_history_tenant ORDER BY installed_rank");
 
-        assertEquals(1, tenantFlyway(schema, "latest").migrate().migrationsExecuted);
+        assertEquals(1, tenantFlyway(schema, "10").migrate().migrationsExecuted);
 
         assertEquals(patients, jdbc.queryForList("SELECT * FROM " + schema + ".patients ORDER BY id"));
         assertEquals(contacts, jdbc.queryForList("SELECT * FROM " + schema + ".patient_contacts ORDER BY id"));
         assertEquals(applied, jdbc.queryForList("SELECT * FROM " + schema
             + ".flyway_schema_history_tenant WHERE version::integer <= 9 ORDER BY installed_rank"));
         assertEquals("10", history(schema).getLast());
+    }
+
+    @Test
+    void consultationUpgradePreservesV10PatientsContactsAndAppliedHistory()
+    {
+        String schema = tenant("10");
+        UUID patientId = patient(schema, "PAT-000042", 1988, 2, null, "YEAR_MONTH");
+        contact(schema, patientId, "PHONE", PHONE, true);
+        jdbc.update("UPDATE " + schema + ".patients SET initial_note = ? WHERE id = ?",
+            "Fictional pre-consultation note.", patientId);
+        var patients = jdbc.queryForList("SELECT * FROM " + schema + ".patients ORDER BY id");
+        var contacts = jdbc.queryForList("SELECT * FROM " + schema + ".patient_contacts ORDER BY id");
+        var applied = jdbc.queryForList("SELECT * FROM " + schema
+            + ".flyway_schema_history_tenant ORDER BY installed_rank");
+
+        assertEquals(1, tenantFlyway(schema, "11").migrate().migrationsExecuted);
+
+        assertEquals(patients, jdbc.queryForList("SELECT * FROM " + schema + ".patients ORDER BY id"));
+        assertEquals(contacts, jdbc.queryForList("SELECT * FROM " + schema + ".patient_contacts ORDER BY id"));
+        assertEquals(applied, jdbc.queryForList("SELECT * FROM " + schema
+            + ".flyway_schema_history_tenant WHERE version::integer <= 10 ORDER BY installed_rank"));
+        assertEquals("11", history(schema).getLast());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".consultations", Integer.class));
+        UUID id = consult(schema, patientId, "Fictional consultation note.");
+        assertEquals("Fictional consultation note.", jdbc.queryForObject("SELECT note FROM " + schema
+            + ".consultations WHERE id = ? AND patient_id = ?", String.class, id, patientId));
+    }
+
+    @Test
+    void consultationEditUpgradePreservesV11ConsultationsAndAppliedHistory()
+    {
+        String schema = tenant("11");
+        String consultations = schema + ".consultations";
+        String migrationHistory = schema + ".flyway_schema_history_tenant";
+        UUID patientId = patient(schema, "P001");
+        consult(schema, patientId, "Fictional persisted consultation note.");
+        consult(schema, patientId, null);
+        var rows = jdbc.queryForList("SELECT * FROM " + consultations + " ORDER BY id");
+        var applied = jdbc.queryForList("SELECT * FROM " + migrationHistory + " ORDER BY installed_rank");
+        String updatePrivilege = "SELECT pg_catalog.has_any_column_privilege('docukore_app', ?, 'UPDATE')";
+        assertFalse(jdbc.queryForObject(updatePrivilege, Boolean.class, consultations));
+
+        assertEquals(1, tenantFlyway(schema, "12").migrate().migrationsExecuted);
+
+        assertEquals(rows, jdbc.queryForList("SELECT * FROM " + consultations + " ORDER BY id"));
+        assertEquals(applied, jdbc.queryForList("SELECT * FROM " + migrationHistory
+            + " WHERE version::integer <= 11 ORDER BY installed_rank"));
+        assertEquals("12", history(schema).getLast());
+        assertTrue(jdbc.queryForObject(updatePrivilege, Boolean.class, consultations));
+    }
+
+    @Test
+    void allergyUpgradeBackfillsV12RowsWithoutChangingExistingClinicalDataOrHistory()
+    {
+        String schema = tenant("12");
+        UUID patientId = patient(schema, "P001");
+        consult(schema, patientId, "Fictional consultation before allergy update.");
+
+        String allergies = schema + ".patient_allergies";
+        String alerts = schema + ".patient_medical_alerts";
+        String insertAllergy = "INSERT INTO " + allergies
+            + " (id, patient_id, allergen_type, allergen_name, reaction_severity, is_active, created_at)"
+            + " VALUES (?, ?, 'OTHER', 'Fictional allergen', 'UNKNOWN', false, TIMESTAMPTZ '2025-01-03 11:00:00+01')";
+        UUID allergyId = UUID.randomUUID();
+        jdbc.update(insertAllergy, allergyId, patientId);
+        jdbc.update("INSERT INTO " + alerts
+            + " (id, patient_id, alert_type, alert_description, severity, effective_from, created_at, created_by)"
+            + " VALUES (?, ?, 'PRECAUTION', 'Fictional medical alert', 'WARNING',"
+            + " TIMESTAMPTZ '2025-01-05 10:00:00+00', TIMESTAMPTZ '2025-01-04 23:00:00+00', ?)",
+            UUID.randomUUID(), patientId, UUID.randomUUID());
+
+        String patientRows = "SELECT * FROM " + schema + ".patients ORDER BY id";
+        String consultationRows = "SELECT * FROM " + schema + ".consultations ORDER BY id";
+        String alertRows = "SELECT * FROM " + alerts + " ORDER BY id";
+        String allergyRowsWithoutUpdatedAt = "SELECT (to_jsonb(a) - 'updated_at')::text FROM " + allergies
+            + " a ORDER BY id";
+        String migrationHistory = schema + ".flyway_schema_history_tenant";
+        var patients = jdbc.queryForList(patientRows);
+        var consultations = jdbc.queryForList(consultationRows);
+        var medicalAlerts = jdbc.queryForList(alertRows);
+        var originalAllergies = jdbc.queryForList(allergyRowsWithoutUpdatedAt, String.class);
+        var applied = jdbc.queryForList("SELECT * FROM " + migrationHistory + " ORDER BY installed_rank");
+
+        assertEquals(1, tenantFlyway(schema, "13").migrate().migrationsExecuted);
+
+        assertEquals(patients, jdbc.queryForList(patientRows));
+        assertEquals(consultations, jdbc.queryForList(consultationRows));
+        assertEquals(medicalAlerts, jdbc.queryForList(alertRows));
+        assertEquals(originalAllergies, jdbc.queryForList(allergyRowsWithoutUpdatedAt, String.class));
+        assertEquals(applied, jdbc.queryForList("SELECT * FROM " + migrationHistory
+            + " WHERE version::integer <= 12 ORDER BY installed_rank"));
+        assertEquals("13", history(schema).getLast());
+
+        assertAllergyUpdateTimestamp(schema, allergies, allergyId);
+        assertEquals(Boolean.TRUE, jdbc.queryForObject(insertAllergy + " RETURNING updated_at = CURRENT_TIMESTAMP",
+            Boolean.class, UUID.randomUUID(), patientId));
+    }
+
+    @Test
+    void deletionUpgradePreservesV13DataAndHistoryAndFingerprintsEveryPatientOwnedTable()
+    {
+        String schema = tenant("13");
+        UUID patientId = patient(schema, "P001");
+        UUID otherPatient = patient(schema, "P002");
+        seedDeletionImpactRows(schema, patientId);
+        String migrationHistory = schema + ".flyway_schema_history_tenant";
+        var applied = jdbc.queryForList("SELECT * FROM " + migrationHistory + " ORDER BY installed_rank");
+        Map<String, String> changes = Map.ofEntries(
+            Map.entry("patients", "initial_note = ''"),
+            Map.entry("patient_names", "notes = 'Fictional revised former name note'"),
+            Map.entry("patient_identifiers", "validation_status = 'VERIFIED'"),
+            Map.entry("patient_administrative_identity", "pronouns = 'Fictional pronouns'"),
+            Map.entry("patient_contacts", "value = 'Fictional revised original number'"),
+            Map.entry("patient_addresses", "street_address_line_2 = 'Fictional revised address'"),
+            Map.entry("patient_emergency_contacts", "notes = 'Fictional revised contact note'"),
+            Map.entry("consultations", "note = 'Fictional revised consultation'"),
+            Map.entry("patient_allergies", "notes = 'Fictional revised allergy note'"),
+            Map.entry("patient_conditions", "note = 'Fictional revised condition note'"),
+            Map.entry("patient_medical_alerts", "severity = 'CRITICAL'"));
+        var originalRows = changes.keySet().stream()
+            .collect(java.util.stream.Collectors.toMap(name -> name,
+                name -> jdbc.queryForList("SELECT * FROM " + schema + "." + name + " ORDER BY id")));
+
+        assertEquals(1, tenantFlyway(schema, "14").migrate().migrationsExecuted);
+        assertEquals(applied, jdbc.queryForList("SELECT * FROM " + migrationHistory
+            + " WHERE version::integer <= 13 ORDER BY installed_rank"));
+        assertEquals("14", history(schema).getLast());
+        originalRows.forEach((name, rows) -> assertEquals(rows,
+            jdbc.queryForList("SELECT * FROM " + schema + "." + name + " ORDER BY id"), name));
+
+        String impact = "SELECT * FROM " + schema + ".patient_deletion_impact(?, ?)";
+        assertTrue(jdbc.queryForList(impact, CABINET, UUID.randomUUID()).isEmpty());
+        assertTrue(jdbc.queryForList(impact, UUID.randomUUID(), patientId).isEmpty());
+        assertImpactCounts(jdbc.queryForMap(impact, CABINET, otherPatient), 0L, 0L, 0L, 0L);
+        assertImpactCounts(jdbc.queryForMap(impact, CABINET, patientId), 2L, 1L, 1L, 1L);
+        byte[] fingerprint = impactFingerprint(impact, patientId);
+        assertEquals(32, fingerprint.length);
+        transactions.executeWithoutResult(status ->
+        {
+            jdbc.execute("SET LOCAL TIME ZONE 'Pacific/Auckland'");
+            jdbc.execute("SET LOCAL DateStyle TO 'ISO, DMY'");
+            assertArrayEquals(fingerprint, impactFingerprint(impact, patientId));
+        });
+        jdbc.update("UPDATE " + schema + ".patients SET initial_note = 'Unrelated fictional note' WHERE id = ?",
+            otherPatient);
+        assertArrayEquals(fingerprint, impactFingerprint(impact, patientId));
+        for (var change : changes.entrySet())
+        {
+            String name = change.getKey();
+            byte[] before = impactFingerprint(impact, patientId);
+            String key = "patients".equals(name) ? "id" : "patient_id";
+            assertEquals("consultations".equals(name) ? 2 : 1, jdbc.update(
+                "UPDATE " + schema + "." + name + " SET " + change.getValue() + " WHERE " + key + " = ?", patientId));
+            assertFalse(Arrays.equals(before, impactFingerprint(impact, patientId)), name);
+            assertImpactCounts(jdbc.queryForMap(impact, CABINET, patientId), 2L, 1L, 1L, 1L);
+        }
+    }
+
+    private void seedDeletionImpactRows(String schema, UUID patientId)
+    {
+        consult(schema, patientId, "Fictional first consultation");
+        consult(schema, patientId, "Fictional second consultation");
+        contact(schema, patientId, "PHONE", PHONE, false);
+        jdbc.update("INSERT INTO " + schema + ".patient_names"
+            + " (id, patient_id, name_type, given_name, family_name, is_current, created_at)"
+            + " VALUES (?, ?, 'FORMER', 'Fictional', 'Former', false, now())", UUID.randomUUID(), patientId);
+        jdbc.update("INSERT INTO " + schema + ".patient_identifiers"
+            + " (id, patient_id, identifier_type, identifier_value, created_at)"
+            + " VALUES (?, ?, 'OTHER', 'Fictional identifier', now())", UUID.randomUUID(), patientId);
+        jdbc.update("INSERT INTO " + schema + ".patient_administrative_identity (id, patient_id, updated_at)"
+            + " VALUES (?, ?, now())", UUID.randomUUID(), patientId);
+        jdbc.update("INSERT INTO " + schema + ".patient_addresses"
+            + " (id, patient_id, address_type, street_address_line_1, city, is_current, created_at)"
+            + " VALUES (?, ?, 'RESIDENTIAL', 'Fictional address', 'Fictional city', false, now())",
+            UUID.randomUUID(), patientId);
+        jdbc.update("INSERT INTO " + schema + ".patient_emergency_contacts"
+            + " (id, patient_id, relationship, full_name, created_at)"
+            + " VALUES (?, ?, 'OTHER', 'Fictional emergency contact', now())", UUID.randomUUID(), patientId);
+        jdbc.update("INSERT INTO " + schema + ".patient_allergies"
+            + " (id, patient_id, allergen_type, allergen_name, reaction_severity, is_active, created_at)"
+            + " VALUES (?, ?, 'OTHER', 'Fictional allergen', 'UNKNOWN', false, now())", UUID.randomUUID(), patientId);
+        jdbc.update("INSERT INTO " + schema + ".patient_conditions"
+            + " (id, patient_id, condition_name, is_active, created_at, created_by)"
+            + " VALUES (?, ?, 'Fictional condition', false, now(), ?)",
+            UUID.randomUUID(), patientId, UUID.randomUUID());
+        jdbc.update("INSERT INTO " + schema + ".patient_medical_alerts"
+            + " (id, patient_id, alert_type, alert_description, severity, is_active, effective_from, created_at,"
+            + " created_by) VALUES (?, ?, 'PRECAUTION', 'Fictional alert', 'WARNING', false, now(), now(), ?)",
+            UUID.randomUUID(), patientId, UUID.randomUUID());
+    }
+
+    private static void assertImpactCounts(Map<String, Object> impact, long consultations, long allergies,
+        long conditions, long medicalAlerts)
+    {
+        assertEquals(consultations, impact.get("consultations"));
+        assertEquals(allergies, impact.get("allergies"));
+        assertEquals(conditions, impact.get("conditions"));
+        assertEquals(medicalAlerts, impact.get("medical_alerts"));
+    }
+
+    private byte[] impactFingerprint(String query, UUID patientId)
+    {
+        return (byte[]) jdbc.queryForMap(query, CABINET, patientId).get("fingerprint");
+    }
+
+    private void assertAllergyUpdateTimestamp(String schema, String allergies, UUID id)
+    {
+        assertEquals(Boolean.TRUE, jdbc.queryForObject(
+            "SELECT updated_at = created_at FROM " + allergies + " WHERE id = ?", Boolean.class, id));
+        assertEquals("timestamp with time zone", jdbc.queryForObject(
+            "SELECT data_type FROM information_schema.columns WHERE table_schema = ?"
+                + " AND table_name = 'patient_allergies' AND column_name = 'updated_at'", String.class, schema));
+        var failure = databaseFailure(() -> jdbc.update("UPDATE " + allergies + " SET updated_at = NULL WHERE id = ?",
+            id));
+        assertEquals("23502", failure.getSQLState());
+        assertEquals("updated_at", failure.getServerErrorMessage().getColumn());
+    }
+
+    @Test
+    void patientConditionsPersistWithAnOptionalNoteAndActiveAndTimestampDefaults()
+    {
+        String schema = tenant("latest");
+        String conditions = schema + ".patient_conditions";
+        UUID patientId = patient(schema, "P001");
+        UUID conditionId = UUID.randomUUID();
+        UUID creatorId = UUID.randomUUID();
+        String name = "C".repeat(255);
+
+        assertEquals(Boolean.TRUE, jdbc.queryForObject(insertCondition(conditions)
+            + " RETURNING is_active AND updated_at = CURRENT_TIMESTAMP AND note IS NULL",
+            Boolean.class, conditionId, patientId, name, creatorId));
+
+        String note = "N".repeat(500);
+        assertEquals(1, jdbc.update("UPDATE " + conditions + " SET note = ?, is_active = false WHERE id = ?",
+            note, conditionId));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + conditions
+            + " WHERE id = ? AND patient_id = ? AND condition_name = ? AND note = ? AND is_active = false"
+            + " AND created_at = TIMESTAMPTZ '2025-01-02 10:00:00+00' AND created_by = ?",
+            Integer.class, conditionId, patientId, name, note, creatorId));
+        assertEquals(List.of("created_at", "updated_at"), jdbc.queryForList(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = ?"
+                + " AND table_name = 'patient_conditions' AND data_type = 'timestamp with time zone'"
+                + " ORDER BY column_name", String.class, schema));
+        assertEquals(List.of("created_by", "id", "patient_id"), jdbc.queryForList(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = ?"
+                + " AND table_name = 'patient_conditions' AND data_type = 'uuid' ORDER BY column_name",
+            String.class, schema));
+        assertEquals(List.of("id"), jdbc.queryForList(
+            "SELECT y.column_name FROM information_schema.table_constraints c"
+                + " JOIN information_schema.key_column_usage y USING (table_schema, table_name, constraint_name)"
+                + " WHERE c.table_schema = ? AND c.table_name = 'patient_conditions'"
+                + " AND c.constraint_type = 'PRIMARY KEY'", String.class, schema));
+        assertTrue(jdbc.queryForList("SELECT indexdef FROM pg_catalog.pg_indexes"
+            + " WHERE schemaname = ? AND tablename = 'patient_conditions'", String.class, schema)
+            .stream().anyMatch(definition -> definition.endsWith(" USING btree (patient_id)")));
+    }
+
+    @Test
+    void patientConditionConstraintsProtectRequiredFieldsAndPatientOwnership()
+    {
+        String schema = tenant("latest");
+        String conditions = schema + ".patient_conditions";
+        String insert = insertCondition(conditions);
+        UUID patientId = patient(schema, "P001");
+        UUID otherTenantPatient = patient(tenant("latest"), "P001");
+        UUID conditionId = UUID.randomUUID();
+        UUID creatorId = UUID.randomUUID();
+        jdbc.update(insert, conditionId, patientId, "Fictional condition", creatorId);
+
+        assertEquals("23505", databaseFailure(() -> jdbc.update(
+            insert, conditionId, patientId, "Duplicate condition ID", creatorId)).getSQLState());
+        assertEquals("23503", databaseFailure(() -> jdbc.update(
+            insert, UUID.randomUUID(), otherTenantPatient, "Fictional condition", creatorId)).getSQLState());
+        assertEquals("23001", databaseFailure(() -> jdbc.update(
+            "DELETE FROM " + schema + ".patients WHERE id = ?", patientId)).getSQLState());
+        assertEquals("22001", databaseFailure(() -> jdbc.update(
+            "UPDATE " + conditions + " SET condition_name = ? WHERE id = ?", "C".repeat(256), conditionId))
+            .getSQLState());
+        assertEquals("22001", databaseFailure(() -> jdbc.update(
+            "UPDATE " + conditions + " SET note = ? WHERE id = ?", "N".repeat(501), conditionId)).getSQLState());
+        for (String column : List.of("id", "patient_id", "condition_name", "is_active", "created_at", "updated_at",
+            "created_by"))
+        {
+            var failure = databaseFailure(() -> jdbc.update(
+                "UPDATE " + conditions + " SET " + column + " = NULL WHERE id = ?", conditionId));
+            assertEquals("23502", failure.getSQLState(), column);
+            assertEquals(column, failure.getServerErrorMessage().getColumn());
+        }
+    }
+
+    private String insertCondition(String conditions)
+    {
+        return "INSERT INTO " + conditions + " (id, patient_id, condition_name, created_at, created_by)"
+            + " VALUES (?, ?, ?, TIMESTAMPTZ '2025-01-02 11:00:00+01', ?)";
     }
 
     @ParameterizedTest

@@ -1,0 +1,64 @@
+@if (canDeleteRecords() && (visible().length || loading() || error() || succeeded())) {
+  <section class="alerts" aria-labelledby="stored-alerts-title">
+    <h2 #alertsTitle id="stored-alerts-title" tabindex="-1">
+      {{ i18n.text('deletionAlertCount') }}
+    </h2>
+    @if (succeeded()) {
+      <p class="success" role="status">{{ i18n.text('deletionAlertSuccess') }}</p>
+    }
+    @if (loading()) {
+      <p role="status">{{ i18n.text('deletionAlertsLoading') }}</p>
+    }
+    @if (error(); as message) {
+      <p class="error" role="alert">{{ i18n.text(message) }}</p>
+      <button class="deletion-secondary" type="button" (click)="refresh()">
+        {{ i18n.text('retry') }}
+      </button>
+    }
+    @if (visible().length) {
+      <ul class="stored" role="list">
+        @for (alert of visible(); track alert.id) {
+          <li>
+            <div>
+              <p class="description" dir="auto">{{ alert.description }}</p>
+              <p class="metadata">
+                {{ i18n.text(alert.isActive ? 'medicalActive' : 'medicalInactive') }} ·
+                <time [attr.datetime]="alert.createdAt">{{ formatDate(alert.createdAt) }}</time>
+              </p>
+            </div>
+            <button
+              #trigger
+              class="danger-outline"
+              type="button"
+              [attr.aria-label]="
+                i18n.text('deletionAction') +
+                ': ' +
+                alert.description +
+                ' — ' +
+                formatDate(alert.createdAt)
+              "
+              (click)="openDeletion(alert, trigger)"
+            >
+              {{ i18n.text('deletionAction') }}
+            </button>
+          </li>
+        }
+      </ul>
+      @if (hasMore()) {
+        <button class="deletion-secondary show-more" type="button" (click)="showMore()">
+          {{ i18n.text('deletionAlertsMore') }}
+        </button>
+      }
+    }
+  </section>
+}
+
+@if (deletion(); as selected) {
+  @if (canDeleteRecords() && selected.patientId === patientId()) {
+    <app-record-deletion-dialog
+      [request]="selected.request"
+      (cancelled)="deletion.set(null)"
+      (deleted)="alertDeleted()"
+    />
+  }
+}

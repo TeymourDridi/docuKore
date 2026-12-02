@@ -1,6 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { vi } from 'vitest';
 import { LanguageService } from '../../../i18n/language.service';
 import { PatientList } from './patient-list';
@@ -41,7 +42,7 @@ describe('PatientList', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({
       imports: [PatientList],
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
     });
     TestBed.inject(LanguageService).select('en');
     http = TestBed.inject(HttpTestingController);
@@ -93,8 +94,31 @@ describe('PatientList', () => {
     expect(element.textContent).toContain('P-000123');
     expect(element.querySelector('tbody td:nth-child(2)')?.textContent).toBe('Fictional');
     expect(element.querySelector('tbody td:nth-child(3)')?.textContent).toBe('Patient');
-    expect(element.textContent).toContain('1988-02-29');
+    expect(element.querySelector('time')?.textContent?.trim()).toBe('February 29, 1988');
+    expect(element.querySelector('time')?.dateTime).toBe('1988-02-29');
+    expect(element.querySelector('tbody td:nth-child(4) bdi')?.getAttribute('dir')).toBe('ltr');
     expect(element.textContent).toContain('+21622345678');
+  });
+
+  it('localizes birth dates without changing the calendar day or refetching the directory', () => {
+    const fixture = createFixture();
+    loadFirstPage(fixture);
+    const language = TestBed.inject(LanguageService);
+
+    for (const locale of ['fr', 'ar'] as const) {
+      language.select(locale);
+      fixture.detectChanges();
+      const date: HTMLTimeElement = fixture.nativeElement.querySelector('tbody time');
+      expect(date.dateTime).toBe('1988-02-29');
+      expect(date.textContent?.trim()).toBe(
+        new Intl.DateTimeFormat(locale, {
+          dateStyle: 'long',
+          calendar: 'gregory',
+          timeZone: 'UTC',
+        }).format(new Date('1988-02-29'))
+      );
+      http.expectNone((candidate) => candidate.url === endpoint);
+    }
   });
 
   it('shows translated placeholders for nullable fields', () => {
@@ -273,7 +297,9 @@ describe('PatientList', () => {
     expect(fixture.nativeElement.querySelectorAll('tbody tr')).toHaveLength(1);
     expect(fixture.nativeElement.textContent).toContain('Page 2 of 2');
     expect(fixture.nativeElement.querySelector('[aria-label="Next page"]')?.disabled).toBe(true);
-    expect(fixture.nativeElement.querySelector('[aria-label="Previous page"]')?.disabled).toBe(false);
+    expect(fixture.nativeElement.querySelector('[aria-label="Previous page"]')?.disabled).toBe(
+      false
+    );
     expect(fixture.nativeElement.textContent).not.toContain('Fictional Patient');
     vi.useRealTimers();
   });
@@ -295,7 +321,9 @@ describe('PatientList', () => {
     expect(fixture.nativeElement.textContent).toContain('Amira');
     expect(fixture.nativeElement.textContent).toContain('Page 1 of 1');
     expect(fixture.nativeElement.querySelector('[aria-label="Next page"]')?.disabled).toBe(true);
-    expect(fixture.nativeElement.querySelector('[aria-label="Previous page"]')?.disabled).toBe(true);
+    expect(fixture.nativeElement.querySelector('[aria-label="Previous page"]')?.disabled).toBe(
+      true
+    );
     vi.useRealTimers();
   });
 

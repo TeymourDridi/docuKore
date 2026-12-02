@@ -1,0 +1,149 @@
+:host {
+  display: block;
+  margin-block-end: 1rem;
+}
+
+.consultation-form-panel {
+  padding: clamp(0.9rem, 2vw, 1.25rem);
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-surface-soft);
+}
+
+h3 {
+  margin: 0;
+  color: var(--dk-text);
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+
+.required-hint {
+  margin-block: 0.45rem 1rem;
+  color: var(--dk-muted);
+  font-size: 0.875rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.4rem;
+  max-inline-size: 40rem;
+  margin-block-end: 0.75rem;
+}
+
+label {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+input,
+textarea {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--dk-control-height);
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  font: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+input {
+  max-inline-size: 22rem;
+}
+
+textarea {
+  min-block-size: 6rem;
+  resize: vertical;
+}
+
+[aria-invalid='true'] {
+  border-color: var(--dk-danger);
+}
+
+.field-error,
+.submit-error {
+  margin: 0;
+  color: var(--dk-danger);
+  font-size: 0.875rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block-start: 1rem;
+  padding-block-start: 0.9rem;
+  border-block-start: 1px solid var(--dk-border);
+}
+
+.actions button {
+  min-block-size: var(--dk-control-height);
+  margin-block-start: 0;
+  font-size: 0.875rem;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.actions .primary {
+  border-color: var(--dk-accent);
+  background: var(--dk-accent);
+  color: var(--dk-surface);
+}
+
+.actions .secondary {
+  background: var(--dk-surface);
+  color: var(--dk-text);
+}
+
+.actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+:where(input, textarea, button):focus-visible {
+  outline: 2px solid var(--dk-accent);
+  outline-offset: 3px;
+}
+
+:is(input, textarea):not([readonly]):not(:disabled):not([aria-invalid='true']):hover {
+  border-color: var(--dk-accent);
+}
+
+:is(input, textarea):is([readonly], :disabled) {
+  background: var(--dk-surface-soft);
+}
+
+.actions .primary:not(:disabled):not([aria-disabled='true']):hover {
+  border-color: var(--dk-accent-hover);
+  background: var(--dk-accent-hover);
+}
+
+.actions .secondary:not(:disabled):hover {
+  border-color: var(--dk-accent);
+  background: var(--dk-accent-soft);
+  color: var(--dk-accent-hover);
+}
+
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .actions button {
+    flex: 1;
+  }
+}

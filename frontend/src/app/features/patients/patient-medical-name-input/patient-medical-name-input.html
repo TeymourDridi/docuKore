@@ -1,0 +1,53 @@
+<label [for]="inputId()">{{ label() }}</label>
+<div class="combobox">
+  @let names = options();
+  <input
+    #textbox
+    [id]="inputId()"
+    type="text"
+    [formControl]="control()"
+    [readOnly]="busy()"
+    autocomplete="off"
+    dir="auto"
+    spellcheck="false"
+    aria-required="true"
+    role="combobox"
+    aria-autocomplete="list"
+    [attr.aria-expanded]="names.length > 0"
+    [attr.aria-controls]="names.length ? listboxId() : null"
+    [attr.aria-activedescendant]="activeOptionId()"
+    [attr.aria-invalid]="error() ? 'true' : null"
+    [attr.aria-describedby]="error() ? errorId() : null"
+    (focus)="onFocus()"
+    (blur)="onBlur()"
+    (input)="onInput()"
+    (compositionstart)="onCompositionStart()"
+    (compositionend)="onCompositionEnd()"
+    (keydown)="onKeydown($event)"
+  />
+  @if (names.length) {
+    <ul class="suggestions" [id]="listboxId()" role="listbox" [attr.aria-label]="label()">
+      @for (name of names; track name; let index = $index) {
+        <li
+          #option
+          [id]="optionId(index)"
+          role="option"
+          [attr.aria-selected]="index === activeIndex()"
+          (pointerdown)="$event.preventDefault()"
+          (click)="chooseOption(name)"
+        >
+          <bdi>{{ name }}</bdi>
+        </li>
+      }
+    </ul>
+  }
+  @let status = statusKey();
+  <p class="lookup-status" [class.lookup-feedback]="status !== null" role="status">
+    @if (status) {
+      {{ i18n.text(status) }}
+    }
+  </p>
+</div>
+@if (error(); as validationError) {
+  <p class="field-error" [id]="errorId()">{{ validationError }}</p>
+}

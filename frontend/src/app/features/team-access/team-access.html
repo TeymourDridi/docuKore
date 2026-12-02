@@ -1,0 +1,181 @@
+<section class="team-panel" aria-labelledby="team-access-title">
+  <header class="team-heading">
+    <div>
+      <h1 #heading id="team-access-title" tabindex="-1">{{ i18n.text('teamAccessTitle') }}</h1>
+      @if (members()) {
+        <p>{{ i18n.text('teamAccessIntro') }}</p>
+      }
+    </div>
+    @if (members()) {
+      <button
+        class="permission-action"
+        type="button"
+        [attr.aria-disabled]="!!pending()"
+        (click)="reload()"
+      >
+        {{ i18n.text('teamAccessRefresh') }}
+      </button>
+    }
+  </header>
+
+  <div class="team-feedback" role="status" aria-atomic="true">
+    @if (pending(); as message) {
+      <p>{{ i18n.text(message) }}</p>
+    } @else if (saved()) {
+      <p class="success">{{ i18n.text('teamAccessSaved') }}</p>
+    }
+  </div>
+  @if (error(); as message) {
+    <p #alert class="error" role="alert" tabindex="-1">{{ i18n.text(message) }}</p>
+    @if (
+      !members() && message !== 'teamAccessOwnerOnly' && message !== 'teamAccessSessionExpired'
+    ) {
+      <button class="permission-action" type="button" (click)="reload()">
+        {{ i18n.text('teamAccessRetry') }}
+      </button>
+    }
+  }
+
+  @if (members(); as rows) {
+    @if (rows.length) {
+      <ul class="member-list" [attr.aria-busy]="!!pending()">
+        @for (member of rows; track member.membershipId) {
+          <li class="member-card" [attr.aria-labelledby]="'team-member-' + member.membershipId">
+            <header class="member-heading">
+              <h2 [id]="'team-member-' + member.membershipId" tabindex="-1">
+                <bdi>{{ member.fullName?.trim() || i18n.text('teamAccessUnnamedMember') }}</bdi>
+              </h2>
+              <span class="role-badge">{{
+                i18n.text(member.role === 'OWNER' ? 'teamAccessRoleOwner' : 'teamAccessRoleMember')
+              }}</span>
+              <p class="member-reference">
+                {{ i18n.text('teamAccessMemberReference') }}:
+                <bdi dir="ltr">{{ member.memberReference }}</bdi>
+              </p>
+            </header>
+            <div class="permission-grid">
+              <section
+                class="permission"
+                [attr.aria-labelledby]="'read-write-label-' + member.membershipId"
+              >
+                <h3 [id]="'read-write-label-' + member.membershipId">
+                  {{ i18n.text('teamAccessReadWritePermission') }}
+                </h3>
+                <dl>
+                  <div>
+                    <dt>{{ i18n.text('teamAccessAccessLevel') }}</dt>
+                    <dd>{{ i18n.text(accessLabel[member.effectiveAccess]) }}</dd>
+                  </div>
+                </dl>
+                @if (member.role === 'MEMBER') {
+                  @if (!member.readWriteManagementAvailable) {
+                    <p>{{ i18n.text('teamAccessReadWriteUnavailable') }}</p>
+                  } @else if (member.canGrantReadWrite || member.canRevokeReadWrite) {
+                    <button
+                      [id]="'read-write-' + member.membershipId"
+                      class="permission-action"
+                      [class.permission-action--grant]="member.canGrantReadWrite"
+                      type="button"
+                      [attr.aria-disabled]="!!pending()"
+                      (click)="update(member, 'read-write', member.canGrantReadWrite)"
+                    >
+                      {{
+                        i18n.text(
+                          member.canGrantReadWrite
+                            ? 'teamAccessGrantReadWrite'
+                            : 'teamAccessRevokeReadWrite'
+                        )
+                      }}
+                      <span class="visually-hidden"
+                        >:
+                        <bdi>{{
+                          member.fullName?.trim() || i18n.text('teamAccessUnnamedMember')
+                        }}</bdi>, <bdi dir="ltr">{{ member.memberReference }}</bdi></span
+                      >
+                    </button>
+                  }
+                }
+              </section>
+              <section
+                class="permission"
+                [attr.aria-labelledby]="'deletion-label-' + member.membershipId"
+              >
+                <h3 [id]="'deletion-label-' + member.membershipId">
+                  {{ i18n.text('teamAccessDeletionPermission') }}
+                </h3>
+                <dl>
+                  <div>
+                    <dt>{{ i18n.text('teamAccessEffectiveDeletion') }}</dt>
+                    <dd>
+                      {{
+                        i18n.text(
+                          member.canDeleteRecords
+                            ? 'teamAccessDeletionActive'
+                            : 'teamAccessDeletionIneffective'
+                        )
+                      }}
+                    </dd>
+                  </div>
+                  @if (member.role === 'MEMBER') {
+                    <div class="permission-stored-grant">
+                      <dt>{{ i18n.text('teamAccessDeletionGrant') }}</dt>
+                      <dd>
+                        {{
+                          i18n.text(
+                            member.deletionGranted
+                              ? 'teamAccessDeletionGranted'
+                              : 'teamAccessDeletionNotGranted'
+                          )
+                        }}
+                      </dd>
+                    </div>
+                  }
+                </dl>
+                @if (member.role === 'OWNER') {
+                  <p>{{ i18n.text('teamAccessDeletionOwnerInherent') }}</p>
+                } @else {
+                  @if (member.deletionGranted && !member.canDeleteRecords) {
+                    <p>{{ i18n.text('teamAccessDeletionStoredInactive') }}</p>
+                    @if (member.effectiveAccess !== 'READ_WRITE') {
+                      <p>{{ i18n.text('teamAccessDeletionStoredInactiveHelp') }}</p>
+                    }
+                  }
+                  @if (!member.deletionManagementAvailable) {
+                    <p>{{ i18n.text('teamAccessDeletionUnavailable') }}</p>
+                  } @else if (member.canGrantDeletion || member.canRevokeDeletion) {
+                    <button
+                      [id]="'deletion-' + member.membershipId"
+                      class="permission-action permission-action--deletion"
+                      [class.permission-action--grant]="member.canGrantDeletion"
+                      type="button"
+                      [attr.aria-disabled]="!!pending()"
+                      (click)="update(member, 'deletion', member.canGrantDeletion)"
+                    >
+                      {{
+                        i18n.text(
+                          member.canGrantDeletion
+                            ? 'teamAccessGrantDeletion'
+                            : 'teamAccessRevokeDeletion'
+                        )
+                      }}
+                      <span class="visually-hidden"
+                        >:
+                        <bdi>{{
+                          member.fullName?.trim() || i18n.text('teamAccessUnnamedMember')
+                        }}</bdi>, <bdi dir="ltr">{{ member.memberReference }}</bdi></span
+                      >
+                    </button>
+                  } @else if (!member.deletionGranted && member.effectiveAccess !== 'READ_WRITE') {
+                    <p>{{ i18n.text('teamAccessDeletionNeedsWrite') }}</p>
+                  }
+                }
+              </section>
+            </div>
+          </li>
+        }
+      </ul>
+    } @else {
+      <p>{{ i18n.text('teamAccessEmpty') }}</p>
+    }
+  }
+</section>

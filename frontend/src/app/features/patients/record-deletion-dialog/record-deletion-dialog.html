@@ -1,0 +1,60 @@
+<dialog
+  #dialog
+  [attr.aria-labelledby]="request().title + '-title'"
+  [attr.aria-describedby]="request().title + '-warning'"
+  (cancel)="onNativeCancel($event)"
+>
+  <h2 [id]="request().title + '-title'">{{ i18n.text(request().title) }}</h2>
+  <p class="record-label">
+    <bdi>{{ request().recordLabel }}</bdi>
+  </p>
+  <p [id]="request().title + '-warning'">{{ i18n.text('deletionWarning') }}</p>
+
+  @if (request().preview) {
+    <p>{{ i18n.text('deletionPatientScope') }}</p>
+    @if (notice(); as message) {
+      <p class="feedback" role="alert">{{ i18n.text(message) }}</p>
+    }
+    @if (impact(); as counts) {
+      <dl class="impact">
+        <dt>{{ i18n.text('deletionConsultationCount') }}</dt>
+        <dd>{{ formatCount(counts.consultations) }}</dd>
+        <dt>{{ i18n.text('medicalAllergiesTitle') }}</dt>
+        <dd>{{ formatCount(counts.allergies) }}</dd>
+        <dt>{{ i18n.text('medicalConditionsTitle') }}</dt>
+        <dd>{{ formatCount(counts.conditions) }}</dd>
+        <dt>{{ i18n.text('deletionAlertCount') }}</dt>
+        <dd>{{ formatCount(counts.medicalAlerts) }}</dd>
+      </dl>
+    } @else if (previewError(); as error) {
+      <p class="feedback" role="alert">{{ i18n.text(error) }}</p>
+      <button class="deletion-secondary" type="button" (click)="retryPreview()">
+        {{ i18n.text('retry') }}
+      </button>
+    } @else {
+      <p role="status">{{ i18n.text('deletionPreviewLoading') }}</p>
+    }
+  }
+
+  @if (writeError(); as error) {
+    <p #feedback class="feedback" role="alert" tabindex="-1">{{ i18n.text(error) }}</p>
+  }
+  @if (submitting()) {
+    <p role="status">{{ i18n.text('deletionSaving') }}</p>
+  }
+  <div class="deletion-actions">
+    <button
+      #cancelButton
+      class="deletion-secondary"
+      type="button"
+      autofocus
+      [attr.aria-disabled]="submitting()"
+      (click)="cancel()"
+    >
+      {{ i18n.text('medicalCancel') }}
+    </button>
+    <button class="danger" type="button" [disabled]="!canConfirm()" (click)="confirm()">
+      {{ i18n.text('deletionAction') }}
+    </button>
+  </div>
+</dialog>

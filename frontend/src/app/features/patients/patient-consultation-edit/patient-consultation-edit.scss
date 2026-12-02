@@ -1,0 +1,26 @@
+@use '../patient-consultation-create/patient-consultation-create';
+
+:host {
+  margin-block: 0.8rem 0;
+}
+
+.actions button[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+h4 {
+  margin: 0;
+  color: var(--dk-text);
+  font-size: 1.0625rem;
+  line-height: 1.4;
+}
+
+.unchanged {
+  margin-block: 0.65rem 0;
+  color: var(--dk-muted);
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--dk-radius);
+  background: var(--dk-accent-soft);
+  font-size: 0.875rem;
+}

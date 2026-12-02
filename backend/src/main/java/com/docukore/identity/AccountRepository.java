@@ -32,10 +32,15 @@ public class AccountRepository
     public Optional<Account> find(String username)
     {
         return jdbc.query("""
-            SELECT id, username, full_name, email, password_hash, account_status,
-                   deployment_mode, activated_at
-            FROM %s.users WHERE username_normalized = ?
-            """.formatted(schema), (rows, index) -> new Account(
+            SELECT u.id, u.username, u.full_name, u.email, u.password_hash, u.account_status,
+                   u.deployment_mode, u.activated_at,
+                   (u.deployment_mode = 'hosted' AND u.account_status = 'PENDING_ACTIVATION'
+                    AND u.activated_at IS NULL AND u.email_verified_at IS NULL
+                    AND u.email_normalized = u.username_normalized
+                    AND EXISTS (SELECT 1 FROM %s.initial_cabinet_registrations r
+                                WHERE r.account_id = u.id AND r.cabinet_id IS NULL)) AS pending_email_verification
+            FROM %s.users u WHERE u.username_normalized = ?
+            """.formatted(schema, schema), (rows, index) -> new Account(
                 rows.getObject("id", UUID.class),
                 rows.getString("username"),
                 rows.getString("full_name"),
@@ -44,7 +49,8 @@ public class AccountRepository
                 rows.getString("account_status"),
                 rows.getString("deployment_mode"),
                 rows.getTimestamp("activated_at") == null ? null
-                    : rows.getTimestamp("activated_at").toInstant()),
+                    : rows.getTimestamp("activated_at").toInstant(),
+                rows.getBoolean("pending_email_verification")),
             normalize(username)).stream().findFirst();
     }
 
@@ -93,7 +99,7 @@ public class AccountRepository
     }
 
     public record Account(UUID id, String username, String fullName, String email, String passwordHash,
-            String status, String mode, Instant activatedAt)
+            String status, String mode, Instant activatedAt, boolean pendingEmailVerification)
     {
 
         boolean loginAllowed(DeploymentProperties deployment)

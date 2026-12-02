@@ -1,0 +1,279 @@
+<div class="patient-directory-view">
+  <div class="page-heading">
+    <div class="title-with-date">
+      <h1>Patients</h1>
+      <span class="page-date-chip">
+        <app-prototype-icon name="calendar" /> {{ previewDate() }}
+      </span>
+    </div>
+
+    <div class="heading-actions">
+      <button
+        class="dk-button dk-button-primary"
+        type="button"
+        data-testid="add-patient"
+        (click)="addPatient.emit()"
+      >
+        <app-prototype-icon name="plus" /> Nouveau patient
+      </button>
+
+      <button
+        class="dk-button dk-button-secondary"
+        type="button"
+        (click)="openBulkImportModal()"
+      >
+        <app-prototype-icon name="upload" /> Importer des documents
+      </button>
+
+      <button
+        class="dk-button dk-button-secondary"
+        type="button"
+        (click)="openPreparationModal()"
+      >
+        <app-prototype-icon name="clipboard" /> Préparer consultation
+      </button>
+    </div>
+  </div>
+
+  <!-- COMPACT PATIENTS PREVUS AUJOURD'HUI (Illustratif de la journée) -->
+  <section class="today-appointments-section" aria-label="Patients prévus aujourd'hui">
+    <div class="today-heading">
+      <div class="today-title">
+        <app-prototype-icon name="calendar" />
+        <span>Patients prévus aujourd'hui ({{ todayAppointments().length }})</span>
+      </div>
+      <span class="today-badge">Planning indicatif de la journée</span>
+    </div>
+    <div class="today-list">
+      @for (apt of todayAppointments(); track apt.id) {
+        <button
+          type="button"
+          class="today-item"
+          (click)="openTodayPatient(apt)"
+          [attr.aria-label]="'Ouvrir dossier ' + apt.patientName"
+        >
+          <span class="apt-time">{{ apt.time }}</span>
+          <div class="apt-info">
+            <span class="apt-name">{{ apt.patientName }}</span>
+            <span class="apt-motif">{{ apt.motif }}</span>
+          </div>
+          <span class="apt-status-dot" [class]="apt.status" [title]="apt.status"></span>
+        </button>
+      }
+    </div>
+  </section>
+
+  <!-- SECRETARY PREPARATION BANNER -->
+  @if (preparedConsultations().length > 0) {
+    <div class="prep-queue-banner" role="region" aria-label="Consultations préparées par le secrétariat">
+      <div>
+        <div class="prep-badge-state">
+          <app-prototype-icon name="clock" />
+          <span>Préparée par le secrétariat — En attente du médecin ({{ preparedConsultations().length }})</span>
+        </div>
+        <p class="prep-queue-desc">
+          @for (prep of preparedConsultations(); track prep.id) {
+            <strong>{{ prep.patientName }}</strong> ({{ prep.motif }}) · préparé par {{ prep.preparedBy }} le {{ prep.preparedAt }}
+            @if (!$last) { <span> · </span> }
+          }
+        </p>
+      </div>
+      <div class="prep-queue-actions">
+        <button
+          type="button"
+          class="dk-button dk-button-primary dk-button-sm"
+          (click)="openPatientForPreparation(preparedConsultations()[0]!)"
+        >
+          <app-prototype-icon name="arrow-up-right" /> Ouvrir & Examiner
+        </button>
+      </div>
+    </div>
+  }
+
+  <!-- REVIEW QUEUE BANNER (DOCUMENTS OCR A VERIFIER / A ATTRIBUER) -->
+  @if (reviewQueue().length > 0) {
+    <div class="review-queue-banner" role="region" aria-label="Documents à vérifier ou attribuer">
+      <div>
+        <div class="review-badge-state">
+          <app-prototype-icon name="upload" />
+          <span>Documents à vérifier / à attribuer ({{ reviewQueue().length }})</span>
+        </div>
+        <p class="review-queue-desc">
+          Des fichiers numérisés par lot nécessitent une confirmation d'attribution ou une correction d'identité avant versement.
+        </p>
+      </div>
+      <div class="review-queue-actions">
+        <button
+          type="button"
+          class="dk-button dk-button-secondary dk-button-sm"
+          (click)="openBulkImportModal()"
+        >
+          <app-prototype-icon name="eye" /> Traiter la file OCR
+        </button>
+      </div>
+    </div>
+  }
+
+  <!-- MAIN PATIENTS DIRECTORY TABLE -->
+  <div class="directory-card">
+    <div class="toolbar">
+      <label class="search-field">
+        <span class="sr-only">Rechercher un patient</span>
+        <app-prototype-icon name="search" />
+        <input
+          type="search"
+          [value]="search()"
+          placeholder="Rechercher par nom, prénom ou téléphone..."
+          (input)="onSearchInput($event)"
+          aria-label="Rechercher un patient par nom ou téléphone"
+        />
+      </label>
+
+      <div class="toolbar-actions">
+        <label class="sort-field">
+          <app-prototype-icon name="sort" />
+          <span class="sr-only">Trier par</span>
+          <select
+            [value]="sortOption()"
+            (change)="onSortChange($event)"
+            aria-label="Ordre d'affichage des patients"
+          >
+            <option value="recent_consultation">Trier : Consultés récemment</option>
+            <option value="oldest_consultation">Trier : Non consultés depuis longtemps</option>
+            <option value="never_consulted">Trier : Jamais consultés</option>
+            <option value="recently_added">Trier : Récemment ajoutés au cabinet</option>
+          </select>
+        </label>
+      </div>
+    </div>
+
+    @if (patients().length === 0) {
+      <div class="empty-state">
+        <span class="empty-icon" aria-hidden="true"><app-prototype-icon name="patients" /></span>
+        <h2>Votre répertoire de patients est vide</h2>
+        <p>Commencez par créer le premier dossier médical de votre cabinet.</p>
+        <button class="dk-button dk-button-primary" type="button" (click)="addPatient.emit()">
+          <app-prototype-icon name="plus" /> Créer un premier patient
+        </button>
+      </div>
+    } @else if (filteredPatients().length > 0) {
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Liste des patients">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Patient</th>
+              <th scope="col">Téléphone</th>
+              <th scope="col">Date de naissance / Âge</th>
+              <th scope="col">Dernière consultation</th>
+              <th scope="col">Alertes médicales</th>
+              <th scope="col" class="open-cell">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (patient of filteredPatients(); track patient.id) {
+              <tr [attr.data-patient-id]="patient.id">
+                <th scope="row">
+                  <div class="patient-identity">
+                    <span class="avatar {{ patient.color }}" aria-hidden="true">
+                      {{ patient.firstName[0] }}{{ patient.familyName[0] }}
+                    </span>
+                    <div>
+                      <button
+                        class="patient-name"
+                        type="button"
+                        (click)="openPatient.emit(patient)"
+                        [attr.aria-label]="'Ouvrir le dossier de ' + patient.firstName + ' ' + patient.familyName"
+                      >
+                        {{ patient.firstName }} {{ patient.familyName }}
+                      </button>
+                      <span class="patient-id">{{ patient.id }}</span>
+                      @if (patient.paperDossier) {
+                        <span class="paper-ocr-tag" title="Dossier médical papier d'origine rattaché">
+                          <app-prototype-icon name="scan" /> Papier OCR
+                        </span>
+                      }
+                    </div>
+                  </div>
+                </th>
+                <td class="phone">{{ patient.phone }}</td>
+                <td>
+                  @if (patient.dateOfBirth) {
+                    <span>{{ patient.dateOfBirth | date: 'dd/MM/yyyy' }}</span>
+                    @if (calculateAge(patient.dateOfBirth); as age) {
+                      <span class="secondary-line">{{ age }} ans</span>
+                    }
+                  } @else {
+                    <span class="not-yet">Non renseignée</span>
+                  }
+                </td>
+                <td>
+                  @if (patient.lastConsultation) {
+                    <span class="consult-date-val">{{ patient.lastConsultation | date: 'dd/MM/yyyy' }}</span>
+                  } @else {
+                    <span class="not-yet">Aucune consultation</span>
+                  }
+                </td>
+                <td>
+                  @if (patient.alerts.length > 0) {
+                    <div class="table-alerts-list">
+                      @for (alert of patient.alerts; track alert.id) {
+                        <span class="alert-chip-mini" [class.critical]="alert.severity === 'critical'">
+                          {{ alert.label }}
+                        </span>
+                      }
+                    </div>
+                  } @else {
+                    <span class="not-yet">Aucune alerte</span>
+                  }
+                </td>
+                <td class="open-cell">
+                  <button
+                    class="dk-button dk-button-secondary dk-button-sm open-button"
+                    type="button"
+                    (click)="openPatient.emit(patient)"
+                  >
+                    Ouvrir dossier
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <div class="table-footer">
+        <p class="table-counts" role="status">
+          Affichage de <strong>{{ filteredPatients().length }}</strong> patient(s)
+        </p>
+      </div>
+    } @else {
+      <div class="empty-state">
+        <span class="empty-icon" aria-hidden="true"><app-prototype-icon name="search" /></span>
+        <h2>Aucun patient trouvé</h2>
+        <p>Aucun dossier ne correspond à votre recherche « {{ search() }} ».</p>
+        <button class="dk-button dk-button-secondary" type="button" (click)="resetFilters()">
+          Réinitialiser les filtres
+        </button>
+      </div>
+    }
+  </div>
+</div>
+
+<!-- BULK IMPORT DIALOG -->
+@if (bulkImportOpen()) {
+  <app-bulk-import-dialog
+    [patients]="patients()"
+    [initialQueue]="reviewQueue()"
+    (completed)="handleBulkImport($event)"
+    (closed)="bulkImportOpen.set(false)"
+  />
+}
+
+<!-- SECRETARY PREPARATION DIALOG -->
+@if (prepDialogOpen()) {
+  <app-secretary-preparation-dialog
+    [patients]="patients()"
+    (preparedSaved)="handlePreparationSaved($event)"
+    (closed)="prepDialogOpen.set(false)"
+  />
+}

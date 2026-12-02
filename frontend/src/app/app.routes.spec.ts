@@ -50,7 +50,7 @@ describe('Application shell routes', () => {
     expect(page?.querySelector('app-workspace-shell, app-workspace-prototype')).toBeNull();
   }
 
-  function expectPatientWorkspace(harness: RouterTestingHarness): void {
+  function expectPatientWorkspace(harness: RouterTestingHarness, probeTeam = true): void {
     const page = harness.routeNativeElement;
     expect(router.url).toBe('/workspace/patients');
     expect(page?.matches('app-workspace-shell')).toBe(true);
@@ -58,6 +58,17 @@ describe('Application shell routes', () => {
     expect(
       page?.querySelector('app-public-shell, app-workspace, app-workspace-prototype')
     ).toBeNull();
+    http.expectOne('/api/cabinet/deletion-capabilities').flush({
+      canDeleteRecords: false,
+      canManageDeletionPermission: false,
+    });
+    if (probeTeam) {
+      http
+        .expectOne({ method: 'GET', url: '/api/cabinet/team/members' })
+        .flush({ code: 'ACCESS_DENIED' }, { status: 403, statusText: 'Forbidden' });
+    } else {
+      http.expectNone('/api/cabinet/team/members');
+    }
     http
       .expectOne((request) => request.url === '/api/patients')
       .flush({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 });
@@ -206,6 +217,157 @@ describe('Application shell routes', () => {
     expect(harness.routeNativeElement?.querySelector('nav a')?.getAttribute('aria-current')).toBe(
       'page'
     );
+  });
+
+  it('opens a Team Access deep link after a single successful owner roster request', async () => {
+    const harness = await RouterTestingHarness.create();
+    const navigation = harness.navigateByUrl('/workspace/team-access');
+    await respond(doctor, false);
+    const roster = await vi.waitFor(() =>
+      http.expectOne({ method: 'GET', url: '/api/cabinet/team/members' })
+    );
+    roster.flush([]);
+    await navigation;
+    http.expectOne('/api/cabinet/deletion-capabilities').flush({
+      canDeleteRecords: false,
+      canManageDeletionPermission: false,
+    });
+    harness.detectChanges();
+    expect(router.url).toBe('/workspace/team-access');
+    const page = harness.routeNativeElement;
+    expect(page?.matches('app-workspace-shell')).toBe(true);
+    expect(page?.querySelector('app-team-access')).not.toBeNull();
+    expect(
+      page?.querySelector('nav a[href="/workspace/team-access"]')?.getAttribute('aria-current')
+    ).toBe('page');
+    http.expectNone('/api/cabinet/team/members');
+  });
+
+  it('redirects a non-owner Team Access deep link to Patients', async () => {
+    const harness = await RouterTestingHarness.create();
+    const navigation = harness.navigateByUrl('/workspace/team-access');
+    await respond(doctor, false);
+    const roster = await vi.waitFor(() =>
+      http.expectOne({ method: 'GET', url: '/api/cabinet/team/members' })
+    );
+    roster.flush({ code: 'ACCESS_DENIED' }, { status: 403, statusText: 'Forbidden' });
+    await respond(doctor, false);
+    await navigation;
+    expectPatientWorkspace(harness, false);
+    expect(harness.routeNativeElement?.querySelector('app-team-access')).toBeNull();
+    expect(
+      harness.routeNativeElement?.querySelector('a[href="/workspace/team-access"]')
+    ).toBeNull();
+  });
+
+  it('shows loading during Team Access navigation and permits retrying a temporary roster failure', async () => {
+    const harness = await RouterTestingHarness.create();
+    const workspace = harness.navigateByUrl('/workspace/patients');
+    await respond(doctor, false);
+    await workspace;
+    expectPatientWorkspace(harness);
+
+    const navigation = harness.navigateByUrl('/workspace/team-access');
+    const roster = await vi.waitFor(() =>
+      http.expectOne({ method: 'GET', url: '/api/cabinet/team/members' })
+    );
+    harness.detectChanges();
+    const status = () =>
+      harness.routeNativeElement?.querySelector('main > [role="status"]')?.textContent?.trim();
+    expect(status()).toBeTruthy();
+    roster.flush({ code: 'UNAVAILABLE' }, { status: 503, statusText: 'Unavailable' });
+    await navigation;
+    expect(router.url).toBe('/workspace/team-access');
+    const team = harness.routeNativeElement?.querySelector('app-team-access');
+    expect(team?.querySelector('[role="alert"]')).not.toBeNull();
+    http.expectNone('/api/cabinet/team/members');
+
+    team?.querySelector('button')?.click();
+    http.expectOne({ method: 'GET', url: '/api/cabinet/team/members' }).flush([]);
+    harness.detectChanges();
+    expect(
+      harness.routeNativeElement?.querySelector('nav a[href="/workspace/team-access"]')
+    ).not.toBeNull();
+    expect(team?.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('does not route the former standalone deletion-permissions URL to a workspace page', async () => {
+    const harness = await RouterTestingHarness.create();
+    await harness.navigateByUrl('/workspace/deletion-permissions');
+    expect(router.url).toBe('/');
+    expectPublicPage(harness, 'app-entry');
+    await respond(null, false);
+    await respond(null, false);
+    await harness.fixture.whenStable();
+    expect(router.url).toBe('/login');
+    http.expectNone('/api/cabinet/team/members');
+  });
+
+  it('does not request a team roster for a signed-out Team Access deep link', async () => {
+    const harness = await RouterTestingHarness.create();
+    const navigation = harness.navigateByUrl('/workspace/team-access');
+    await respond(null, false);
+    await respond(null, false);
+    await navigation;
+    expect(router.url).toBe('/login?expired=1');
+    expectPublicPage(harness, 'app-login');
+    http.expectNone('/api/cabinet/team/members');
+  });
+
+  it('opens an authorized patient record deep link inside the workspace shell', async () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const url = `/workspace/patients/${id}`;
+    const harness = await RouterTestingHarness.create();
+    const navigation = harness.navigateByUrl(url);
+    await respond(doctor, false);
+    await navigation;
+    expect(router.url).toBe(url);
+    expect(harness.routeNativeElement?.matches('app-workspace-shell')).toBe(true);
+    expect(harness.routeNativeElement?.querySelector('app-patient-detail')).not.toBeNull();
+    expect(harness.routeNativeElement?.querySelector('app-patient-list')).toBeNull();
+    http.expectOne('/api/cabinet/deletion-capabilities').flush({
+      canDeleteRecords: false,
+      canManageDeletionPermission: false,
+    });
+    http.expectOne('/api/cabinet/team/members').flush([]);
+    const request = http.expectOne(`/api/patients/${id}`);
+    expect(request.request.method).toBe('GET');
+    request.flush({
+      id,
+      patientNumber: 'P-000123',
+      firstName: 'Fictional',
+      familyName: 'Patient',
+      phone: null,
+      dateOfBirth: null,
+      initialNote: null,
+      createdAt: '2024-06-16T00:01:00Z',
+    });
+    harness.detectChanges();
+    expect(harness.routeNativeElement?.querySelector('app-patient-detail')?.textContent).toContain(
+      'P-000123'
+    );
+    http.expectOne({ method: 'GET', url: `/api/patients/${id}/allergies` }).flush([]);
+    http.expectOne({ method: 'GET', url: `/api/patients/${id}/conditions` }).flush([]);
+    const history = http.expectOne(`/api/patients/${id}/consultations?page=0&size=20`);
+    expect(history.request.method).toBe('GET');
+    history.flush({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 });
+    harness.detectChanges();
+    expect(
+      harness.routeNativeElement?.querySelector('app-patient-consultation-history')
+    ).not.toBeNull();
+  });
+
+  it('redirects signed-out patient record access without requesting a record', async () => {
+    const harness = await RouterTestingHarness.create();
+    const navigation = harness.navigateByUrl(
+      '/workspace/patients/11111111-1111-4111-8111-111111111111'
+    );
+    await respond(null, false);
+    await respond(null, false);
+    await navigation;
+    expect(router.url).toBe('/login?expired=1');
+    expectPublicPage(harness, 'app-login');
+    http.expectNone((request) => request.url.startsWith('/api/patients'));
   });
 
   it('redirects unauthorized direct patient-list access to expired-session login', async () => {

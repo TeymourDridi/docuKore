@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.AuthorizedCabinetAccess;
 import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
+import com.docukore.tenant.TenantDeletionReadiness;
 
 /**
  * Unit tests for AuthorizedCabinetAccessWithPermissions.
@@ -60,7 +61,7 @@ class AuthorizedCabinetAccessWithPermissionsTest
         authorizationService = mock(CabinetAuthorizationService.class);
         currentAccount = mock(CurrentAccount.class);
         service = new AuthorizedCabinetAccessWithPermissions(baseAccess, authorizationService,
-                currentAccount);
+            currentAccount, mock(TenantDeletionReadiness.class));
     }
 
     @Test

@@ -5,6 +5,7 @@ import { provideRouter, Router } from '@angular/router';
 import { AuthService } from '../../auth/auth.service';
 import { LanguageService } from '../../i18n/language.service';
 import { WorkspaceShell } from './workspace-shell';
+import { WorkspaceTeamAccess } from './workspace-team-access';
 
 describe('WorkspaceShell', () => {
   let http: HttpTestingController;
@@ -17,6 +18,7 @@ describe('WorkspaceShell', () => {
         provideRouter([{ path: 'login', children: [] }]),
         provideHttpClient(),
         provideHttpClientTesting(),
+        WorkspaceTeamAccess,
       ],
     });
     http = TestBed.inject(HttpTestingController);
@@ -41,9 +43,39 @@ describe('WorkspaceShell', () => {
     http.expectOne('/api/auth/setup').flush({ available: false, deploymentMode: 'LOCAL' });
   }
 
-  it('shows the restored account and only the real patient navigation link', async () => {
+  function respondCapabilities(canManageDeletionPermission = false): void {
+    http.expectOne({ method: 'GET', url: '/api/cabinet/deletion-capabilities' }).flush({
+      canDeleteRecords: canManageDeletionPermission,
+      canManageDeletionPermission,
+    });
+  }
+
+  function refuseTeamAccess(): void {
+    http
+      .expectOne({ method: 'GET', url: '/api/cabinet/team/members' })
+      .flush({ code: 'ACCESS_DENIED' }, { status: 403, statusText: 'Forbidden' });
+  }
+
+  it('shows Team & Access after the owner roster succeeds even when deletion is unavailable', async () => {
     restore();
     const fixture = TestBed.createComponent(WorkspaceShell);
+    fixture.detectChanges();
+    const view: HTMLElement = fixture.nativeElement;
+    const link = () => view.querySelector('a[href="/workspace/team-access"]');
+    respondCapabilities();
+    expect(link()).toBeNull();
+    http.expectOne({ method: 'GET', url: '/api/cabinet/team/members' }).flush([]);
+    await fixture.whenStable();
+    expect(link()?.textContent).toContain('Team & Access');
+    expect(view.querySelector('a[href="/workspace/deletion-permissions"]')).toBeNull();
+    http.expectNone('/api/cabinet/deletion-permissions');
+  });
+
+  it('shows only the patient link when the roster denies management access', async () => {
+    restore();
+    const fixture = TestBed.createComponent(WorkspaceShell);
+    respondCapabilities(true);
+    refuseTeamAccess();
     await fixture.whenStable();
     const element: HTMLElement = fixture.nativeElement;
     expect(element.querySelector('header')?.textContent).toContain('Fictional Doctor');
@@ -53,12 +85,38 @@ describe('WorkspaceShell', () => {
     expect(links[0].textContent).toContain('Patients');
     expect(element.querySelector('main router-outlet')).not.toBeNull();
     expect(element.querySelector('app-workspace-prototype')).toBeNull();
+    expect(element.querySelector('nav [role="alert"]')).toBeNull();
+    expect(element.querySelector('nav button')).toBeNull();
     http.expectNone((request) => request.url.startsWith('/api/patients'));
+  });
+
+  it('offers a deliberate roster retry after a transient ownership check failure', async () => {
+    restore();
+    const fixture = TestBed.createComponent(WorkspaceShell);
+    respondCapabilities();
+    http
+      .expectOne('/api/cabinet/team/members')
+      .flush({}, { status: 503, statusText: 'Unavailable' });
+    await fixture.whenStable();
+    const view: HTMLElement = fixture.nativeElement;
+    expect(view.querySelector('a[href="/workspace/team-access"]')).toBeNull();
+    expect(view.querySelector('nav [role="alert"]')?.textContent).toContain('Could not load');
+    const retry = view.querySelector<HTMLButtonElement>('nav button')!;
+    expect(retry).not.toBeNull();
+    retry.click();
+    retry.click();
+    http.expectOne({ method: 'GET', url: '/api/cabinet/team/members' }).flush([]);
+    await fixture.whenStable();
+    expect(view.querySelector('a[href="/workspace/team-access"]')).not.toBeNull();
+    expect(view.querySelector('nav [role="alert"]')).toBeNull();
+    http.expectNone((request) => request.method === 'PUT');
   });
 
   it('uses the actual username when the account has no full name', async () => {
     restore(null);
     const fixture = TestBed.createComponent(WorkspaceShell);
+    respondCapabilities();
+    refuseTeamAccess();
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('header').textContent).toContain('fictional.doctor');
   });
@@ -66,6 +124,8 @@ describe('WorkspaceShell', () => {
   it('changes workspace labels and document direction without losing the account', async () => {
     restore();
     const fixture = TestBed.createComponent(WorkspaceShell);
+    respondCapabilities();
+    refuseTeamAccess();
     await fixture.whenStable();
     const element: HTMLElement = fixture.nativeElement;
     const select = element.querySelector('select')!;
@@ -88,6 +148,8 @@ describe('WorkspaceShell', () => {
   it('disables duplicate logout, clears the account and navigates to login after CSRF refresh', async () => {
     restore();
     const fixture = TestBed.createComponent(WorkspaceShell);
+    respondCapabilities();
+    refuseTeamAccess();
     await fixture.whenStable();
     const button: HTMLButtonElement = fixture.nativeElement.querySelector('button.logout');
     button.click();
@@ -108,6 +170,8 @@ describe('WorkspaceShell', () => {
   it('shows a safe logout error and permits a deliberate retry', async () => {
     restore();
     const fixture = TestBed.createComponent(WorkspaceShell);
+    respondCapabilities();
+    refuseTeamAccess();
     await fixture.whenStable();
     const element: HTMLElement = fixture.nativeElement;
     const button = element.querySelector<HTMLButtonElement>('button.logout')!;

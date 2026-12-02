@@ -1,0 +1,133 @@
+<section id="patient-create-panel" class="create-panel" aria-labelledby="patient-create-title">
+  <h2 id="patient-create-title">{{ i18n.text('patientCreateTitle') }}</h2>
+  <p class="required-hint">{{ i18n.text('patientRequiredHint') }}</p>
+  <form
+    [formGroup]="form"
+    [attr.aria-busy]="saving() ? 'true' : null"
+    (ngSubmit)="submit(birthDate.validity.badInput)"
+    autocomplete="off"
+  >
+    <div class="fields">
+      @let firstNameError = fieldError('firstName');
+      <div class="field">
+        <label for="patient-create-first-name"
+          >{{ i18n.text('patientFirstNameLabel') }} <span aria-hidden="true">*</span></label
+        >
+        <input
+          #firstName
+          id="patient-create-first-name"
+          type="text"
+          name="firstName"
+          dir="auto"
+          formControlName="firstName"
+          required
+          [readOnly]="saving()"
+          [attr.aria-invalid]="firstNameError ? 'true' : null"
+          [attr.aria-describedby]="firstNameError ? 'patient-create-first-name-error' : null"
+          (input)="clearFieldError('firstName')"
+        />
+        @if (firstNameError) {
+          <p class="field-error" id="patient-create-first-name-error">
+            {{ i18n.text(firstNameError) }}
+          </p>
+        }
+      </div>
+      @let familyNameError = fieldError('familyName');
+      <div class="field">
+        <label for="patient-create-family-name"
+          >{{ i18n.text('patientFamilyNameLabel') }} <span aria-hidden="true">*</span></label
+        >
+        <input
+          id="patient-create-family-name"
+          type="text"
+          name="familyName"
+          dir="auto"
+          formControlName="familyName"
+          required
+          [readOnly]="saving()"
+          [attr.aria-invalid]="familyNameError ? 'true' : null"
+          [attr.aria-describedby]="familyNameError ? 'patient-create-family-name-error' : null"
+          (input)="clearFieldError('familyName')"
+        />
+        @if (familyNameError) {
+          <p class="field-error" id="patient-create-family-name-error">
+            {{ i18n.text(familyNameError) }}
+          </p>
+        }
+      </div>
+      @let phoneError = fieldError('phone');
+      <div class="field">
+        <label for="patient-create-phone"
+          >{{ i18n.text('patientPhoneLabel') }} <span aria-hidden="true">*</span></label
+        >
+        <input
+          id="patient-create-phone"
+          type="tel"
+          dir="ltr"
+          name="phone"
+          formControlName="phone"
+          required
+          [readOnly]="saving()"
+          [attr.aria-invalid]="phoneError ? 'true' : null"
+          [attr.aria-describedby]="phoneError ? 'patient-create-phone-error' : null"
+          (input)="clearFieldError('phone')"
+        />
+        @if (phoneError) {
+          <p class="field-error" id="patient-create-phone-error">{{ i18n.text(phoneError) }}</p>
+        }
+      </div>
+      @let birthDateError = fieldError('dateOfBirth');
+      <div class="field">
+        <label for="patient-create-birth-date">{{ i18n.text('patientDateOfBirthLabel') }}</label>
+        <input
+          #birthDate
+          id="patient-create-birth-date"
+          type="date"
+          name="dateOfBirth"
+          formControlName="dateOfBirth"
+          min="0001-01-01"
+          [max]="today"
+          [readOnly]="saving()"
+          [attr.aria-invalid]="birthDateError ? 'true' : null"
+          [attr.aria-describedby]="birthDateError ? 'patient-create-birth-date-error' : null"
+          (input)="clearFieldError('dateOfBirth')"
+        />
+        @if (birthDateError) {
+          <p class="field-error" id="patient-create-birth-date-error">
+            {{ i18n.text(birthDateError) }}
+          </p>
+        }
+      </div>
+      @let noteError = fieldError('initialNote');
+      <div class="field note">
+        <label for="patient-create-note">{{ i18n.text('patientInitialNote') }}</label>
+        <textarea
+          id="patient-create-note"
+          dir="auto"
+          rows="3"
+          name="initialNote"
+          formControlName="initialNote"
+          [readOnly]="saving()"
+          [attr.aria-invalid]="noteError ? 'true' : null"
+          [attr.aria-describedby]="noteError ? 'patient-create-note-error' : null"
+          (input)="clearFieldError('initialNote')"
+        ></textarea>
+        @if (noteError) {
+          <p class="field-error" id="patient-create-note-error">{{ i18n.text(noteError) }}</p>
+        }
+      </div>
+    </div>
+
+    @if (submitError(); as error) {
+      <p class="submit-error" role="alert">{{ i18n.text(error) }}</p>
+    }
+    <div class="actions">
+      <button class="primary" type="submit" [disabled]="saving()">
+        {{ i18n.text(saving() ? 'patientCreating' : 'patientCreate') }}
+      </button>
+      <button class="secondary" type="button" [disabled]="saving()" (click)="cancel()">
+        {{ i18n.text('patientCancel') }}
+      </button>
+    </div>
+  </form>
+</section>

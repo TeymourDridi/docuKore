@@ -3,8 +3,10 @@ package com.docukore.identity;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.authentication.AccountStatusException;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -16,6 +18,7 @@ import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.session.web.http.DefaultCookieSerializer;
 
+import java.io.Serial;
 import java.time.Clock;
 import java.util.Map;
 
@@ -37,18 +40,24 @@ public class AuthenticationConfiguration
     }
 
     @Bean
-    UserDetailsService userDetailsService(AccountRepository accounts, DeploymentProperties deployment)
+    DaoAuthenticationProvider accountAuthenticationProvider(AccountRepository accounts, DeploymentProperties deployment,
+            PasswordEncoder passwords)
     {
-        return username ->
+        UserDetailsService users = username ->
         {
             var account = accounts.find(username)
                     .orElseThrow(() -> new UsernameNotFoundException("Authentication failed"));
+            if (!deployment.local() && account.pendingEmailVerification())
+            {
+                return new PendingVerificationUser(account);
+            }
             return User.withUsername(account.username())
                     .password(account.passwordHash())
                     .authorities("ACCOUNT")
                     .disabled(!account.loginAllowed(deployment))
                     .build();
         };
+        return new VerificationAwareAuthenticationProvider(users, passwords);
     }
 
     @Bean
@@ -64,16 +73,12 @@ public class AuthenticationConfiguration
     }
 
     @Bean
-    SecurityFilterChain authenticationSecurity(HttpSecurity http, UserDetailsService users,
-            PasswordEncoder passwords, AccountRepository accounts,
+    SecurityFilterChain authenticationSecurity(HttpSecurity http, AccountRepository accounts,
             DeploymentProperties deployment) throws Exception
     {
-        var provider = new DaoAuthenticationProvider(users);
-        provider.setPasswordEncoder(passwords);
         var csrf = CookieCsrfTokenRepository.withHttpOnlyFalse();
         csrf.setCookieCustomizer(cookie -> cookie.path("/").sameSite("Lax").secure(!deployment.local()));
-        http.authenticationProvider(provider)
-            .authorizeHttpRequests(access -> access
+        http.authorizeHttpRequests(access -> access
                 .requestMatchers(
                     "/api/auth/setup",
                     "/api/auth/signup",
@@ -103,7 +108,15 @@ public class AuthenticationConfiguration
                     response.getWriter().write("{\"authenticated\":true}");
                 })
                 .failureHandler((request, response, error) ->
-                    AuthenticationErrors.unauthenticated(response)))
+                {
+                    if (error instanceof EmailNotVerifiedException)
+                    {
+                        AuthenticationErrors.emailNotVerified(response);
+                    } else
+                    {
+                        AuthenticationErrors.unauthenticated(response);
+                    }
+                }))
             .logout(logout -> logout.logoutUrl("/api/auth/logout")
                 .invalidateHttpSession(true)
                 .clearAuthentication(true)
@@ -111,5 +124,55 @@ public class AuthenticationConfiguration
                     response.setStatus(204)))
             .addFilterBefore(new AccountSessionFilter(accounts, deployment), AuthorizationFilter.class);
         return http.build();
+    }
+
+    private static final class VerificationAwareAuthenticationProvider extends DaoAuthenticationProvider
+    {
+        VerificationAwareAuthenticationProvider(UserDetailsService users, PasswordEncoder passwords)
+        {
+            super(users);
+            setPasswordEncoder(passwords);
+            var preChecks = getPreAuthenticationChecks();
+            var postChecks = getPostAuthenticationChecks();
+            // Keep pending accounts disabled; reject them only after the password check.
+            setPreAuthenticationChecks(user ->
+            {
+                if (!(user instanceof PendingVerificationUser))
+                {
+                    preChecks.check(user);
+                }
+            });
+            setPostAuthenticationChecks(user ->
+            {
+                postChecks.check(user);
+                if (user instanceof PendingVerificationUser)
+                {
+                    throw new EmailNotVerifiedException();
+                }
+            });
+        }
+    }
+
+    private static final class PendingVerificationUser extends User
+    {
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        PendingVerificationUser(AccountRepository.Account account)
+        {
+            super(account.username(), account.passwordHash(), false, true, true, true,
+                AuthorityUtils.NO_AUTHORITIES);
+        }
+    }
+
+    private static final class EmailNotVerifiedException extends AccountStatusException
+    {
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        EmailNotVerifiedException()
+        {
+            super("Email verification required");
+        }
     }
 }

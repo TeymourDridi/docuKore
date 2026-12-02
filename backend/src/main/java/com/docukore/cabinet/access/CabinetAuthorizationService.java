@@ -107,6 +107,51 @@ public class CabinetAuthorizationService
     }
 
     /**
+     * Resolve the current cabinet without accepting a selection from the client.
+     * An absent cabinet and an ambiguous selection keep their existing distinct outcomes.
+     *
+     * @param userId the authenticated account
+     * @return the sole available cabinet
+     */
+    public UUID requireSoleAvailableCabinet(UUID userId)
+    {
+        var cabinets = membershipRepository.findAvailableCabinets(userId);
+        if (cabinets.isEmpty())
+        {
+            throw new AccessDeniedException("Cabinet access is denied");
+        }
+        if (cabinets.size() != 1)
+        {
+            throw new CabinetSelectionRequired();
+        }
+        return cabinets.getFirst();
+    }
+
+    /**
+     * Resolve deletion separately from ordinary read/write permissions and staff type.
+     *
+     * @param cabinetId the trusted cabinet
+     * @param userId the authenticated account
+     * @return deletion and delegation authority before checking tenant database readiness
+     */
+    public DeletionCapabilities deletionCapabilities(UUID cabinetId, UUID userId)
+    {
+        var membership = membershipRepository.findActiveMembership(cabinetId, userId);
+        if (membership.isEmpty())
+        {
+            return new DeletionCapabilities(false, false);
+        }
+        var member = membership.get();
+        if ("OWNER".equals(member.membershipRole()))
+        {
+            return new DeletionCapabilities(true, true);
+        }
+        boolean canDelete = "MEMBER".equals(member.membershipRole())
+            && permissionRepository.hasActiveDeletionPermissions(member.id());
+        return new DeletionCapabilities(canDelete, false);
+    }
+
+    /**
      * Check if a user is an OWNER of a cabinet.
      *
      * @param cabinetId the cabinet UUID
@@ -118,5 +163,20 @@ public class CabinetAuthorizationService
         return membershipRepository.findActiveMembership(cabinetId, userId)
             .map(m -> "OWNER".equals(m.membershipRole()))
             .orElse(false);
+    }
+
+    /**
+     * Deletion-specific authority in the sole available cabinet, subject to tenant database readiness.
+     *
+     * @param canDeleteRecords whether the actor may delete clinical records
+     * @param canManageDeletionPermission whether the actor may delegate deletion
+     */
+    public record DeletionCapabilities(boolean canDeleteRecords, boolean canManageDeletionPermission)
+    {
+    }
+
+    /** More than one available cabinet makes server-side resolution ambiguous. */
+    public static final class CabinetSelectionRequired extends RuntimeException
+    {
     }
 }

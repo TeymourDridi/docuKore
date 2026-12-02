@@ -184,7 +184,9 @@ describe('Doctor registration', () => {
     expect(page.querySelector('#registration-name-error')).not.toBeNull();
     expect(page.querySelector('#registration-cabinet-error')).not.toBeNull();
     expect(page.querySelector('#registration-password-error')).not.toBeNull();
-    expect(page.querySelector('#registration-confirmation-error')?.textContent).toContain('match');
+    expect(page.querySelector('#registration-confirmation-error')?.textContent?.trim()).toBe(
+      'Enter the same password again.'
+    );
     expect(
       page.querySelector('input[formControlName="password"]')?.getAttribute('aria-invalid')
     ).toBe('true');

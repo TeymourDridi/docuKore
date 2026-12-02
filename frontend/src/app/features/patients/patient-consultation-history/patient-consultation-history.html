@@ -1,0 +1,147 @@
+<section class="history" aria-labelledby="consultation-history-title">
+  <div class="history-heading">
+    <h2 #historyTitle id="consultation-history-title" tabindex="-1">
+      {{ i18n.text('consultationHistoryTitle') }}
+    </h2>
+    @if (formState().status !== 'creating') {
+      <button
+        #newConsultation
+        class="primary"
+        type="button"
+        [disabled]="editingId() !== null"
+        (click)="openCreation()"
+      >
+        {{ i18n.text('consultationNew') }}
+      </button>
+    }
+  </div>
+  <div aria-live="polite">
+    @if (formState().status === 'created') {
+      <p class="success">{{ i18n.text('consultationCreateSuccess') }}</p>
+    } @else if (formState().status === 'updated') {
+      <p class="success">{{ i18n.text('consultationEditSuccess') }}</p>
+    } @else if (formState().status === 'deleted') {
+      <p class="success">{{ i18n.text('deletionConsultationSuccess') }}</p>
+    }
+  </div>
+  @if (formState().status === 'creating') {
+    <app-patient-consultation-create
+      [patientId]="patientId()"
+      (cancelled)="closeCreation()"
+      (created)="consultationCreated($event)"
+    />
+  }
+  @let history = state();
+  <div aria-live="polite">
+    @if (history.status === 'loading') {
+      <p class="status">{{ i18n.text('consultationHistoryLoading') }}</p>
+    } @else if (history.status === 'ready') {
+      <p class="count">{{ formatCount(history.result.totalElements) }}</p>
+      @if (history.result.totalElements === 0) {
+        <p class="status">{{ i18n.text('consultationHistoryEmpty') }}</p>
+      } @else if (history.result.content.length === 0) {
+        <p class="status">{{ i18n.text('consultationPageEmpty') }}</p>
+      }
+    }
+  </div>
+  @if (history.status === 'error') {
+    <div class="error-state">
+      <p role="alert">{{ i18n.text('consultationHistoryError') }}</p>
+      <button class="secondary" type="button" (click)="retry()">
+        {{ i18n.text('retry') }}
+      </button>
+    </div>
+  } @else if (history.status === 'ready') {
+    @let page = history.result;
+    @if (page.content.length > 0) {
+      <ol class="consultations" role="list">
+        @for (consultation of page.content; track consultation.id) {
+          <li class="consultation">
+            @let date = formatDate(consultation.consultationDate);
+            <div class="consultation-heading">
+              <h3>
+                <time [attr.datetime]="consultation.consultationDate">{{ date }}</time>
+              </h3>
+              <div class="consultation-actions">
+                <button
+                  #editButton
+                  class="secondary"
+                  type="button"
+                  [disabled]="savingEdit() || formState().status === 'creating'"
+                  [attr.aria-controls]="
+                    editingId() === consultation.id ? 'consultation-edit' : null
+                  "
+                  [attr.aria-label]="i18n.text('consultationEditLabel').replace('{date}', date)"
+                  [attr.aria-expanded]="editingId() === consultation.id"
+                  (click)="openEdit(consultation)"
+                >
+                  {{ i18n.text('consultationEditAction') }}
+                </button>
+                @if (canDeleteRecords()) {
+                  <button
+                    #trigger
+                    class="danger-outline"
+                    type="button"
+                    [attr.aria-label]="i18n.text('deletionAction') + ': ' + date"
+                    [disabled]="editingId() !== null || formState().status === 'creating'"
+                    (click)="openDeletion(consultation, trigger)"
+                  >
+                    {{ i18n.text('deletionAction') }}
+                  </button>
+                }
+              </div>
+            </div>
+            @if (editingId() === consultation.id) {
+              <app-patient-consultation-edit
+                [consultation]="consultation"
+                (cancelled)="closeEdit(consultation, editButton)"
+                (saved)="consultationUpdated($event)"
+              />
+            } @else if (consultation.note !== null) {
+              <p class="note" dir="auto">{{ consultation.note }}</p>
+            } @else {
+              <p class="note note-unavailable">{{ i18n.text('consultationNoteUnavailable') }}</p>
+            }
+          </li>
+        }
+      </ol>
+    }
+    @if (page.totalElements > 0) {
+      <nav class="pagination" [attr.aria-label]="i18n.text('consultationPaginationLabel')">
+        @if (page.page < page.totalPages) {
+          <span class="page-summary">{{ formatPage(page.page, page.totalPages) }}</span>
+        }
+        <div class="page-controls">
+          <button
+            class="secondary"
+            type="button"
+            [disabled]="editingId() !== null || page.page <= 0"
+            (click)="previousPage()"
+          >
+            {{ i18n.text('patientPreviousPage') }}
+          </button>
+          <button
+            class="secondary"
+            type="button"
+            [disabled]="editingId() !== null || page.page + 1 >= page.totalPages"
+            (click)="nextPage()"
+          >
+            {{ i18n.text('patientNextPage') }}
+          </button>
+        </div>
+      </nav>
+    }
+  }
+</section>
+
+@if (canDeleteRecords()) {
+  @if (deletion(); as selected) {
+    @if (selected.patientId === patientId()) {
+      <app-record-deletion-dialog
+        [request]="selected.request"
+        (cancelled)="deletion.set(null)"
+        (deleted)="consultationDeleted()"
+      />
+    }
+  }
+}

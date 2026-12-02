@@ -40,12 +40,17 @@ public class AuthorizedCabinetAccessWithPermissions
     /** Resolves the authenticated account. */
     private final CurrentAccount currentAccount;
 
+    /** Fails closed when the cabinet schema does not support deletion. */
+    private final TenantDeletionReadiness deletionReadiness;
+
     public AuthorizedCabinetAccessWithPermissions(AuthorizedCabinetAccess baseAccess,
-            CabinetAuthorizationService authorizationService, CurrentAccount currentAccount)
+            CabinetAuthorizationService authorizationService, CurrentAccount currentAccount,
+            TenantDeletionReadiness deletionReadiness)
     {
         this.baseAccess = baseAccess;
         this.authorizationService = authorizationService;
         this.currentAccount = currentAccount;
+        this.deletionReadiness = deletionReadiness;
     }
 
     /**
@@ -105,5 +110,45 @@ public class AuthorizedCabinetAccessWithPermissions
     public <T> T executeWrite(UUID cabinetId, Supplier<T> operation)
     {
         return execute(cabinetId, Permission.READ_WRITE, operation);
+    }
+
+    /**
+     * Authorize deletion in the sole available cabinet, then check readiness under its trusted tenant context.
+     *
+     * @param cabinetId the cabinet resolved by the backend
+     * @param operation the authorized operation
+     * @param <T> the result type
+     * @return the operation's result
+     */
+    public <T> T executeDelete(UUID cabinetId, Supplier<T> operation)
+    {
+        requireDeletionAuthority(cabinetId);
+        return baseAccess.execute(cabinetId, () ->
+        {
+            deletionReadiness.requireReady();
+            return operation.get();
+        });
+    }
+
+    /**
+     * Recheck fresh deletion authority and schema readiness after locking the record in the existing tenant.
+     *
+     * @param cabinetId the cabinet resolved by the backend
+     */
+    public void requireDelete(UUID cabinetId)
+    {
+        TenantContext.requireMatches(cabinetId);
+        requireDeletionAuthority(cabinetId);
+        deletionReadiness.requireReady();
+    }
+
+    private void requireDeletionAuthority(UUID cabinetId)
+    {
+        UUID actor = currentAccount.requireId();
+        if (!authorizationService.requireSoleAvailableCabinet(actor).equals(cabinetId)
+                || !authorizationService.deletionCapabilities(cabinetId, actor).canDeleteRecords())
+        {
+            throw new AccessDeniedException("Record deletion is denied");
+        }
     }
 }

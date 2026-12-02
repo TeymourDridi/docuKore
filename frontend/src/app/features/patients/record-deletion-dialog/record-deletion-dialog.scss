@@ -1,0 +1,121 @@
+dialog {
+  inline-size: min(32rem, calc(100% - 2rem));
+  max-block-size: calc(100% - 2rem);
+  box-sizing: border-box;
+  padding: clamp(1.1rem, 4vw, 1.75rem);
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  box-shadow: var(--dk-shadow);
+  overflow-wrap: anywhere;
+}
+
+dialog::backdrop {
+  background: color-mix(in srgb, var(--dk-text) 50%, transparent);
+}
+
+h2 {
+  margin-block: 0 0.75rem;
+  font-size: 1.25rem;
+  line-height: 1.35;
+}
+
+p {
+  color: var(--dk-muted);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+
+.record-label {
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface-soft);
+  color: var(--dk-text);
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+
+.impact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.6rem 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface-soft);
+}
+
+.impact dt {
+  color: var(--dk-muted);
+  font-size: 0.875rem;
+}
+
+.impact dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.feedback {
+  padding: 0.7rem 0.85rem;
+  border-inline-start: 3px solid var(--dk-danger);
+  border-radius: var(--dk-radius);
+  background: var(--dk-danger-soft);
+  color: var(--dk-danger);
+}
+
+.deletion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-block-start: 1.25rem;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--dk-border);
+}
+
+.deletion-actions button {
+  min-block-size: var(--dk-control-height);
+  padding: 0.5rem 0.9rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.danger {
+  border: 1px solid var(--dk-danger);
+  border-radius: var(--dk-radius);
+  background: var(--dk-danger);
+  color: var(--dk-surface);
+  font-weight: 600;
+}
+
+.danger:not(:disabled):hover {
+  background: var(--dk-danger-soft);
+  color: var(--dk-danger);
+}
+
+.deletion-secondary:not(:disabled):not([aria-disabled='true']):hover {
+  border-color: var(--dk-accent);
+  background: var(--dk-accent-soft);
+  color: var(--dk-accent-hover);
+}
+
+button:disabled,
+button[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+:where(button, .feedback):focus-visible {
+  outline: 2px solid var(--dk-accent);
+  outline-offset: 3px;
+}
+
+@media (max-width: 600px) {
+  .deletion-actions button {
+    flex: 1 1 8rem;
+  }
+}

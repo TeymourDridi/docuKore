@@ -1,17 +1,24 @@
 :host {
   display: block;
-  width: min(100%, 460px);
+  width: min(100%, 480px);
 }
 
 .verification-card {
+  width: 100%;
   text-align: center;
+
+  h1 {
+    margin-block: 0 0.9rem;
+    overflow-wrap: anywhere;
+  }
 }
 
 .verification-state {
-  margin-top: 1.5rem;
+  margin-top: 1.75rem;
 
   .intro {
     margin-bottom: 0;
+    line-height: 1.75;
     overflow-wrap: anywhere;
   }
 }
@@ -19,29 +26,29 @@
 .state-emblem {
   display: grid;
   place-items: center;
-  width: 4.25rem;
-  height: 4.25rem;
-  margin: 0 auto 1.25rem;
-  border: 1px solid #cfe9e3;
+  width: 4.5rem;
+  height: 4.5rem;
+  margin: 0 auto 1.5rem;
+  border: 1px solid var(--dk-border);
   border-radius: 50%;
-  background: #eef8f5;
-  color: #087b77;
+  background: var(--dk-accent-soft);
+  color: var(--dk-accent);
 
   svg {
-    width: 2.2rem;
-    height: 2.2rem;
+    width: 2.15rem;
+    height: 2.15rem;
     fill: none;
     stroke: currentColor;
-    stroke-width: 1.8;
+    stroke-width: 1.65;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
 }
 
 [data-state='active'] .state-emblem {
-  background: #eaf6ee;
+  background: var(--dk-success-soft);
   border-color: #cde4d4;
-  color: #267346;
+  color: var(--dk-success);
 }
 
 [data-state='pending'] .state-emblem {
@@ -51,31 +58,32 @@
 }
 
 [data-state='invalid'] .state-emblem {
-  background: #fff1f0;
+  background: var(--dk-danger-soft);
   border-color: #efd3d0;
-  color: #8c2626;
+  color: var(--dk-danger);
 }
 
 [data-state='unavailable'] .state-emblem {
-  background: #f2f6f7;
-  border-color: #d8e3e5;
-  color: #506c71;
+  background: var(--dk-surface-soft);
+  border-color: var(--dk-border);
+  color: var(--dk-muted);
 }
 
 .spinner {
   width: 1.8rem;
   height: 1.8rem;
-  border: 3px solid #c1e2dd;
-  border-top-color: #087b77;
+  border: 2px solid var(--dk-border-strong);
+  border-top-color: var(--dk-accent);
   border-radius: 50%;
   animation: verification-spin 0.9s linear infinite;
 }
 
 .verification-progress {
-  margin: 1rem 0 0;
-  color: #087b77;
-  font-size: 0.9rem;
+  margin: 1.25rem 0 0;
+  color: var(--dk-accent);
+  font-size: 0.875rem;
   font-weight: 600;
+  line-height: 1.6;
 }
 
 .verification-actions {
@@ -86,6 +94,7 @@
 
   .primary {
     display: block;
+    margin-top: 1.75rem;
     text-decoration: none;
     text-align: center;
     white-space: normal;
@@ -94,14 +103,18 @@
 
 .registration-link {
   align-self: center;
-  margin-top: 1.25rem;
-  color: #087b77;
-  font-size: 0.9rem;
+  max-width: 100%;
+  margin-top: 1.75rem;
+  color: var(--dk-accent);
+  font-size: 0.875rem;
   font-weight: 600;
+  line-height: 1.6;
   text-underline-offset: 0.2em;
+  overflow-wrap: anywhere;
 
   &:hover {
-    color: #066660;
+    color: var(--dk-accent-hover);
+    text-decoration: underline;
   }
 
   .primary + & {
@@ -109,9 +122,28 @@
   }
 }
 
+.verification-card .card-footer {
+  margin-top: 1.75rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--dk-border);
+  line-height: 1.65;
+}
+
 @keyframes verification-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 420px) {
+  .verification-state {
+    margin-top: 1.25rem;
+  }
+
+  .state-emblem {
+    width: 4rem;
+    height: 4rem;
+    margin-bottom: 1.25rem;
   }
 }
 

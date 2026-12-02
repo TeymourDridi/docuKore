@@ -1,0 +1,149 @@
+<section class="record" aria-labelledby="patient-record-title">
+  <a class="directory-link" routerLink="/workspace/patients">{{
+    i18n.text('patientBackToDirectory')
+  }}</a>
+  <h1 #recordTitle id="patient-record-title" tabindex="-1">
+    {{ i18n.text('patientDetailTitle') }}
+  </h1>
+
+  @if (editSucceeded()) {
+    <p class="success" role="status">{{ i18n.text('patientEditSuccess') }}</p>
+  }
+  @if (deleted()) {
+    <p class="success" role="status">{{ i18n.text('deletionPatientSuccess') }}</p>
+  } @else if (editingPatient(); as editedPatient) {
+    <app-patient-edit
+      [patient]="editedPatient"
+      (cancelled)="cancelEdit()"
+      (saved)="patientSaved(editedPatient)"
+    />
+  } @else {
+    @let detail = state();
+    @switch (detail.status) {
+      @case ('loading') {
+        <p class="status" role="status">{{ i18n.text('patientDetailLoading') }}</p>
+      }
+      @case ('notFound') {
+        <p class="status" role="alert">{{ i18n.text('patientDetailNotFound') }}</p>
+      }
+      @case ('error') {
+        <div class="error-state">
+          <p role="alert">{{ i18n.text('patientDetailError') }}</p>
+          <button class="secondary" type="button" (click)="retry()">
+            {{ i18n.text('retry') }}
+          </button>
+        </div>
+      }
+      @case ('ready') {
+        @let patient = detail.patient;
+        @let unavailable = i18n.text('patientFieldUnavailable');
+        <header class="record-overview">
+          <dl class="patient-identity">
+            <div class="patient-name">
+              <dt class="visually-hidden">
+                {{ i18n.text('patientFirstNameLabel') }} / {{ i18n.text('patientFamilyNameLabel') }}
+              </dt>
+              <dd>
+                <bdi>{{ patient.firstName }} {{ patient.familyName }}</bdi>
+              </dd>
+            </div>
+            <div class="patient-number">
+              <dt>{{ i18n.text('patientNumberLabel') }}</dt>
+              <dd>
+                <bdi dir="ltr">{{ patient.patientNumber }}</bdi>
+              </dd>
+            </div>
+          </dl>
+          <div class="record-actions">
+            <button #editButton class="secondary" type="button" (click)="openEdit(patient)">
+              {{ i18n.text('patientEditLabel') }}
+            </button>
+            @if (canDeleteRecords()) {
+              <button
+                #deleteButton
+                class="danger-outline"
+                type="button"
+                (click)="openDeletion(patient, deleteButton)"
+              >
+                {{ i18n.text('deletionPatientAction') }}
+              </button>
+            }
+          </div>
+        </header>
+        <dl class="patient-fields">
+          <div>
+            <dt>{{ i18n.text('patientPhoneLabel') }}</dt>
+            <dd>
+              @if (patient.phone !== null) {
+                <bdi dir="ltr">{{ patient.phone }}</bdi>
+              } @else {
+                {{ unavailable }}
+              }
+            </dd>
+          </div>
+          <div>
+            <dt>{{ i18n.text('patientDateOfBirthLabel') }}</dt>
+            <dd>
+              @if (patient.dateOfBirth !== null) {
+                <time [attr.datetime]="patient.dateOfBirth">{{
+                  formatDate(patient.dateOfBirth)
+                }}</time>
+              } @else {
+                {{ unavailable }}
+              }
+            </dd>
+          </div>
+          <div>
+            <dt>{{ i18n.text('patientCreatedAtLabel') }}</dt>
+            <dd>
+              <time [attr.datetime]="patient.createdAt">{{ formatDate(patient.createdAt) }}</time>
+            </dd>
+          </div>
+          <div class="initial-note">
+            <dt>{{ i18n.text('patientInitialNote') }}</dt>
+            <dd dir="auto">{{ patient.initialNote ?? unavailable }}</dd>
+          </div>
+        </dl>
+      }
+    }
+  }
+  @if (confirmedPatientId(); as patientId) {
+    @for (recordId of [patientId]; track recordId) {
+      <div [hidden]="editingPatient() !== null || state().status !== 'ready'">
+        <app-patient-medical-information
+          [patientId]="recordId"
+          [canDeleteRecords]="canDeleteRecords()"
+          kind="allergy"
+        />
+        <app-patient-medical-information
+          [patientId]="recordId"
+          [canDeleteRecords]="canDeleteRecords()"
+          kind="condition"
+        />
+        @if (canDeleteRecords()) {
+          <app-patient-medical-alerts
+            [patientId]="recordId"
+            [canDeleteRecords]="canDeleteRecords()"
+          />
+        }
+      </div>
+    }
+    <app-patient-consultation-history
+      [patientId]="patientId"
+      [canDeleteRecords]="canDeleteRecords()"
+      [hidden]="editingPatient() !== null || state().status !== 'ready'"
+    />
+  }
+</section>
+
+@if (canDeleteRecords() && confirmedPatientId() !== null) {
+  @if (deletion(); as selected) {
+    @if (selected.patientId === confirmedPatientId()) {
+      <app-record-deletion-dialog
+        [request]="selected.request"
+        (cancelled)="deletion.set(null)"
+        (deleted)="patientDeleted(selected.patientId)"
+      />
+    }
+  }
+}

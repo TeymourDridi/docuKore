@@ -52,7 +52,24 @@ public final class TestSchemaAllocator
     public static AllocationResult allocateSchema(JdbcTemplate platformJdbc, String platformSchema,
                                                   OwnedTestDatabase.Scope resources, UUID ownerId)
     {
-        return allocatePhysicalSchema(platformSchema, resources, ownerId, true);
+        return allocateSchema(platformJdbc, platformSchema, resources, ownerId, "latest");
+    }
+
+    /**
+     * Allocates a new receipt-owned cabinet schema and initially migrates it to the requested tenant version.
+     * Existing schemas are never adopted or downgraded.
+     *
+     * @param platformJdbc the platform fixture JDBC client
+     * @param platformSchema the invocation-owned platform schema
+     * @param resources the scope tracking the newly created schema
+     * @param ownerId the cabinet owner identifier
+     * @param target the initial tenant migration target
+     * @return the newly allocated cabinet schema
+     */
+    public static AllocationResult allocateSchema(JdbcTemplate platformJdbc, String platformSchema,
+            OwnedTestDatabase.Scope resources, UUID ownerId, String target)
+    {
+        return allocatePhysicalSchema(platformSchema, resources, ownerId, true, target);
     }
 
     /**
@@ -67,11 +84,11 @@ public final class TestSchemaAllocator
     public static AllocationResult allocateSchemaWithoutTracking(
             JdbcTemplate platformJdbc, String platformSchema, UUID ownerId)
     {
-        return allocatePhysicalSchema(platformSchema, null, ownerId, false);
+        return allocatePhysicalSchema(platformSchema, null, ownerId, false, "latest");
     }
 
     private static AllocationResult allocatePhysicalSchema(String platformSchema, OwnedTestDatabase.Scope resources,
-                                                           UUID ownerId, boolean tracked)
+            UUID ownerId, boolean tracked, String target)
     {
         UUID cabinetId = UUID.randomUUID();
         UUID reservationId = UUID.randomUUID();
@@ -250,6 +267,7 @@ public final class TestSchemaAllocator
                 .defaultSchema(allocation.schemaName())
                 .locations("classpath:db/migration/tenant")
                 .table("flyway_schema_history_tenant")
+                .target(target)
                 .createSchemas(false)
                 .baselineOnMigrate(false)
                 .validateOnMigrate(true)

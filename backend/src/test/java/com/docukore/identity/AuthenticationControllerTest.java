@@ -113,7 +113,7 @@ class AuthenticationControllerTest
         var controller = new AuthenticationController(setup, accounts,
                 new DeploymentProperties(DeploymentProperties.Mode.LOCAL));
         var account = new AccountRepository.Account(UUID.fromString(SENSITIVE[8]), SENSITIVE[0], SENSITIVE[1],
-                SENSITIVE[3], SENSITIVE[2], "ACTIVE", "local", Instant.EPOCH);
+                SENSITIVE[3], SENSITIVE[2], "ACTIVE", "local", Instant.EPOCH, false);
         when(setup.available()).thenReturn(true);
         when(accounts.find(SENSITIVE[0])).thenReturn(Optional.of(account));
         var authentication = UsernamePasswordAuthenticationToken.authenticated(SENSITIVE[0], SENSITIVE[2],

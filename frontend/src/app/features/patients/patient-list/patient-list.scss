@@ -1,12 +1,14 @@
 :host {
   display: block;
+  min-inline-size: 0;
 }
 
 .directory {
-  padding: clamp(1rem, 3vw, 2rem);
-  border: 1px solid #dce8e5;
-  border-radius: 1rem;
-  background: #fff;
+  padding: clamp(1rem, 2.5vw, 1.75rem);
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-surface);
+  box-shadow: var(--dk-shadow);
 }
 
 .directory-header {
@@ -16,26 +18,78 @@
   gap: 1rem;
 }
 
+.directory-header > div {
+  min-inline-size: 0;
+}
+
 h1 {
-  margin-block: 0.35rem 0.6rem;
+  margin-block: 0 0.4rem;
+  color: var(--dk-text);
+  overflow-wrap: anywhere;
 }
 
 .intro {
-  max-width: 65ch;
+  max-inline-size: 65ch;
   margin-block: 0 1.5rem;
-  color: #546f71;
+  color: var(--dk-muted);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+
+.primary,
+.secondary,
+.clear-search {
+  min-block-size: var(--dk-control-height);
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.primary {
+  flex: none;
+  margin-block-start: 0;
+  border-color: var(--dk-accent);
+  background: var(--dk-accent);
+  color: var(--dk-surface);
+}
+
+.primary:not(:disabled):hover {
+  border-color: var(--dk-accent-hover);
+  background: var(--dk-accent-hover);
+}
+
+:is(.secondary, .clear-search):not(:disabled):hover {
+  border-color: var(--dk-accent);
+  background: var(--dk-accent-soft);
+  color: var(--dk-accent-hover);
+}
+
+.success {
+  margin-block: 0 1rem;
+  padding: 0.75rem 0.9rem;
+  border-inline-start: 3px solid var(--dk-success);
+  border-radius: var(--dk-radius);
+  background: var(--dk-success-soft);
+  color: var(--dk-success);
+  font-size: 0.9375rem;
 }
 
 .search-field {
   display: grid;
   gap: 0.4rem;
-  max-width: 40rem;
-  margin-block-end: 1.5rem;
+  max-inline-size: 36rem;
+  margin-block-end: 1.25rem;
 }
 
 .search-field label {
-  font-size: 0.9rem;
-  font-weight: 650;
+  color: var(--dk-text);
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
 .search-control {
@@ -45,35 +99,38 @@ h1 {
 }
 
 .search-control input {
-  min-width: 0;
   flex: 1;
-  padding: 0.7rem 0.8rem;
-  border: 1px solid #b9cfcb;
-  border-radius: 0.6rem;
-  background: #fcfefd;
-  color: #213f42;
+  min-inline-size: 0;
+  min-block-size: var(--dk-control-height);
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  font-size: 0.9375rem;
 }
 
-.clear-search {
-  padding: 0.55rem 0.8rem;
-  border: 1px solid #b8cecb;
-  border-radius: 0.6rem;
-  background: #fff;
-  color: #255154;
-  font-weight: 600;
+.search-control input::placeholder {
+  color: var(--dk-muted);
+  opacity: 1;
+}
+
+.search-control input:hover {
+  border-color: var(--dk-accent);
 }
 
 .table-scroll {
-  max-width: 100%;
+  max-inline-size: 100%;
   overflow-x: auto;
-  border: 1px solid #dce8e5;
-  border-radius: 0.65rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
 }
 
 table {
-  width: 100%;
+  inline-size: 100%;
   border-collapse: collapse;
   text-align: start;
+  font-size: 0.9375rem;
 }
 
 caption {
@@ -82,48 +139,77 @@ caption {
 
 th,
 td {
-  padding: 0.8rem 1rem;
-  border-block-end: 1px solid #e6efed;
+  padding: 0.85rem 1rem;
+  border-block-end: 1px solid var(--dk-border);
   text-align: start;
   vertical-align: top;
-  white-space: nowrap;
 }
 
 th {
-  background: #f3f8f7;
-  color: #31595a;
-  font-size: 0.82rem;
-  font-weight: 700;
+  background: var(--dk-surface-soft);
+  color: var(--dk-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+td:not(.name-cell) {
+  white-space: nowrap;
+}
+
+.name-cell {
+  min-inline-size: 7rem;
+  max-inline-size: 18rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 tbody tr:last-child td {
   border-block-end: 0;
 }
 
+tbody tr:hover,
+tbody tr:focus-within {
+  background: var(--dk-accent-soft);
+}
+
 .patient-number {
-  color: #255b5c;
+  color: var(--dk-muted);
   font-variant-numeric: tabular-nums;
-  font-weight: 650;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.patient-link {
+  color: var(--dk-accent-hover);
+  font-weight: 600;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+.patient-link:hover {
+  text-decoration-thickness: 2px;
 }
 
 .status,
 .empty-state {
   margin: 0;
-  padding: 1.25rem 1rem;
-  border-radius: 0.65rem;
-  background: #f3f8f7;
-  color: #456568;
+  padding: 1.25rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface-soft);
+  color: var(--dk-muted);
 }
 
 .error-state {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
-  padding: 0.9rem 1rem;
-  border-radius: 0.65rem;
-  background: #fff1f0;
-  color: #8c2626;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-inline-start: 3px solid var(--dk-danger);
+  border-radius: var(--dk-radius);
+  background: var(--dk-danger-soft);
+  color: var(--dk-danger);
 }
 
 .error-state p {
@@ -139,8 +225,8 @@ tbody tr:last-child td {
 }
 
 .page-summary {
-  color: #456568;
-  font-size: 0.9rem;
+  color: var(--dk-muted);
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -150,31 +236,50 @@ tbody tr:last-child td {
   gap: 0.5rem;
 }
 
-.secondary {
-  padding: 0.6rem 0.8rem;
-  border: 1px solid #b8cecb;
-  border-radius: 0.6rem;
-  background: #fff;
-  color: #255154;
-  font-weight: 600;
-}
-
-.secondary:disabled {
+button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }
 
+:where(button, input, a, .table-scroll):focus-visible {
+  outline: 2px solid var(--dk-accent);
+  outline-offset: 3px;
+}
+
 .visually-hidden {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inline-size: 1px;
+  block-size: 1px;
   overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
   clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 @media (max-width: 600px) {
+  .directory-header {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 0;
+    margin-block-end: 1rem;
+  }
+
+  .intro {
+    margin-block-end: 1rem;
+  }
+
+  th,
+  td {
+    padding: 0.75rem;
+  }
+
+  .search-control {
+    flex-wrap: wrap;
+  }
+
+  .search-control input {
+    flex-basis: 12rem;
+  }
+
   .pagination,
   .error-state {
     align-items: stretch;

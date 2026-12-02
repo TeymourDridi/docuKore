@@ -1,6 +1,8 @@
 package com.docukore.cabinet.patient;
 
 import com.docukore.cabinet.access.AccessDeniedException;
+import com.docukore.cabinet.access.CabinetAuthorizationService;
+import com.docukore.tenant.TenantDeletionReadiness;
 import jakarta.persistence.PersistenceException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
@@ -14,8 +16,10 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Patient-controller-only error mapping without exposing rejected values or persistence details. */
-@RestControllerAdvice(assignableTypes = PatientController.class)
+/** Patient error mapping without exposing rejected values or persistence details. */
+@RestControllerAdvice(assignableTypes = {
+    PatientController.class, ConsultationController.class, PatientMedicalInformationController.class
+})
 public class PatientErrors
 {
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -37,6 +41,28 @@ public class PatientErrors
         return invalidInput(fieldErrors);
     }
 
+    @ExceptionHandler(PatientMedicalInformationRequest.InvalidInput.class)
+    ResponseEntity<ValidationError> invalidMedicalInformation(PatientMedicalInformationRequest.InvalidInput exception)
+    {
+        String field = exception.field();
+        if (field == null)
+        {
+            return invalidInput(Map.of());
+        }
+        String message = switch (field)
+        {
+            case "allergenName", "conditionName" -> "Enter a required name of at most 255 characters.";
+            case "allergenType", "reactionSeverity" -> "Select a supported value.";
+            case "onsetDate" -> "Enter a valid date in yyyy-MM-dd format.";
+            case "reactionDescription", "notes" -> "Enter valid text.";
+            case "note" -> "Enter valid note text of at most 500 characters.";
+            case "isActive" -> "Enter true or false.";
+            case "q" -> "Enter valid search text of at most 255 characters.";
+            default -> null;
+        };
+        return invalidInput(message == null ? Map.of() : Map.of(field, message));
+    }
+
     @ExceptionHandler({PatientListingService.InvalidQuery.class, MethodArgumentTypeMismatchException.class})
     ResponseEntity<ApiError> invalidQuery()
     {
@@ -55,7 +81,8 @@ public class PatientErrors
         return error(HttpStatus.FORBIDDEN, "ACCESS_DENIED", "Request denied.");
     }
 
-    @ExceptionHandler(PatientCreationService.CabinetSelectionRequired.class)
+    @ExceptionHandler({PatientCreationService.CabinetSelectionRequired.class,
+                       CabinetAuthorizationService.CabinetSelectionRequired.class})
     ResponseEntity<ApiError> cabinetSelectionRequired()
     {
         return error(HttpStatus.CONFLICT, "CABINET_SELECTION_REQUIRED", "Select a cabinet before accessing patients.");
@@ -65,6 +92,48 @@ public class PatientErrors
     ResponseEntity<ApiError> patientNotFound()
     {
         return error(HttpStatus.NOT_FOUND, "PATIENT_NOT_FOUND", "Patient not found.");
+    }
+
+    @ExceptionHandler(ConsultationRepository.NotFound.class)
+    ResponseEntity<ApiError> consultationNotFound()
+    {
+        return error(HttpStatus.NOT_FOUND, "CONSULTATION_NOT_FOUND", "Consultation not found.");
+    }
+
+    @ExceptionHandler(PatientMedicalInformationRepository.AllergyNotFound.class)
+    ResponseEntity<ApiError> allergyNotFound()
+    {
+        return error(HttpStatus.NOT_FOUND, "PATIENT_ALLERGY_NOT_FOUND", "Allergy not found.");
+    }
+
+    @ExceptionHandler(PatientMedicalInformationRepository.ConditionNotFound.class)
+    ResponseEntity<ApiError> conditionNotFound()
+    {
+        return error(HttpStatus.NOT_FOUND, "PATIENT_CONDITION_NOT_FOUND", "Condition not found.");
+    }
+
+    @ExceptionHandler(PatientDeletionService.MedicalAlertNotFound.class)
+    ResponseEntity<ApiError> medicalAlertNotFound()
+    {
+        return error(HttpStatus.NOT_FOUND, "PATIENT_MEDICAL_ALERT_NOT_FOUND", "Medical alert not found.");
+    }
+
+    @ExceptionHandler(PatientDeletionService.ConfirmationRequired.class)
+    ResponseEntity<ApiError> deletionConfirmationRequired()
+    {
+        return error(HttpStatus.PRECONDITION_REQUIRED, "DELETION_CONFIRMATION_REQUIRED", "Confirm chart deletion.");
+    }
+
+    @ExceptionHandler(PatientDeletionService.ConfirmationStale.class)
+    ResponseEntity<ApiError> deletionConfirmationStale()
+    {
+        return error(HttpStatus.CONFLICT, "DELETION_CONFIRMATION_STALE", "Review and confirm chart deletion again.");
+    }
+
+    @ExceptionHandler(TenantDeletionReadiness.Unavailable.class)
+    ResponseEntity<ApiError> deletionUnavailable()
+    {
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "DELETION_UNAVAILABLE", "Record deletion is unavailable.");
     }
 
     @ExceptionHandler(PatientCreationService.PhoneConflict.class)
@@ -97,8 +166,12 @@ public class PatientErrors
                     fieldErrors.put(field, "Enter a supported local or international phone of at most 255 characters.");
                 case "dateOfBirth" ->
                     fieldErrors.put(field, "Enter a valid, nonfuture date in yyyy-MM-dd format.");
+                case "consultationDate" ->
+                    fieldErrors.put(field, "Enter a valid, nonfuture date and time with a UTC offset.");
                 case "initialNote" ->
                     fieldErrors.put(field, "Enter a note of at most 10000 characters.");
+                case "note" ->
+                    fieldErrors.put(field, "Enter valid note text of at most 10000 characters.");
                 default ->
                 {
                     // Never expose an unrecognized field name or a rejected value.

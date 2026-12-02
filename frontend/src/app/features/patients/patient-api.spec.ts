@@ -72,6 +72,24 @@ describe('PatientApi', () => {
     expect(result).toEqual(detail);
   });
 
+  it('previews a patient deletion and sends the confirmation token only in the DELETE header', () => {
+    let token = '';
+    api.getDeletionImpact(patientId).subscribe((impact) => (token = impact.confirmationToken));
+    http.expectOne({ method: 'GET', url: `${endpoint}/${patientId}/deletion-impact` }).flush({
+      consultations: 1,
+      allergies: 2,
+      conditions: 3,
+      medicalAlerts: 4,
+      confirmationToken: 'opaque-preview-token',
+    });
+
+    api.deletePatient(patientId, token).subscribe();
+    const request = http.expectOne({ method: 'DELETE', url: `${endpoint}/${patientId}` });
+    expect(request.request.headers.get('X-Deletion-Confirmation')).toBe('opaque-preview-token');
+    expect(request.request.body).toBeNull();
+    request.flush(null, { status: 204, statusText: 'No Content' });
+  });
+
   it('creates a patient with the exact request body', () => {
     const body = {
       firstName: 'Fictional',

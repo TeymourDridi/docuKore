@@ -4,7 +4,18 @@
   <p class="intro">{{ i18n.text('setupIntro') }}</p>
   <form [formGroup]="form" (ngSubmit)="submit()" [attr.aria-busy]="busy()">
     <label for="fullName">{{ i18n.text('name') }}</label>
-    <input id="fullName" formControlName="fullName" autocomplete="name" maxlength="255" required />
+    <input
+      id="fullName"
+      formControlName="fullName"
+      autocomplete="name"
+      maxlength="255"
+      required
+      [attr.aria-invalid]="invalidField('fullName')"
+      [attr.aria-describedby]="invalidField('fullName') ? 'setup-name-error' : null"
+    />
+    @if (invalidField('fullName')) {
+      <small class="field-error" id="setup-name-error">{{ i18n.text('setupNameError') }}</small>
+    }
     <label for="username">{{ i18n.text('username') }}</label>
     <input
       id="username"
@@ -13,20 +24,36 @@
       autocapitalize="none"
       spellcheck="false"
       maxlength="64"
-      aria-describedby="username-help"
       required
+      [attr.aria-invalid]="invalidField('username')"
+      [attr.aria-describedby]="
+        invalidField('username') ? 'username-help setup-username-error' : 'username-help'
+      "
     />
     <small id="username-help">{{ i18n.text('usernameHelp') }}</small>
+    @if (invalidField('username')) {
+      <small class="field-error" id="setup-username-error">{{
+        i18n.text('registrationUsernameError')
+      }}</small>
+    }
     <label for="password">{{ i18n.text('password') }}</label>
     <input
       id="password"
       type="password"
       formControlName="password"
       autocomplete="new-password"
-      aria-describedby="password-help"
       required
+      [attr.aria-invalid]="invalidField('password')"
+      [attr.aria-describedby]="
+        invalidField('password') ? 'password-help setup-password-error' : 'password-help'
+      "
     />
     <small id="password-help">{{ i18n.text('passwordHelp') }}</small>
+    @if (invalidField('password')) {
+      <small class="field-error" id="setup-password-error">{{
+        i18n.text('registrationPasswordError')
+      }}</small>
+    }
     <label for="confirmation">{{ i18n.text('confirm') }}</label>
     <input
       id="confirmation"
@@ -34,7 +61,14 @@
       formControlName="confirmation"
       autocomplete="new-password"
       required
+      [attr.aria-invalid]="confirmationInvalid()"
+      [attr.aria-describedby]="confirmationInvalid() ? 'setup-confirmation-error' : null"
     />
+    @if (confirmationInvalid()) {
+      <small class="field-error" id="setup-confirmation-error">{{
+        i18n.text('registrationConfirmationError')
+      }}</small>
+    }
     @if (error(); as key) {
       <p class="error" role="alert">{{ i18n.text(key) }}</p>
     }

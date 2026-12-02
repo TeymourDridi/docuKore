@@ -29,6 +29,29 @@
     @if (error(); as key) {
       <p class="error" role="alert">{{ i18n.text(key) }}</p>
     }
+    @if (verificationEmail()) {
+      <p class="notice" role="alert" id="login-verification-notice">
+        {{ i18n.text('loginEmailNotVerified') }}
+      </p>
+      <button
+        class="secondary verification-resend"
+        type="button"
+        aria-describedby="login-verification-notice"
+        [disabled]="resendBusy()"
+        [attr.aria-busy]="resendBusy()"
+        (click)="resendVerification()"
+      >
+        {{ i18n.text(resendBusy() ? 'registrationResending' : 'loginResendVerification') }}
+      </button>
+      <div role="status" aria-atomic="true">
+        @if (resendAccepted()) {
+          <p class="notice">{{ i18n.text('loginResendAccepted') }}</p>
+        }
+      </div>
+      @if (resendError(); as key) {
+        <p class="error" role="alert">{{ i18n.text(key) }}</p>
+      }
+    }
     <button class="primary" type="submit" [disabled]="busy()">
       {{ i18n.text(busy() ? 'signingIn' : 'login') }}
     </button>

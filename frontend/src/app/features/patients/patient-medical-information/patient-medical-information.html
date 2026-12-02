@@ -1,0 +1,298 @@
+<section [attr.aria-labelledby]="kind() + '-heading'" class="medical-section">
+  <header class="section-header">
+    <h2 #sectionTitle [id]="kind() + '-heading'" tabindex="-1">{{ i18n.text(title()) }}</h2>
+    @if (loaded() && !drafts().length) {
+      <button #addButton type="button" [disabled]="busy()" (click)="open()">
+        {{ i18n.text(addLabel()) }}
+      </button>
+    }
+  </header>
+
+  @if (loadError(); as error) {
+    <div class="notice">
+      <p role="alert">{{ i18n.text(error) }}</p>
+      <button type="button" [disabled]="busy()" (click)="refresh()">
+        {{ i18n.text('retry') }}
+      </button>
+    </div>
+  } @else if (!loaded()) {
+    <p class="muted" role="status">{{ i18n.text('medicalLoading') }}</p>
+  }
+  @if (saved(); as message) {
+    <p class="success" role="status">{{ i18n.text(message) }}</p>
+  }
+  @if (statusError(); as error) {
+    <p class="field-error" role="alert">{{ i18n.text(error) }}</p>
+  }
+
+  @if (drafts().length) {
+    <form
+      novalidate
+      (submit)="$event.preventDefault(); save()"
+      [attr.aria-labelledby]="kind() + '-heading'"
+    >
+      @for (draft of drafts(); track draft.id) {
+        <fieldset [id]="draft.id" [formGroup]="draft.form">
+          <legend class="visually-hidden">
+            {{ i18n.text(draft.original ? 'medicalEdit' : addLabel()) }} {{ $index + 1 }}
+          </legend>
+          <div class="entry-fields" [class.allergy-fields]="isAllergy()">
+            @if (isAllergy()) {
+              @let typeError = errorFor(draft, 'allergenType');
+              <div class="field">
+                <label [for]="draft.id + '-type'">{{ i18n.text('medicalAllergenType') }}</label>
+                <select
+                  [id]="draft.id + '-type'"
+                  name="allergenType"
+                  formControlName="allergenType"
+                  required
+                  [attr.inert]="busy() ? '' : null"
+                  [attr.aria-invalid]="typeError ? 'true' : null"
+                  [attr.aria-describedby]="typeError ? draft.id + '-type-error' : null"
+                >
+                  <option value="" disabled>{{ i18n.text('medicalChooseType') }}</option>
+                  @for (type of types; track type) {
+                    <option [value]="type">{{ i18n.text(typeLabels[type]) }}</option>
+                  }
+                </select>
+                @if (typeError) {
+                  <p [id]="draft.id + '-type-error'" class="field-error">{{ typeError }}</p>
+                }
+              </div>
+            }
+            <div class="name-row field">
+              <app-patient-medical-name-input
+                [inputId]="draft.id + '-name'"
+                [label]="i18n.text(nameLabel())"
+                [control]="draft.form.controls.name"
+                [error]="errorFor(draft, 'name')"
+                [lookup]="draft.lookup"
+                [scope]="draft.type()"
+                [lookupEnabled]="!isAllergy() || !!draft.type()"
+                [revision]="revision()"
+                [busy]="busy()"
+              />
+              @if (!draft.original) {
+                <button
+                  type="button"
+                  class="icon-button add-line"
+                  [attr.aria-label]="i18n.text('medicalAddLine')"
+                  [disabled]="busy()"
+                  (click)="insertLine(draft)"
+                >
+                  <span aria-hidden="true">+</span>
+                </button>
+                @if (drafts().length > 1) {
+                  <button
+                    type="button"
+                    class="icon-button remove-line"
+                    [attr.aria-label]="i18n.text('medicalRemoveLine')"
+                    [disabled]="busy()"
+                    (click)="removeLine(draft)"
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                }
+              }
+            </div>
+            @if (isAllergy()) {
+              @let severityError = errorFor(draft, 'reactionSeverity');
+              <div class="field">
+                <label [for]="draft.id + '-severity'">{{ i18n.text('medicalSeverity') }}</label>
+                <select
+                  [id]="draft.id + '-severity'"
+                  name="reactionSeverity"
+                  formControlName="reactionSeverity"
+                  required
+                  [attr.inert]="busy() ? '' : null"
+                  [attr.aria-invalid]="severityError ? 'true' : null"
+                  [attr.aria-describedby]="severityError ? draft.id + '-severity-error' : null"
+                >
+                  @for (severity of severities; track severity) {
+                    <option [value]="severity">{{ i18n.text(severityLabels[severity]) }}</option>
+                  }
+                </select>
+                @if (severityError) {
+                  <p [id]="draft.id + '-severity-error'" class="field-error">{{ severityError }}</p>
+                }
+              </div>
+            }
+          </div>
+
+          <details
+            class="optional-details"
+            [open]="draft.optionalOpen()"
+            (toggle)="draft.optionalOpen.set(optional.open)"
+            #optional
+          >
+            <summary>{{ i18n.text('medicalOptionalDetails') }}</summary>
+            <div class="optional-fields">
+              @if (isAllergy()) {
+                @let dateError = errorFor(draft, 'onsetDate');
+                <div class="field date-field">
+                  <label [for]="draft.id + '-date'">{{ i18n.text('medicalOnsetOptional') }}</label>
+                  <input
+                    [id]="draft.id + '-date'"
+                    name="onsetDate"
+                    type="date"
+                    formControlName="onsetDate"
+                    [readOnly]="busy()"
+                    [attr.aria-invalid]="dateError ? 'true' : null"
+                    [attr.aria-describedby]="dateError ? draft.id + '-date-error' : null"
+                  />
+                  @if (dateError) {
+                    <p [id]="draft.id + '-date-error'" class="field-error">{{ dateError }}</p>
+                  }
+                </div>
+              }
+              @let textError = errorFor(draft, 'text');
+              <div class="field text-field">
+                <label [for]="draft.id + '-text'">{{
+                  i18n.text(isAllergy() ? 'medicalReactionOptional' : 'medicalNoteOptional')
+                }}</label>
+                <textarea
+                  [id]="draft.id + '-text'"
+                  [name]="isAllergy() ? 'reactionDescription' : 'note'"
+                  rows="2"
+                  dir="auto"
+                  autocomplete="off"
+                  spellcheck="false"
+                  formControlName="text"
+                  [readOnly]="busy()"
+                  [attr.aria-invalid]="textError ? 'true' : null"
+                  [attr.aria-describedby]="textError ? draft.id + '-text-error' : null"
+                ></textarea>
+                @if (textError) {
+                  <p [id]="draft.id + '-text-error'" class="field-error">{{ textError }}</p>
+                }
+              </div>
+            </div>
+          </details>
+          @if (draft.error(); as error) {
+            <p class="field-error" role="alert">{{ i18n.text(error) }}</p>
+          }
+        </fieldset>
+      }
+      <div class="actions">
+        <button class="primary" type="submit" [attr.aria-disabled]="busy()">
+          {{ i18n.text('medicalSave') }}
+        </button>
+        <button type="button" [disabled]="busy()" (click)="close()">
+          {{ i18n.text('medicalCancel') }}
+        </button>
+        @if (busy()) {
+          <span class="muted" role="status">{{ i18n.text('medicalSaving') }}</span>
+        }
+      </div>
+    </form>
+  }
+
+  @if (loaded()) {
+    @if (active().length) {
+      <ul class="entry-list">
+        @for (entry of active(); track entry.id) {
+          <ng-container
+            [ngTemplateOutlet]="savedEntry"
+            [ngTemplateOutletContext]="{ $implicit: entry }"
+          />
+        }
+      </ul>
+    } @else if (!inactive().length) {
+      <p class="muted">
+        {{ i18n.text(isAllergy() ? 'medicalNoAllergies' : 'medicalNoConditions') }}
+      </p>
+    }
+    @if (inactive().length) {
+      <details class="inactive-history">
+        <summary>{{ i18n.text('medicalInactiveHistory') }}</summary>
+        <ul class="entry-list">
+          @for (entry of inactive(); track entry.id) {
+            <ng-container
+              [ngTemplateOutlet]="savedEntry"
+              [ngTemplateOutletContext]="{ $implicit: entry }"
+            />
+          }
+        </ul>
+      </details>
+    }
+  }
+</section>
+
+@if (canDeleteRecords()) {
+  @if (deletion(); as selected) {
+    @if (selected.patientId === patientId()) {
+      <app-record-deletion-dialog
+        [request]="selected.request"
+        (cancelled)="deletion.set(null)"
+        (deleted)="entryDeleted()"
+      />
+    }
+  }
+}
+
+<ng-template #savedEntry let-entry>
+  <li class="entry">
+    <div class="entry-main">
+      <div class="entry-heading">
+        <strong
+          ><bdi>{{ entryName(entry) }}</bdi></strong
+        >
+        @if (asAllergy(entry); as allergy) {
+          <span
+            class="severity"
+            [class.high-severity]="
+              allergy.reactionSeverity === 'SEVERE' ||
+              allergy.reactionSeverity === 'LIFE_THREATENING'
+            "
+          >
+            {{ i18n.text('medicalSeverity') }}:
+            {{ i18n.text(severityLabels[allergy.reactionSeverity]) }}
+          </span>
+        }
+      </div>
+      <div class="entry-meta">
+        <span>{{ i18n.text(entry.isActive ? 'medicalActive' : 'medicalInactive') }}</span>
+        @if (asAllergy(entry); as allergy) {
+          <span>{{ i18n.text(typeLabels[allergy.allergenType]) }}</span>
+          @if (allergy.onsetDate; as date) {
+            <span
+              >{{ i18n.text('medicalOnset') }}:
+              <time [attr.datetime]="date">{{ dateLabel(date) }}</time></span
+            >
+          } @else {
+            <span>{{ i18n.text('medicalOnsetUnknown') }}</span>
+          }
+        }
+      </div>
+      @if (entryText(entry); as text) {
+        <p class="entry-text" dir="auto">{{ text }}</p>
+      }
+    </div>
+    <div class="entry-actions">
+      <button type="button" [disabled]="busy() || !!drafts().length" (click)="open(entry)">
+        {{ i18n.text('medicalEdit') }}
+        <span class="visually-hidden"
+          >: <bdi>{{ entryName(entry) }}</bdi></span
+        >
+      </button>
+      <button type="button" [disabled]="busy() || !!drafts().length" (click)="toggleStatus(entry)">
+        {{ i18n.text(entry.isActive ? 'medicalDeactivate' : 'medicalActivate') }}
+        <span class="visually-hidden"
+          >: <bdi>{{ entryName(entry) }}</bdi></span
+        >
+      </button>
+      @if (canDeleteRecords()) {
+        <button
+          #trigger
+          class="danger-outline"
+          type="button"
+          [disabled]="busy() || editingEntryId() === entry.id"
+          [attr.aria-label]="i18n.text('deletionAction') + ': ' + entryName(entry)"
+          (click)="openDeletion(entry, trigger)"
+        >
+          {{ i18n.text('deletionAction') }}
+        </button>
+      }
+    </div>
+  </li>
+</ng-template>

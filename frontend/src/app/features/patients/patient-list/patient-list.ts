@@ -1,9 +1,25 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Router, RouterLink } from '@angular/router';
 import { EMPTY, Subject, catchError, map, of, switchMap, timer } from 'rxjs';
 import { LanguageService } from '../../../i18n/language.service';
 import { PatientApi } from '../patient-api';
-import { PatientListItem, PatientListQuery, PatientPage } from '../patient.model';
+import { patientDateFormatter } from '../patient-date';
+import { PatientCreate } from '../patient-create/patient-create';
+import {
+  PatientListItem,
+  PatientListQuery,
+  PatientPage,
+  patientDeletedNavigation,
+} from '../patient.model';
 
 type ListRequest = {
   readonly query: PatientListQuery;
@@ -13,6 +29,7 @@ type ListRequest = {
 
 @Component({
   selector: 'app-patient-list',
+  imports: [PatientCreate, RouterLink],
   templateUrl: './patient-list.html',
   styleUrl: './patient-list.scss',
 })
@@ -21,13 +38,21 @@ export class PatientList {
 
   private readonly patientApi = inject(PatientApi);
   private readonly requests = new Subject<ListRequest>();
+  private readonly directoryTitle =
+    viewChild.required<ElementRef<HTMLHeadingElement>>('directoryTitle');
+  protected readonly deletionSucceeded = signal(
+    inject(Router).currentNavigation()?.extras.info === patientDeletedNavigation
+  );
 
+  protected readonly creatingPatient = signal(false);
+  protected readonly creationSucceeded = signal(false);
   protected readonly searchText = signal('');
   protected readonly patients = signal<readonly PatientListItem[]>([]);
   protected readonly page = signal(0);
   protected readonly totalPages = signal(0);
   protected readonly loading = signal(true);
   protected readonly hasError = signal(false);
+  private readonly dateFormatter = computed(() => patientDateFormatter(this.i18n.language()));
   protected readonly hasSearch = computed(() => this.searchText().trim().length > 0);
   protected readonly canGoPrevious = computed(() => !this.loading() && this.page() > 0);
   protected readonly canGoNext = computed(
@@ -35,6 +60,9 @@ export class PatientList {
   );
 
   constructor() {
+    if (this.deletionSucceeded()) {
+      afterNextRender({ write: () => this.directoryTitle().nativeElement.focus() });
+    }
     this.requests
       .pipe(
         switchMap((request) => {
@@ -57,6 +85,28 @@ export class PatientList {
       .subscribe(({ request, response }) => this.showResponse(request, response));
 
     this.load({}, false);
+  }
+
+  protected openCreation(): void {
+    this.creationSucceeded.set(false);
+    this.creatingPatient.set(true);
+  }
+
+  protected closeCreation(trigger: HTMLButtonElement): void {
+    this.creatingPatient.set(false);
+    trigger.focus();
+  }
+
+  protected patientCreated(trigger: HTMLButtonElement): void {
+    this.closeCreation(trigger);
+    this.creationSucceeded.set(true);
+    this.searchText.set('');
+    this.page.set(0);
+    this.load({}, false);
+  }
+
+  protected formatDate(value: string): string {
+    return this.dateFormatter().format(new Date(value));
   }
 
   protected updateSearch(event: Event): void {

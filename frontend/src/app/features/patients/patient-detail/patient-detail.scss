@@ -1,0 +1,202 @@
+:host {
+  display: block;
+  min-inline-size: 0;
+}
+
+.record {
+  padding: clamp(1rem, 2.5vw, 1.75rem);
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-surface);
+  box-shadow: var(--dk-shadow);
+}
+
+.directory-link {
+  color: var(--dk-accent-hover);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+
+h1 {
+  margin-block: 0.65rem 1rem;
+  color: var(--dk-muted);
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+
+.record-overview {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem 1.25rem;
+  padding-block-end: 1.25rem;
+  border-block-end: 1px solid var(--dk-border);
+}
+
+.patient-identity {
+  display: grid;
+  flex: 1 1 16rem;
+  min-inline-size: 0;
+  gap: 0.35rem;
+  margin: 0;
+}
+
+.patient-name dd {
+  margin: 0;
+  color: var(--dk-text);
+  font-size: clamp(1.4rem, 2.5vw, 1.85rem);
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.patient-number {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+}
+
+.patient-number dd {
+  margin: 0;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.record-actions button,
+.secondary {
+  min-block-size: var(--dk-control-height);
+  padding: 0.5rem 0.85rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.patient-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem 1.25rem;
+  margin-block: 1.25rem 0;
+  padding: 1rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface-soft);
+  font-size: 0.9375rem;
+}
+
+dt {
+  color: var(--dk-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+dd {
+  margin-block: 0.3rem 0;
+  margin-inline: 0;
+  overflow-wrap: anywhere;
+}
+
+.initial-note {
+  grid-column: 1 / -1;
+  padding-block-start: 0.85rem;
+  border-block-start: 1px solid var(--dk-border);
+}
+
+.initial-note dd {
+  white-space: pre-wrap;
+}
+
+.success {
+  margin-block: 0 0.85rem;
+  padding: 0.75rem 0.9rem;
+  border-inline-start: 3px solid var(--dk-success);
+  border-radius: var(--dk-radius);
+  background: var(--dk-success-soft);
+  color: var(--dk-success);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.status,
+.error-state {
+  margin: 0;
+  padding: 0.75rem 0.85rem;
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface-soft);
+  color: var(--dk-muted);
+}
+
+.error-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-inline-start: 3px solid var(--dk-danger);
+  background: var(--dk-danger-soft);
+  color: var(--dk-danger);
+}
+
+.error-state p {
+  margin: 0;
+}
+
+.secondary {
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+}
+
+.secondary:not(:disabled):hover {
+  border-color: var(--dk-accent);
+  background: var(--dk-accent-soft);
+  color: var(--dk-accent-hover);
+}
+
+:where(button, a):focus-visible {
+  outline: 2px solid var(--dk-accent);
+  outline-offset: 3px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .patient-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .record-actions {
+    inline-size: 100%;
+  }
+
+  .record-actions button {
+    flex: 1;
+  }
+
+  .error-state {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

@@ -2,12 +2,69 @@
 <div class="workspace-layout">
   <aside class="workspace-sidebar">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true">+</span><span>Docukore</span>
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" focusable="false">
+          <path d="M5 4h6a8 8 0 0 1 0 16H5V4Z" stroke="currentColor" stroke-width="1.8" />
+          <path
+            d="M11 8v8m-4-4h8"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          />
+        </svg>
+      </span>
+      <span>Docukore</span>
     </div>
     <nav [attr.aria-label]="i18n.text('workspaceNavigation')">
       <a routerLink="/workspace/patients" routerLinkActive="active" ariaCurrentWhenActive="page">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <circle cx="9" cy="7" r="3" />
+          <path d="M3 20v-2a6 6 0 0 1 12 0v2M17 4a3 3 0 0 1 0 6m1 4a5 5 0 0 1 3 4v2" />
+        </svg>
         {{ i18n.text('patients') }}
       </a>
+      @if (teamAccess.canManageTeam()) {
+        <a
+          routerLink="/workspace/team-access"
+          routerLinkActive="active"
+          ariaCurrentWhenActive="page"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6l-8-3Z" />
+            <path d="m8.5 12 2.5 2.5 4.5-5" />
+          </svg>
+          {{ i18n.text('teamAccessTitle') }}
+        </a>
+      }
+      @if (teamAccess.ownershipError()) {
+        <p role="alert">{{ i18n.text('teamAccessLoadError') }}</p>
+        <button
+          class="secondary"
+          type="button"
+          [disabled]="teamAccess.checkingOwnership()"
+          (click)="retryTeamAccess()"
+        >
+          {{ i18n.text('teamAccessRetry') }}
+        </button>
+      }
     </nav>
   </aside>
   <div class="workspace-body">
@@ -30,12 +87,31 @@
         </select>
       </label>
       <button class="secondary logout" type="button" [disabled]="busy()" (click)="logout()">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path d="M10 4H5v16h5m5-12 4 4-4 4m-6-4h10" />
+        </svg>
         {{ i18n.text(busy() ? 'signingOut' : 'logout') }}
       </button>
     </header>
     @if (error(); as message) {
       <p class="error logout-error" role="alert">{{ i18n.text(message) }}</p>
     }
-    <main id="workspace-content" tabindex="-1"><router-outlet /></main>
+    <main id="workspace-content" tabindex="-1">
+      <div role="status">
+        @if (teamAccess.resolving()) {
+          <p>{{ i18n.text('teamAccessLoading') }}</p>
+        }
+      </div>
+      <router-outlet />
+    </main>
   </div>
 </div>

@@ -10,7 +10,16 @@ import { TranslationKey } from '../i18n/translations';
 
 import { passwordPolicy } from './auth-validators';
 
-@Component({ selector: 'app-setup', imports: [ReactiveFormsModule], templateUrl: './setup.html' })
+@Component({
+  selector: 'app-setup',
+  imports: [ReactiveFormsModule],
+  templateUrl: './setup.html',
+  styles: [
+    'form > label:first-child { margin-top: 0; }',
+    'input[aria-invalid="true"] { border-color: var(--dk-danger); }',
+    '.field-error { color: var(--dk-danger); font-size: .8125rem; line-height: 1.5; }',
+  ],
+})
 export class Setup {
   protected readonly i18n = inject(LanguageService);
   private readonly auth = inject(AuthService);
@@ -24,6 +33,19 @@ export class Setup {
     password: ['', passwordPolicy],
     confirmation: ['', Validators.required],
   });
+
+  protected invalidField(name: keyof typeof this.form.controls): boolean {
+    const control = this.form.controls[name];
+    return (
+      control.touched &&
+      (control.invalid || (name === 'fullName' && !this.form.controls.fullName.value.trim()))
+    );
+  }
+
+  protected confirmationInvalid(): boolean {
+    const { confirmation, password } = this.form.controls;
+    return confirmation.touched && (confirmation.invalid || confirmation.value !== password.value);
+  }
 
   protected submit(): void {
     if (this.busy()) return;

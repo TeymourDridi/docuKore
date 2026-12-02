@@ -1,10 +1,41 @@
 <section class="directory" aria-labelledby="patient-directory-title">
   <header class="directory-header">
     <div>
-      <h1 id="patient-directory-title">{{ i18n.text('patients') }}</h1>
+      <h1
+        #directoryTitle
+        id="patient-directory-title"
+        tabindex="-1"
+        [attr.aria-describedby]="deletionSucceeded() ? 'patient-directory-status' : null"
+      >
+        {{ i18n.text('patients') }}
+      </h1>
       <p class="intro">{{ i18n.text('patientDirectoryIntro') }}</p>
     </div>
+    <button
+      #createButton
+      class="primary"
+      type="button"
+      [attr.aria-expanded]="creatingPatient()"
+      [attr.aria-controls]="creatingPatient() ? 'patient-create-panel' : null"
+      (click)="openCreation()"
+    >
+      {{ i18n.text('patientCreateLabel') }}
+    </button>
   </header>
+
+  @if (creatingPatient()) {
+    <app-patient-create
+      (cancelled)="closeCreation(createButton)"
+      (created)="patientCreated(createButton)"
+    />
+  }
+  <div id="patient-directory-status" role="status">
+    @if (creationSucceeded()) {
+      <p class="success">{{ i18n.text('patientCreated') }}</p>
+    } @else if (deletionSucceeded()) {
+      <p class="success">{{ i18n.text('deletionPatientSuccess') }}</p>
+    }
+  </div>
 
   <div class="search-field">
     <label for="patient-search">{{ i18n.text('patientSearchLabel') }}</label>
@@ -67,11 +98,36 @@
         <tbody>
           @for (patient of patients(); track patient.id) {
             <tr>
-              <td class="patient-number">{{ patient.patientNumber }}</td>
-              <td>{{ patient.firstName }}</td>
-              <td>{{ patient.familyName }}</td>
-              <td>{{ patient.phone ?? i18n.text('patientFieldUnavailable') }}</td>
-              <td>{{ patient.dateOfBirth ?? i18n.text('patientFieldUnavailable') }}</td>
+              <td class="patient-number">
+                <bdi dir="ltr">{{ patient.patientNumber }}</bdi>
+              </td>
+              <td class="name-cell">
+                <a
+                  class="patient-link"
+                  [routerLink]="[patient.id]"
+                  [attr.aria-label]="patient.firstName + ' ' + patient.familyName"
+                  ><bdi>{{ patient.firstName }}</bdi></a
+                >
+              </td>
+              <td class="name-cell">
+                <bdi>{{ patient.familyName }}</bdi>
+              </td>
+              <td>
+                @if (patient.phone !== null) {
+                  <bdi dir="ltr">{{ patient.phone }}</bdi>
+                } @else {
+                  {{ i18n.text('patientFieldUnavailable') }}
+                }
+              </td>
+              <td>
+                @if (patient.dateOfBirth !== null) {
+                  <time [attr.datetime]="patient.dateOfBirth">{{
+                    formatDate(patient.dateOfBirth)
+                  }}</time>
+                } @else {
+                  {{ i18n.text('patientFieldUnavailable') }}
+                }
+              </td>
             </tr>
           }
         </tbody>
