@@ -13,6 +13,8 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+# Retired private configuration and local non-configuration artifacts
+/.local/
 
 # Logs
 *.log
@@ -48,12 +50,11 @@ yarn-error.log*
 client_secret*.json
 *service-account*.json
 
-# Documentation excluded from the initial repository
-/docs/
+# Keep historical working documents local; the Flyway audit is repository documentation.
+/docs/*
+!/docs/flyway-migrations.md
 
-# Local scripts intentionally excluded
-/run-backend-tests.ps1
-/run-backend.ps1
+# Local OAuth utility scripts intentionally excluded
 /scripts/authorize-gmail.mjs
 /scripts/gmail-oauth.mjs
 /scripts/gmail-oauth.test.mjs
@@ -72,6 +73,7 @@ client_secret*.json
 !/backend/.mvn/
 !/backend/.mvn/**
 !/backend/.gitignore
+!/backend/.dockerignore
 !/backend/checkstyle.xml
 !/backend/checkstyle-suppressions.xml
 
@@ -97,3 +99,15 @@ client_secret*.json
 /frontend/eslint.config.js
 /frontend/prettier.config.js
 /frontend/.prettierrc
+/frontend/src/app/workspace-prototype
+/backend/.dockerignore
+/.gitattributes
+/.claude
+/docukore-native-auto-compact/install.mjs
+/infrastructure/docker/postgres-env.sh
+/docukore-native-auto-compact/provider-turn-guard.mjs
+/docukore-native-auto-compact/README.md
+/run-backend.ps1
+/run-backend-tests.ps1
+/scripts
+/docukore-native-auto-compact/uninstall.mjs
