@@ -1,0 +1,272 @@
+dialog {
+  inline-size: min(42rem, calc(100% - 2rem));
+  max-block-size: calc(100dvb - 2rem);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  box-shadow: var(--dk-shadow-raised);
+
+  &::backdrop {
+    background: color-mix(in srgb, var(--dk-text) 50%, transparent);
+  }
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  max-block-size: calc(100dvb - 2rem - 2px);
+}
+
+header,
+footer,
+.dialog-body {
+  padding: 1rem clamp(0.75rem, 4vw, 1.5rem);
+}
+
+header,
+footer,
+.selected-patient,
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+header,
+.selected-patient {
+  justify-content: space-between;
+}
+
+header {
+  border-block-end: 1px solid var(--dk-border);
+}
+
+footer {
+  justify-content: flex-end;
+  border-block-start: 1px solid var(--dk-border);
+}
+
+.dialog-body {
+  display: grid;
+  gap: 1rem;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+h2,
+h3,
+p,
+dl,
+dd {
+  margin: 0;
+}
+
+fieldset {
+  display: grid;
+  gap: 0.65rem;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+legend {
+  padding: 0 0 0.45rem;
+  font-weight: 700;
+}
+
+label {
+  font-weight: 600;
+}
+
+input,
+select,
+textarea {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--dk-control-height);
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  font: inherit;
+}
+
+textarea {
+  resize: vertical;
+}
+
+.dk-button {
+  min-block-size: var(--dk-control-height);
+  padding: 0.5rem 0.85rem;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:not(:disabled):hover {
+    background: var(--dk-accent-soft);
+    border-color: var(--dk-accent);
+  }
+}
+
+.dk-button-primary {
+  background: var(--dk-accent);
+  border-color: var(--dk-accent);
+  color: var(--dk-surface);
+
+  &:not(:disabled):hover {
+    background: var(--dk-accent-hover);
+  }
+}
+
+button:disabled,
+fieldset:disabled {
+  opacity: 0.65;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+:where(input, textarea, select, button, [tabindex]):focus-visible {
+  outline: 2px solid var(--dk-accent);
+  outline-offset: 2px;
+}
+
+[aria-invalid='true'] {
+  border-color: var(--dk-danger);
+}
+
+.schedule {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.field {
+  display: grid;
+  align-content: start;
+  gap: 0.35rem;
+  min-inline-size: 0;
+}
+
+.full-row {
+  grid-column: 1 / -1;
+}
+
+.selected-patient,
+.feedback {
+  padding: 0.75rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface-soft);
+  overflow-wrap: anywhere;
+}
+
+.feedback > button,
+.feedback section > button {
+  margin-block-start: 0.5rem;
+}
+
+.duration-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.duration-preset {
+  min-block-size: 2.25rem;
+  padding-inline: 0.6rem;
+  font-size: 0.9rem;
+
+  &[aria-pressed='true'] {
+    border-color: var(--dk-accent);
+    background: var(--dk-accent-soft);
+    color: var(--dk-accent-hover);
+  }
+}
+
+.patient-results {
+  display: grid;
+  gap: 0.4rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.patient-result {
+  display: grid;
+  gap: 0.2rem;
+  inline-size: 100%;
+  min-block-size: var(--dk-control-height);
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--dk-accent-soft);
+  }
+}
+
+.muted,
+.patient-meta {
+  color: var(--dk-muted);
+  font-size: 0.9rem;
+}
+
+.patient-meta {
+  display: block;
+}
+
+.error {
+  color: var(--dk-danger);
+}
+
+.error.feedback {
+  background: var(--dk-danger-soft);
+}
+
+dl {
+  display: grid;
+  gap: 0.35rem;
+  margin-block: 0.5rem;
+}
+
+dt {
+  font-weight: 600;
+}
+
+dd {
+  white-space: pre-wrap;
+}
+
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 36rem) {
+  .schedule {
+    grid-template-columns: 1fr;
+  }
+}

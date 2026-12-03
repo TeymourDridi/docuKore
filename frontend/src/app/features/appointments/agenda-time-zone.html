@@ -1,0 +1,69 @@
+<section class="time-zone" aria-labelledby="agenda-time-zone-title">
+  <header>
+    <h2 id="agenda-time-zone-title">{{ i18n.text('appointments.timeZone.title') }}</h2>
+    @if (context().timeZone; as zone) {
+      <bdi dir="ltr">{{ zone }}</bdi>
+    } @else {
+      <p>
+        {{
+          i18n.text(
+            canEdit() ? 'appointments.timeZone.setupHint' : 'appointments.timeZone.ownerRequired'
+          )
+        }}
+      </p>
+    }
+  </header>
+
+  @if (context().timeZone && canEdit()) {
+    <button
+      class="secondary"
+      type="button"
+      [attr.aria-expanded]="correcting()"
+      [attr.aria-controls]="correcting() ? 'agenda-time-zone-form' : null"
+      [disabled]="saving()"
+      (click)="toggleCorrection()"
+    >
+      {{
+        i18n.text(correcting() ? 'appointments.timeZone.cancel' : 'appointments.timeZone.change')
+      }}
+    </button>
+  }
+
+  @if (error(); as key) {
+    <p class="error" role="alert">{{ i18n.text(key) }}</p>
+  }
+
+  @if (showEditor()) {
+    <form id="agenda-time-zone-form" [formGroup]="form" (ngSubmit)="save()">
+      @if (correcting()) {
+        <p class="hint">{{ i18n.text('appointments.timeZone.correctionHint') }}</p>
+      }
+      <fieldset [disabled]="saving()">
+        <label>
+          {{ i18n.text('appointments.timeZone.searchLabel') }}
+          <input type="search" formControlName="search" (keydown.enter)="$event.preventDefault()" />
+        </label>
+        <label>
+          {{ i18n.text('appointments.timeZone.selectLabel') }}
+          <select dir="ltr" formControlName="selection">
+            <option value="" disabled dir="auto">
+              {{ i18n.text('appointments.timeZone.selectPlaceholder') }}
+            </option>
+            @for (zone of visibleZones(); track zone) {
+              <option [value]="zone">{{ zone }}</option>
+            }
+          </select>
+        </label>
+        @if (visibleZones().length === 0) {
+          <p class="hint" role="status">{{ i18n.text('appointments.timeZone.noMatches') }}</p>
+        }
+        <button class="primary" type="submit" [disabled]="!canSave()">
+          {{ i18n.text('appointments.timeZone.save') }}
+        </button>
+      </fieldset>
+      @if (saving()) {
+        <p class="hint" role="status">{{ i18n.text('appointments.timeZone.saving') }}</p>
+      }
+    </form>
+  }
+</section>

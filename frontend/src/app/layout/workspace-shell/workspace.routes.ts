@@ -36,4 +36,9 @@ export const WORKSPACE_ROUTES: Routes = [
     loadChildren: () =>
       import('../../features/patients/patients.routes').then((m) => m.PATIENTS_ROUTES),
   },
+  {
+    path: 'appointments',
+    loadChildren: () =>
+      import('../../features/appointments/appointments.routes').then((m) => m.APPOINTMENTS_ROUTES),
+  },
 ];

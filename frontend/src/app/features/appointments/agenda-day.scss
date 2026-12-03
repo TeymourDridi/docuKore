@@ -1,0 +1,390 @@
+:host {
+  display: block;
+  min-inline-size: 0;
+  color: var(--dk-text);
+}
+
+.agenda {
+  display: grid;
+  gap: 1.25rem;
+  max-inline-size: 76rem;
+  margin-inline: auto;
+  padding: clamp(0.75rem, 2vw, 1.5rem);
+}
+
+.agenda-header,
+.day-heading,
+.booking,
+.booking-actions,
+.detail-header,
+.pagination,
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.agenda-header,
+.day-heading {
+  flex-wrap: wrap;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin-block: 0;
+}
+
+h1 {
+  font-size: clamp(1.45rem, 3vw, 1.85rem);
+}
+
+h2 {
+  font-size: 1.2rem;
+}
+
+.muted,
+.notice {
+  color: var(--dk-muted);
+}
+
+.agenda-header .primary,
+button {
+  min-block-size: var(--dk-control-height);
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+button {
+  padding: 0.45rem 0.75rem;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+  outline: none;
+  border-color: var(--dk-accent);
+  box-shadow: var(--dk-focus-ring);
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+button.primary {
+  border-color: var(--dk-accent);
+  background: var(--dk-accent);
+  color: white;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--dk-accent-hover);
+}
+
+button.danger {
+  border-color: var(--dk-danger);
+  color: var(--dk-danger);
+}
+
+.day-heading {
+  border-block: 1px solid var(--dk-border);
+  padding-block: 0.85rem;
+}
+
+.day-heading > div:first-child {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.controls {
+  flex-wrap: wrap;
+}
+
+.controls button,
+.pagination button {
+  min-inline-size: 2.75rem;
+}
+
+.date-control input {
+  min-block-size: var(--dk-control-height);
+  max-inline-size: 11.5rem;
+  padding-inline: 0.55rem;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  font: inherit;
+}
+
+.day-results {
+  min-block-size: 8rem;
+}
+
+.notice {
+  padding: 1.25rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface-soft);
+}
+
+.notice p + button,
+.notice p + .controls {
+  margin-block-start: 0.75rem;
+}
+
+[role='alert'],
+.error {
+  color: var(--dk-danger);
+}
+
+.bookings {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.booking {
+  flex-wrap: wrap;
+  align-items: center;
+  min-inline-size: 0;
+  padding: clamp(0.75rem, 2vw, 1.1rem);
+  border: 1px solid var(--dk-border);
+  border-inline-start: 4px solid var(--dk-accent);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-surface);
+  box-shadow: var(--dk-shadow);
+}
+
+.booking.cancelled {
+  border-inline-start-color: var(--dk-muted);
+  background: var(--dk-surface-soft);
+}
+
+.booking-time,
+.booking-patient,
+.patient-meta {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.booking-time {
+  min-inline-size: 9rem;
+}
+
+.booking-time .hours {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.booking-patient {
+  flex: 1 1 12rem;
+  min-inline-size: 9rem;
+}
+
+.patient-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.45rem;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}
+
+.booking-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 1.8rem;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: 999px;
+  background: var(--dk-surface-soft);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.status[data-status='ARRIVED'],
+.status[data-status='COMPLETED'] {
+  border-color: var(--dk-success);
+  background: var(--dk-success-soft);
+  color: var(--dk-success);
+}
+
+.status[data-status='CANCELLED'],
+.status[data-status='NO_SHOW'] {
+  border-color: var(--dk-danger);
+  background: var(--dk-danger-soft);
+  color: var(--dk-danger);
+}
+
+.pagination {
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-block-start: 1rem;
+}
+
+.detail-modal {
+  inline-size: min(40rem, calc(100vw - 2rem));
+  max-block-size: min(85dvh, 52rem);
+  overflow: auto;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  box-shadow: var(--dk-shadow-raised);
+}
+
+.detail-modal::backdrop {
+  background: rgb(16 31 44 / 48%);
+}
+
+.detail-header {
+  position: sticky;
+  inset-block-start: -1.5rem;
+  z-index: 1;
+  padding-block: 0.25rem 0.8rem;
+  border-block-end: 1px solid var(--dk-border);
+  background: var(--dk-surface);
+}
+
+.detail-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 1rem;
+  padding-block: 1rem;
+}
+
+.detail-summary .booking-time {
+  align-content: start;
+}
+
+a {
+  color: var(--dk-accent-hover);
+  text-underline-offset: 0.15em;
+}
+
+.details-text {
+  display: grid;
+  grid-template-columns: minmax(6rem, 0.35fr) minmax(0, 1fr);
+  gap: 0.6rem 1rem;
+  padding-block: 0.9rem;
+  border-block: 1px solid var(--dk-border);
+}
+
+.details-text dt {
+  color: var(--dk-muted);
+  font-weight: 600;
+}
+
+.details-text dd {
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.confirmation {
+  display: grid;
+  gap: 0.75rem;
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--dk-danger);
+  border-radius: var(--dk-radius);
+  background: var(--dk-danger-soft);
+}
+
+.confirmation label {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.confirmation textarea {
+  inline-size: 100%;
+  padding: 0.65rem;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  font: inherit;
+}
+
+.sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 40rem) {
+  .agenda {
+    gap: 0.85rem;
+    padding: 0.65rem;
+  }
+
+  .agenda-header {
+    align-items: flex-start;
+  }
+
+  .agenda-header .primary {
+    inline-size: 100%;
+  }
+
+  .day-heading,
+  .controls {
+    align-items: stretch;
+  }
+
+  .day-heading > div,
+  .controls {
+    inline-size: 100%;
+  }
+
+  .date-control,
+  .date-control input {
+    inline-size: 100%;
+    max-inline-size: none;
+  }
+
+  .controls button {
+    flex: 1 1 auto;
+  }
+
+  .booking {
+    align-items: flex-start;
+  }
+
+  .booking-time,
+  .booking-patient,
+  .booking-actions {
+    flex: 1 1 100%;
+  }
+
+  .booking-actions {
+    justify-content: space-between;
+  }
+
+  .details-text {
+    grid-template-columns: 1fr;
+    gap: 0.25rem;
+  }
+
+  .details-text dd + dt {
+    margin-block-start: 0.5rem;
+  }
+}

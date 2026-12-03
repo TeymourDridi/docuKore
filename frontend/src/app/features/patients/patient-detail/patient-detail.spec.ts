@@ -122,6 +122,21 @@ describe('Patient detail', () => {
 
   afterEach(() => TestBed.inject(LanguageService).select('fr'));
 
+  it('offers scheduling only from a loaded record using a UUID-only agenda URL', async () => {
+    const harness = await RouterTestingHarness.create(patientUrl);
+    const link = view(harness).querySelector<HTMLAnchorElement>(
+      'a[href^="/workspace/appointments"]'
+    );
+    expect(link?.textContent).toContain('Schedule appointment');
+    expect(link?.getAttribute('href')).toBe(`/workspace/appointments?patientId=${patient.id}`);
+    expect(link?.getAttribute('href')).not.toContain(patient.firstName);
+    expect(link?.getAttribute('href')).not.toContain(patient.phone!);
+    expect(view(harness).textContent).not.toContain('Appointment saved');
+    getPatient.mockReturnValue(httpError(404));
+    await harness.navigateByUrl(otherPatientUrl);
+    expect(view(harness).querySelector('a[href^="/workspace/appointments"]')).toBeNull();
+  });
+
   it('gates deletion, focuses cancel first, and closes without writing', async () => {
     supplyNativeDialogMethods();
     const harness = await RouterTestingHarness.create(patientUrl);

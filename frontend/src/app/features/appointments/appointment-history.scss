@@ -1,0 +1,105 @@
+:host {
+  display: block;
+}
+
+:host([hidden]) {
+  display: none;
+}
+
+.history {
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--dk-border);
+}
+
+h2 {
+  margin-block: 0 0.75rem;
+  font-size: 1.125rem;
+}
+
+.status,
+.error-state,
+.event {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+}
+
+.status {
+  margin: 0;
+  background: var(--dk-surface-soft);
+  color: var(--dk-muted);
+}
+
+.error-state,
+.event-heading,
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.error-state {
+  border: 0;
+  border-inline-start: 3px solid var(--dk-danger);
+  background: var(--dk-danger-soft);
+  color: var(--dk-danger);
+}
+
+.error-state p,
+h3 {
+  margin: 0;
+}
+
+.events {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.event {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  background: var(--dk-surface);
+}
+
+h3 {
+  font-size: 1rem;
+}
+
+time,
+.actor,
+.changes dt,
+.page-summary {
+  color: var(--dk-muted);
+  font-size: 0.875rem;
+}
+
+.actor {
+  margin-block: 0.25rem 0;
+}
+
+.changes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  margin-block: 0.75rem 0;
+  font-size: 0.875rem;
+}
+
+.changes dd {
+  margin-inline-start: 0;
+}
+
+.pagination {
+  margin-block-start: 0.75rem;
+}
+
+.page-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

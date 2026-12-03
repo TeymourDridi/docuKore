@@ -55,6 +55,13 @@
             </div>
           </dl>
           <div class="record-actions">
+            <a
+              class="secondary"
+              routerLink="/workspace/appointments"
+              [queryParams]="{ patientId: patient.id }"
+            >
+              {{ i18n.text('appointments.patient.schedule') }}
+            </a>
             <button #editButton class="secondary" type="button" (click)="openEdit(patient)">
               {{ i18n.text('patientEditLabel') }}
             </button>

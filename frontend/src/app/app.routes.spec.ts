@@ -219,6 +219,44 @@ describe('Application shell routes', () => {
     );
   });
 
+  it('opens an authenticated Appointments deep link with an accessible active sidebar link', async () => {
+    const harness = await RouterTestingHarness.create();
+    const navigation = harness.navigateByUrl('/workspace/appointments');
+    await respond(doctor, false);
+    await navigation;
+    expect(router.url).toBe('/workspace/appointments');
+    const page = harness.routeNativeElement;
+    expect(page?.matches('app-workspace-shell')).toBe(true);
+    expect(page?.querySelector('main app-agenda-day')).not.toBeNull();
+    expect(
+      page?.querySelector('nav a[href="/workspace/appointments"]')?.getAttribute('aria-current')
+    ).toBe('page');
+    http.expectOne('/api/cabinet/deletion-capabilities').flush({
+      canDeleteRecords: false,
+      canManageDeletionPermission: false,
+    });
+    http
+      .expectOne('/api/cabinet/team/members')
+      .flush({ code: 'ACCESS_DENIED' }, { status: 403, statusText: 'Forbidden' });
+    http.expectOne({ method: 'GET', url: '/api/appointments/context' }).flush({
+      timeZone: null,
+      today: null,
+      canWrite: false,
+      canInitializeTimeZone: false,
+    });
+  });
+
+  it('redirects signed-out Appointments access without requesting appointment data', async () => {
+    const harness = await RouterTestingHarness.create();
+    const navigation = harness.navigateByUrl('/workspace/appointments');
+    await respond(null, false);
+    await respond(null, false);
+    await navigation;
+    expect(router.url).toBe('/login?expired=1');
+    expectPublicPage(harness, 'app-login');
+    http.expectNone((request) => request.url.startsWith('/api/appointments'));
+  });
+
   it('opens a Team Access deep link after a single successful owner roster request', async () => {
     const harness = await RouterTestingHarness.create();
     const navigation = harness.navigateByUrl('/workspace/team-access');

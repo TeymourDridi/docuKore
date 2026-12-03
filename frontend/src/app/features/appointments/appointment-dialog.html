@@ -1,0 +1,404 @@
+<dialog #dialog aria-labelledby="appointment-dialog-title" (cancel)="cancel($event)">
+  <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+    <header>
+      <div>
+        <h2 id="appointment-dialog-title">
+          {{
+            i18n.text(base() ? 'appointments.dialog.editTitle' : 'appointments.dialog.createTitle')
+          }}
+        </h2>
+        <p class="muted">
+          <bdi>{{ timeZone() }}</bdi>
+        </p>
+      </div>
+      <button
+        class="dk-button dk-button-secondary"
+        type="button"
+        [disabled]="saving()"
+        (click)="cancel()"
+      >
+        {{ i18n.text('patientCloseCreated') }}
+      </button>
+    </header>
+
+    <div class="dialog-body">
+      <fieldset [disabled]="saving()">
+        <legend>{{ i18n.text('appointments.dialog.patient') }}</legend>
+        @if (selected(); as patient) {
+          <div class="selected-patient">
+            <div>
+              <strong
+                ><bdi>{{ displayPatientName(patient) }}</bdi></strong
+              >
+              <ng-container
+                [ngTemplateOutlet]="patientDetails"
+                [ngTemplateOutletContext]="{ $implicit: patient }"
+              />
+            </div>
+            @if (!base()) {
+              <button
+                #changePatientButton
+                class="dk-button dk-button-secondary"
+                type="button"
+                (click)="changePatient()"
+              >
+                {{ i18n.text('appointments.dialog.changePatient') }}
+              </button>
+            }
+          </div>
+        } @else {
+          <label for="appointment-patient-search">{{
+            i18n.text('appointments.dialog.search')
+          }}</label>
+          <input
+            #searchInput
+            id="appointment-patient-search"
+            type="search"
+            dir="auto"
+            autocomplete="off"
+            [formControl]="search"
+            [attr.aria-invalid]="attempted() ? 'true' : null"
+            [attr.aria-describedby]="
+              attempted()
+                ? 'appointment-patient-required appointment-patient-help'
+                : 'appointment-patient-help'
+            "
+            (keydown.enter)="$event.preventDefault()"
+          />
+          @if (attempted()) {
+            <p class="error" id="appointment-patient-required" role="alert">
+              {{ i18n.text('appointments.dialog.patientRequired') }}
+            </p>
+          }
+          <p class="muted" id="appointment-patient-help">
+            {{ i18n.text('appointments.dialog.patientHelp') }}
+          </p>
+          @if (searching()) {
+            <p role="status">{{ i18n.text('patientListLoading') }}</p>
+          } @else if (searchFailed()) {
+            <div class="feedback">
+              <p role="status">{{ i18n.text('appointments.dialog.searchError') }}</p>
+              <button class="dk-button dk-button-secondary" type="button" (click)="retrySearch()">
+                {{ i18n.text('retry') }}
+              </button>
+            </div>
+          } @else if (searchPage(); as page) {
+            @if (page.content.length === 0) {
+              <p role="status">{{ i18n.text('appointments.dialog.noPatients') }}</p>
+            } @else {
+              <ul class="patient-results">
+                @for (patient of page.content; track patient.id) {
+                  <li>
+                    <button class="patient-result" type="button" (click)="selectPatient(patient)">
+                      <strong
+                        ><bdi>{{ displayPatientName(patient) }}</bdi></strong
+                      >
+                      <ng-container
+                        [ngTemplateOutlet]="patientDetails"
+                        [ngTemplateOutletContext]="{ $implicit: patient }"
+                      />
+                    </button>
+                  </li>
+                }
+              </ul>
+            }
+            @if (page.totalPages > 1) {
+              <nav class="pagination" [attr.aria-label]="i18n.text('patientPaginationLabel')">
+                <button
+                  class="dk-button dk-button-secondary"
+                  type="button"
+                  [disabled]="page.page === 0"
+                  (click)="pagePatients(page.page - 1)"
+                >
+                  {{ i18n.text('patientPreviousPage') }}
+                </button>
+                <span role="status"
+                  >{{ i18n.text('patientPageLabel') }} {{ formatCount(page.page + 1) }}
+                  {{ i18n.text('patientPageOf') }} {{ formatCount(page.totalPages) }}</span
+                >
+                <button
+                  class="dk-button dk-button-secondary"
+                  type="button"
+                  [disabled]="page.page + 1 >= page.totalPages"
+                  (click)="pagePatients(page.page + 1)"
+                >
+                  {{ i18n.text('patientNextPage') }}
+                </button>
+              </nav>
+            }
+          }
+        }
+      </fieldset>
+
+      <fieldset [disabled]="saving()" class="schedule">
+        <legend>{{ i18n.text('appointments.dialog.schedule') }}</legend>
+        <div class="field">
+          <label for="appointment-date">{{ i18n.text('appointments.dialog.date') }}</label>
+          <input
+            #dateInput
+            id="appointment-date"
+            type="date"
+            formControlName="date"
+            required
+            [attr.aria-invalid]="attempted() && form.controls.date.invalid ? 'true' : null"
+            [attr.aria-describedby]="
+              attempted() && form.controls.date.invalid ? 'appointment-form-invalid' : null
+            "
+          />
+        </div>
+        <div class="field">
+          <label for="appointment-time">{{ i18n.text('appointments.dialog.time') }}</label>
+          <input
+            id="appointment-time"
+            type="time"
+            formControlName="time"
+            required
+            [attr.aria-invalid]="attempted() && form.controls.time.invalid ? 'true' : null"
+            [attr.aria-describedby]="
+              attempted() && form.controls.time.invalid ? 'appointment-form-invalid' : null
+            "
+          />
+        </div>
+        <div class="field">
+          <label for="appointment-duration">{{ i18n.text('appointments.dialog.duration') }}</label>
+          <input
+            id="appointment-duration"
+            type="number"
+            min="5"
+            max="240"
+            step="5"
+            formControlName="durationMinutes"
+            required
+            [attr.aria-invalid]="
+              attempted() && form.controls.durationMinutes.invalid ? 'true' : null
+            "
+            [attr.aria-describedby]="
+              attempted() && form.controls.durationMinutes.invalid
+                ? 'appointment-form-invalid'
+                : null
+            "
+          />
+          <div
+            class="duration-presets"
+            role="group"
+            [attr.aria-label]="i18n.text('appointments.dialog.duration')"
+          >
+            @for (preset of durationPresets; track preset) {
+              <button
+                type="button"
+                class="dk-button dk-button-secondary duration-preset"
+                [attr.data-duration]="preset"
+                [attr.aria-pressed]="form.controls.durationMinutes.value === preset"
+                [disabled]="saving()"
+                (click)="setDuration(preset)"
+              >
+                {{ preset }} min
+              </button>
+            }
+          </div>
+        </div>
+        @if (offsetChoices().length) {
+          <div class="field full-row">
+            <label for="appointment-offset">{{ i18n.text('appointments.dialog.offset') }}</label>
+            <select
+              #offsetInput
+              id="appointment-offset"
+              formControlName="utcOffset"
+              dir="ltr"
+              aria-required="true"
+              [attr.aria-invalid]="!hasRequiredOffset() ? 'true' : null"
+              [attr.aria-describedby]="saveError() ? 'appointment-save-error' : null"
+            >
+              <option value="">{{ i18n.text('appointments.dialog.chooseOffset') }}</option>
+              @for (offset of offsetChoices(); track offset) {
+                <option [value]="offset">{{ offset }}</option>
+              }
+            </select>
+          </div>
+        } @else if (base(); as original) {
+          @if (original.localStart === form.controls.date.value + 'T' + form.controls.time.value) {
+            <p class="muted full-row">
+              {{ i18n.text('appointments.dialog.offset') }}:
+              <bdi dir="ltr">{{ original.utcOffset }}</bdi>
+            </p>
+          }
+        }
+        @if (attempted() && form.invalid) {
+          <p id="appointment-form-invalid" class="error full-row" role="alert">
+            {{ i18n.text('appointments.dialog.invalid') }}
+          </p>
+        }
+        <div class="field full-row">
+          <label for="appointment-reason">{{ i18n.text('appointments.dialog.reason') }}</label>
+          <input
+            id="appointment-reason"
+            type="text"
+            dir="auto"
+            maxlength="255"
+            formControlName="reason"
+            [attr.aria-invalid]="
+              attempted() && form.controls.reason.hasError('maxlength') ? 'true' : null
+            "
+            [attr.aria-describedby]="
+              attempted() && form.controls.reason.hasError('maxlength')
+                ? 'appointment-reason-error'
+                : null
+            "
+          />
+          @if (attempted() && form.controls.reason.hasError('maxlength')) {
+            <p id="appointment-reason-error" class="error" role="alert">
+              {{ i18n.text('appointments.dialog.reasonTooLong') }}
+            </p>
+          }
+        </div>
+        <div class="field full-row">
+          <label for="appointment-notes">{{ i18n.text('appointments.dialog.notes') }}</label>
+          <textarea
+            id="appointment-notes"
+            dir="auto"
+            maxlength="2000"
+            rows="3"
+            formControlName="notes"
+            [attr.aria-invalid]="
+              attempted() && form.controls.notes.hasError('maxlength') ? 'true' : null
+            "
+            [attr.aria-describedby]="
+              attempted() && form.controls.notes.hasError('maxlength')
+                ? 'appointment-notes-error'
+                : null
+            "
+          ></textarea>
+          @if (attempted() && form.controls.notes.hasError('maxlength')) {
+            <p id="appointment-notes-error" class="error" role="alert">
+              {{ i18n.text('appointments.dialog.notesTooLong') }}
+            </p>
+          }
+        </div>
+      </fieldset>
+
+      @if (timeZoneReviewFrom()) {
+        <section class="feedback" aria-labelledby="appointment-time-zone-review">
+          <p #feedback id="appointment-time-zone-review" class="error" role="alert" tabindex="-1">
+            {{ timeZoneReviewMessage() }}
+          </p>
+          <button
+            class="dk-button dk-button-secondary"
+            type="button"
+            [disabled]="needsReview() || writeBlocked() || saving()"
+            (click)="confirmTimeZone()"
+          >
+            {{ i18n.text('appointments.dialog.confirmTimeZone') }}
+          </button>
+        </section>
+      }
+      @if (saveError(); as error) {
+        <p #feedback id="appointment-save-error" class="error feedback" role="alert" tabindex="-1">
+          {{ i18n.text(error) }}
+        </p>
+      }
+      @if (needsReview()) {
+        <div class="feedback">
+          @if (loadingLatest()) {
+            <p role="status">{{ i18n.text('appointments.dialog.loadingLatest') }}</p>
+          } @else if (latest(); as current) {
+            <section #reviewPanel tabindex="-1" aria-labelledby="appointment-review-title">
+              <h3 id="appointment-review-title">
+                {{ i18n.text('appointments.dialog.serverVersion') }}
+              </h3>
+              <dl>
+                <div>
+                  <dt>{{ i18n.text('appointments.dialog.date') }}</dt>
+                  <dd>
+                    <bdi>{{ current.localStart.slice(0, 10) }}</bdi>
+                  </dd>
+                </div>
+                <div>
+                  <dt>{{ i18n.text('appointments.dialog.time') }}</dt>
+                  <dd>
+                    <bdi>{{ current.localStart.slice(11, 16) }}</bdi> (<bdi dir="ltr">{{
+                      current.utcOffset
+                    }}</bdi
+                    >)
+                  </dd>
+                </div>
+                <div>
+                  <dt>{{ i18n.text('appointments.dialog.duration') }}</dt>
+                  <dd>{{ formatCount(current.durationMinutes) }}</dd>
+                </div>
+                <div>
+                  <dt>{{ i18n.text('appointments.dialog.reason') }}</dt>
+                  <dd dir="auto">{{ current.reason ?? i18n.text('patientFieldUnavailable') }}</dd>
+                </div>
+                <div>
+                  <dt>{{ i18n.text('appointments.dialog.notes') }}</dt>
+                  <dd dir="auto">{{ current.notes ?? i18n.text('patientFieldUnavailable') }}</dd>
+                </div>
+              </dl>
+              @if (current.status === 'SCHEDULED') {
+                <button
+                  class="dk-button dk-button-secondary"
+                  type="button"
+                  (click)="acceptLatest()"
+                >
+                  {{ i18n.text('appointments.dialog.keepChanges') }}
+                </button>
+              } @else {
+                <p role="status">{{ i18n.text('appointments.dialog.noLongerEditable') }}</p>
+              }
+            </section>
+          } @else {
+            <button class="dk-button dk-button-secondary" type="button" (click)="reloadLatest()">
+              {{ i18n.text('appointments.dialog.reload') }}
+            </button>
+          }
+        </div>
+      } @else if (base() && base()?.status !== 'SCHEDULED') {
+        <p role="status">{{ i18n.text('appointments.dialog.noLongerEditable') }}</p>
+      }
+      @if (!canWrite()) {
+        <p role="status">{{ i18n.text('appointments.dialog.writeDenied') }}</p>
+      }
+    </div>
+
+    <footer>
+      <button
+        class="dk-button dk-button-secondary"
+        type="button"
+        [disabled]="saving()"
+        (click)="cancel()"
+      >
+        {{ i18n.text('patientCancel') }}
+      </button>
+      <button
+        class="dk-button dk-button-primary"
+        type="submit"
+        [disabled]="
+          saving() ||
+          writeBlocked() ||
+          needsReview() ||
+          timeZoneReviewFrom() ||
+          !hasRequiredOffset() ||
+          isRejectedInterval()
+        "
+      >
+        {{ i18n.text(saving() ? 'appointments.dialog.saving' : 'medicalSave') }}
+      </button>
+      @if (saving()) {
+        <span class="visually-hidden" role="status">{{
+          i18n.text('appointments.dialog.saving')
+        }}</span>
+      }
+    </footer>
+  </form>
+  <ng-template #patientDetails let-patient>
+    <span class="patient-meta">
+      {{ i18n.text('patientNumberLabel') }}: <bdi dir="ltr">{{ patient.patientNumber }}</bdi> ·
+      {{ i18n.text('patientPhoneLabel') }}:
+      @if (patient.phone; as phone) {
+        <bdi dir="ltr">{{ phone }}</bdi>
+      } @else {
+        {{ i18n.text('patientFieldUnavailable') }}
+      }
+    </span>
+  </ng-template>
+</dialog>

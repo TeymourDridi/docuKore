@@ -10,25 +10,22 @@ The platform must prioritize security, medical-data confidentiality, reliability
 
 ## 2. Technology Stack
 
-- Java 25 LTS
-- Spring Boot: latest stable production release compatible with Java 25.
-- Angular: latest supported LTS version.
-- PostgreSQL: latest stable supported major version selected for the project.
+- Java 25 LTS.
+- Spring Boot: latest stable production release compatible with Java 25 when selecting or explicitly upgrading the project version.
+- Angular: latest supported LTS version when selecting or explicitly upgrading the project version.
+- PostgreSQL: latest stable supported major version when selecting or explicitly upgrading the project version.
 - Maven with Maven Wrapper.
 - Flyway for database migrations.
-- Docker for local infrastructure.
+- Docker for local infrastructure, subject to the reuse-only restrictions in section 7.
 
-Verify framework and dependency compatibility through official documentation before establishing project versions.
+Verify framework and dependency compatibility through official documentation before selecting or changing versions. Use Context7 only when current, version-specific documentation is genuinely needed and local source, installed types and established project patterns cannot resolve the question. Prefer official documentation matching the selected version.
 
-Never silently introduce release candidates, snapshots or incompatible dependencies.
-
-Pin selected versions consistently and document important version decisions.
+Pin selected versions consistently and document important version decisions. Keep existing pinned versions during unrelated tasks; never silently upgrade dependencies or introduce release candidates, snapshots or incompatible versions.
 
 ## 3. Architecture Principles
 
 - Start with a modular monolith.
-- Keep domain boundaries explicit.
-- Organize code primarily by business feature.
+- Keep domain boundaries explicit and organize code primarily by business feature.
 - Avoid unnecessary abstractions and premature microservices.
 - Maintain clear separation between application, domain and infrastructure responsibilities.
 - Make architectural decisions consistently across the entire project.
@@ -38,43 +35,32 @@ Pin selected versions consistently and document important version decisions.
 - One private `.env` per installation: project root (development), `%ProgramData%\Docukore\.env` (Windows), deployment root (HOSTED Compose).
 - Java loads literal configuration and completes `DatabaseBootstrap.initialize` before Spring startup, datasource and Flyway initialization.
 - Bootstrap connects to maintenance `postgres` through `DOCUKORE_BOOTSTRAP_*`; runtime uses `DB_*`, migrations `DOCUKORE_MIGRATION_*`, provisioning `DOCUKORE_PROVISIONING_*`.
-- Preserve existing role privileges, data and Flyway histories. Create genuinely missing application database/roles using supplied passwords; never rotate existing passwords or reset during ordinary startup.
+- Preserve existing role privileges, data and Flyway histories during ordinary startup. Create genuinely missing application database/roles using supplied passwords; never rotate existing passwords or reset during ordinary startup. Explicit development/test maintenance is governed by section 7.
 - Normal startup never initializes `docukore_test`. Explicit `--docukore.initialize-test` is dedicated test maintenance only.
 - Never reintroduce `.local/database.env`, `.local/bootstrap.properties`, duplicate credential sources or separate initializer containers.
-- Compose PostgreSQL reads selected bootstrap credentials literally from the same mounted `.env` through `postgres-env.sh`, then delegates to the official image entrypoint; never interpolate passwords in Compose.
+- Compose PostgreSQL reads selected bootstrap credentials literally from the same mounted `.env` through `postgres-env.sh`, then delegates to the official image entrypoint; never interpolate passwords in Compose. This installation design does not authorize creating containers during development tasks.
 - Use `DOCUKORE_ENV_FILE` or `-Ddocukore.env.file` with an absolute path for installed launchers; no working-directory dependency.
 
 ### Multi-tenancy
 
 Use PostgreSQL schema-per-tenant isolation.
 
-- One shared platform schema.
-- One isolated schema per medical cabinet.
-- Platform metadata belongs in the platform schema.
-- Clinical and business data belongs in the corresponding tenant schema.
-- Tenant identification and schema resolution must be handled by the backend.
-- Never trust tenant identifiers or schema names supplied directly by the frontend.
+- One shared platform schema for platform metadata.
+- One isolated schema per medical cabinet for its clinical and business data.
+- Tenant identification and schema resolution must be handled by the backend; never trust tenant identifiers or schema names supplied directly by the frontend.
 - Cross-tenant data access must be prevented and tested.
 
 ## 4. Mandatory Coding Standards
 
 ### Java and Spring Boot
 
-- Always use explicit constructor injection.
-- Never use field injection.
-- Do not use @Autowired.
-- Do not use Lombok-generated constructors.
-- Prefer final fields for injected dependencies.
+- Always use explicit constructor injection with final fields for injected dependencies where possible. Never use field injection, `@Autowired` or Lombok-generated constructors.
 - Use Java records for suitable DTOs.
 - Never expose JPA entities directly through REST APIs.
-- Keep controllers thin.
-- Keep business logic out of controllers.
+- Keep controllers thin and business logic outside controllers.
 - Use explicit transaction boundaries.
 - Use type-safe configuration properties.
 - Avoid giant services and unnecessary interfaces.
-- Use clear, consistent naming.
-
-A single constructor does not require @Autowired.
 
 ### Angular
 
@@ -100,164 +86,94 @@ A single constructor does not require @Autowired.
 
 ## 5. Security and Data Privacy
 
-Security must be enforced by the backend.
-
-Keep the following concepts separate:
-
-- Feature flags.
-- Subscription entitlements.
-- Individual user permissions.
-
-The SaaS administrator controls platform-level configuration and subscriptions.
-
-The doctor controls access and permissions for members of their cabinet.
-
-Secretary accounts must never automatically inherit doctor permissions.
-
-Never rely exclusively on frontend restrictions for authorization.
-
-Never expose medical information in application logs.
-
-Use fictional data for development and automated testing.
-
-All access to sensitive medical information must respect tenant isolation and authorization rules.
+- Enforce security, authorization and tenant isolation in the backend; never rely exclusively on frontend restrictions.
+- Keep feature flags, subscription entitlements and individual user permissions separate.
+- The SaaS administrator controls platform-level configuration and subscriptions.
+- The doctor controls access and permissions for members of their cabinet. Secretary accounts must never automatically inherit doctor permissions.
+- Never expose medical information in application logs or disclose credentials or secrets.
+- Use fictional data for development and automated testing.
+- Preserve existing authentication, authorization and tenant isolation during all changes.
+- Defer exhaustive production security audits and compliance hardening unless requested; do not introduce unnecessary future security frameworks. This does not relax the security requirements above.
 
 ## 6. Code Quality
 
-- Maintain consistent formatting and naming conventions.
-- Follow established project patterns rather than introducing alternatives.
+- Maintain consistent formatting and clear naming.
+- Follow established project patterns; repository-wide consistency takes priority over introducing an isolated alternative.
 - Prefer readable, testable code.
-- Test important business rules and failure scenarios.
-- Use real PostgreSQL integration tests when verifying database behavior.
-- Test security and tenant isolation explicitly.
-- Do not claim tests or builds passed unless they were actually executed.
 - Do not introduce dependencies without a clear justification.
+- Keep documentation synchronized with significant architectural changes without adding redundant documentation.
 
-## 7. Development Workflow
+## 7. Development Workflow and Permanent Preferences
 
-Work incrementally.
+### Scope and authorization
 
-Only implement the task currently requested.
+- Work incrementally on the currently agreed task only; do not generate future modules or the entire application prematurely.
+- Discussion, research, planning and review are read-only unless the user explicitly requests changes. An explicit implementation request authorizes that scope; "next", "continue" or a request for recommendations alone does not.
+- Before substantial changes, understand the affected components, conventions, dependencies and constraints; identify expected file changes and explain important architectural decisions when necessary.
+- When the user requests collaborative step-by-step development, obtain approval for the scope before implementation. One approval covers the agreed task, not every small edit.
+- Treat an approved task plan as authoritative; do not brainstorm or recreate it.
+- Implement the complete authorized scope without unnecessary interruptions. Preserve working functionality and do not repeat completed work.
+- Stop for genuine architectural blockers, destructive ambiguity or important scope changes.
 
-Do not jump ahead to future modules or generate the entire application in one operation.
+### Efficiency and focused exploration
 
-Before substantial changes:
-
-1. Inspect the existing project structure and conventions.
-2. Understand the affected components.
-3. Identify relevant dependencies and constraints.
-4. Explain important architectural decisions when necessary.
-5. Implement only the agreed scope.
-6. Run the relevant verification commands.
-7. Report what changed and what remains.
-
-Use the existing Context7 skill and rules for current framework and library documentation.
-
-Do not duplicate existing configuration or modify working OmniRoute settings without explicit authorization.
-
-Keep documentation synchronized with significant architectural changes.
-
-Consistency across the entire repository is more important than introducing a new pattern for an isolated piece of code.
-
-## User Workflow Preferences
-
-- Maximum development speed and efficient token usage.
-- Prefer implementation over prolonged planning.
-- At every new session, provide one concise project status report before working.
-- Use existing project reports instead of repeating investigations.
-- Never run expensive tests just to understand project status.
-- Avoid repetitive explanations and unnecessary documentation.
-- One concise completion report per major task.
-- Distinguish actual results from assumptions.
-
-## Aggressive Subagent Usage
-
-Use subagents proactively whenever available.
-
-- Parallelize independent backend, database, frontend and research work.
-- Use lightweight agents for inspections and simple tasks.
-- Use stronger agents for complex implementation and debugging.
-- Give each agent a clearly separated scope.
-- Avoid multiple agents editing the same files.
-- Main agent coordinates and integrates changes.
-- Do not let every subagent run its own builds or tests.
-- One agent should own verification.
-- Never create additional Docker containers through subagents.
-
-# User Working Preferences — Permanent
-
-## 1. Speed and efficiency
-- Prioritize implementation over lengthy planning.
-- Avoid repeated architecture investigations and redundant documentation.
-- Keep explanations, reports and tool output concise.
-- Save verbose logs to existing project artifact locations; show only relevant excerpts.
+- Prioritize implementation over prolonged planning, while respecting the authorization rules above.
+- Use existing project reports rather than repeating investigations. Do not run expensive tests merely to establish project status.
+- Start with known paths and the exact files identified by the task; read only relevant sections.
+- Expand exploration only when an actual dependency requires it. Avoid broad project-wide searches and never search the entire filesystem.
+- Prefer targeted searches with limited results. Do not reread inspected files unless they changed.
+- Never search generated directories for application source:
+  - `backend/target/`
+  - `frontend/node_modules/`
+  - `frontend/.angular/cache/`
+  - `frontend/dist/`
+  - `frontend/ui-visual-checks/browser-profile/`
+- Start implementation once the required contracts are understood.
+- Keep explanations and tool output concise. Save verbose logs to existing project artifact locations and show only relevant excerpts.
+- Use context-mode only when the source or output is large enough to benefit from compression. For a small, known set of files, use direct bounded reads; limit captured output and retrieve only the excerpts needed.
 - Avoid unnecessary waiting, polling and repeated commands.
 
-## 2. Subagents
-- Use subagents proactively and aggressively for independent tasks.
-- Parallelize backend, database, frontend and research work where useful.
-- Give each agent a clearly defined scope.
-- Avoid agents editing the same files.
-- Assign one agent to coordinate integration.
-- Avoid duplicate builds and tests from different agents.
-- Never allow subagents to create Docker containers.
+### Subagents
 
-## 3. Docker and PostgreSQL
-- NEVER create new Docker containers.
-- NEVER start Testcontainers.
-- Reuse the existing PostgreSQL infrastructure.
-- Never delete Docker containers or volumes.
-- Development/test database contents are disposable.
-- Destructive database operations are permitted on confirmed development/test databases.
-- Never target production.
-- Do not reset the database after every test.
-- Reuse databases and schemas; reset only when genuinely necessary.
+- Use subagents proactively for useful independent backend, database, frontend and research tasks; a small, tightly coupled task does not require delegation.
+- Use lightweight agents for inspections and simple tasks, and stronger agents for complex implementation and debugging.
+- Give each agent a clearly separated scope; avoid multiple agents editing the same files.
+- The main agent coordinates and integrates changes. Assign one owner for verification to avoid duplicate builds and tests.
+- All agents must follow the same workspace, configuration, database and Docker restrictions. Respect explicit task instructions prohibiting subagents.
 
-## 4. Testing
-- Do not build after every code edit.
-- Do not test after every small modification.
-- Complete coherent implementation batches before testing.
-- Prefer focused tests for changed functionality.
-- Do not rerun unchanged passing tests.
-- Perform one full backend verification at an appropriate milestone.
-- Never weaken tests or remove assertions to obtain a successful build.
-- Preserve meaningful integration coverage.
+### Docker and PostgreSQL operations
 
-## 5. Git
-- We are not currently committing or pushing.
-- No repetitive git status/diff inspections.
-- No staging, commits or pushes.
-- Track modified files during implementation.
-- Report changed files once at completion.
+- Never create new Docker containers, start Testcontainers, or delete containers or volumes.
+- Reuse the existing PostgreSQL infrastructure. If it is unavailable, report the blocker instead of creating infrastructure.
+- Never target production databases during development or testing.
+- Development/test database contents are disposable. Destructive database operations are permitted only on confirmed development/test databases as explicit maintenance, never as part of ordinary startup.
+- Reuse databases and schemas. Do not reset after every test; reset only when genuinely necessary.
+
+### Testing and verification
+
+- Test important business rules, failure scenarios, security and tenant isolation explicitly.
+- Use real PostgreSQL integration tests when verifying database behavior, reusing existing infrastructure as required above.
+- Complete coherent implementation batches before verification; do not build or test after every small edit.
+- Prefer focused tests for changed functionality. Do not rerun passing tests unless relevant code changed.
+- Perform one full backend verification at an appropriate backend implementation milestone; documentation-only or frontend-only tasks do not require a backend build.
+- Preserve meaningful integration coverage. Never weaken tests, remove assertions or disable tests to obtain a successful build.
+- Report only tests and builds actually executed; distinguish verified results from assumptions and disclose failures or skipped verification.
+
+### Git and change tracking
+
+- No staging, commits or pushes in the current workflow.
+- Avoid repetitive git status/diff inspections. Track modified files during implementation and review the final diff for unintended changes.
 - Never use reset, clean, checkout or restore to discard user changes.
 
-## 6. Security during development
-- Defer exhaustive production security audits and compliance hardening.
-- Preserve existing authentication, authorization and tenant isolation.
-- Avoid implementing unnecessary future security frameworks.
-- Never expose credentials or secrets.
+### Workspace and configuration protection
 
-## 7. Session opening
-At the beginning of every new Docukore session:
-- Give a concise status report.
-- Identify the current task and last completed task.
-- Identify unfinished work and blockers.
-- Include the latest actually verified test results.
-- Recommend the next action.
-- Use existing reports; do not run expensive tests just to prepare the report.
+- Keep all Docukore work, including created files and directories, inside the existing project directory.
+- The existing root `CLAUDE.md` is the primary permanent project instruction file; also follow the focused rules under `.claude/rules/`.
+- Never modify global Claude settings or configuration.
+- Do not modify project `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, OmniRoute configuration, environment variables or credentials without explicit authorization.
+- Do not duplicate existing configuration. Explain side effects before running setup, repair, upgrade or diagnostic commands that modify protected configuration.
 
-## 8. Task execution
-- One approval for the main agreed task, not every small edit.
-- Implement the complete agreed scope without unnecessary interruptions.
-- Preserve working functionality.
-- Do not repeat completed work.
-- Stop for genuine architectural blockers or destructive ambiguity.
-- Deliver one concise, factual completion report per task.
+### Session opening and completion
 
-## 9. Workspace boundary
-- All Docukore work must remain inside the existing project directory.
-- Do not create files or directories outside the project.
-- Do not search the entire filesystem.
-- Use known file paths directly.
-- Do not modify global Claude settings or configuration.
-- The existing root CLAUDE.md is the primary permanent project instruction file.
+- At the beginning of each new Docukore session, give one concise status report using existing reports: current task, last completed task, unfinished work, blockers, latest actually verified test results and recommended next action. State when information is unavailable rather than inferring it.
+- At completion, give one concise, factual report covering changed files, actual verification results and remaining work or blockers. Stop when the agreed scope is complete.

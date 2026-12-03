@@ -71,7 +71,7 @@ describe('WorkspaceShell', () => {
     http.expectNone('/api/cabinet/deletion-permissions');
   });
 
-  it('shows only the patient link when the roster denies management access', async () => {
+  it('shows Patients and Appointments when the roster denies team management access', async () => {
     restore();
     const fixture = TestBed.createComponent(WorkspaceShell);
     respondCapabilities(true);
@@ -79,10 +79,14 @@ describe('WorkspaceShell', () => {
     await fixture.whenStable();
     const element: HTMLElement = fixture.nativeElement;
     expect(element.querySelector('header')?.textContent).toContain('Fictional Doctor');
-    const links = element.querySelectorAll('nav a');
-    expect(links.length).toBe(1);
-    expect(links[0].getAttribute('href')).toBe('/workspace/patients');
-    expect(links[0].textContent).toContain('Patients');
+    expect(element.querySelectorAll('nav a').length).toBe(2);
+    expect(element.querySelector('nav a[href="/workspace/patients"]')?.textContent?.trim()).toBe(
+      'Patients'
+    );
+    expect(
+      element.querySelector('nav a[href="/workspace/appointments"]')?.textContent?.trim()
+    ).toBe('Appointments');
+    expect(element.querySelector('nav a[href="/workspace/team-access"]')).toBeNull();
     expect(element.querySelector('main router-outlet')).not.toBeNull();
     expect(element.querySelector('app-workspace-prototype')).toBeNull();
     expect(element.querySelector('nav [role="alert"]')).toBeNull();

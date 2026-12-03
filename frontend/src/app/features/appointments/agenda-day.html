@@ -1,0 +1,353 @@
+<section class="agenda" aria-labelledby="agenda-title">
+  <header class="agenda-header">
+    <div>
+      <h1 id="agenda-title">{{ i18n.text('appointments.day.title') }}</h1>
+      <p class="muted">{{ i18n.text('appointments.day.intro') }}</p>
+    </div>
+    @if (context()?.timeZone && canWrite()) {
+      <button class="primary" type="button" (click)="create()">
+        {{ i18n.text('appointments.dialog.createTitle') }}
+      </button>
+    }
+  </header>
+
+  @if (returnPatientId(); as patientId) {
+    <a [routerLink]="['/workspace/patients', patientId]">{{
+      i18n.text('appointments.patient.return')
+    }}</a>
+  }
+  @if (selectionLoading()) {
+    <p class="notice" role="status">{{ i18n.text('appointments.patient.loading') }}</p>
+  }
+  @if (selectionError(); as error) {
+    <div class="notice">
+      <p role="alert">{{ i18n.text(error) }}</p>
+      <button type="button" (click)="retrySelection()">{{ i18n.text('retry') }}</button>
+      <button type="button" (click)="closeEditor()">{{ i18n.text('patientCancel') }}</button>
+    </div>
+  }
+  @if (contextError(); as error) {
+    <div class="notice">
+      <p role="alert">{{ i18n.text(error) }}</p>
+      <button type="button" (click)="refreshContext()">{{ i18n.text('retry') }}</button>
+    </div>
+  }
+  @if (context(); as agendaContext) {
+    @if (timezoneContext(); as trustedContext) {
+      <app-agenda-time-zone
+        [context]="trustedContext"
+        (changed)="applyContext($event)"
+        (refreshRequested)="refreshContext()"
+      />
+    }
+  } @else if (checkingContext()) {
+    <p class="notice" role="status">{{ i18n.text('appointments.day.loading') }}</p>
+  }
+
+  @if (date(); as selectedDate) {
+    @if (context()?.timeZone; as zone) {
+      <div class="day-heading">
+        <div>
+          <h2>{{ formattedDate() }}</h2>
+          @if (!context()?.canWrite) {
+            <p class="muted">{{ i18n.text('appointments.day.readOnly') }}</p>
+          }
+        </div>
+        <div
+          class="controls"
+          role="group"
+          [attr.aria-label]="i18n.text('appointments.day.navigation')"
+        >
+          <button type="button" class="today" [disabled]="checkingContext()" (click)="goToday()">
+            {{ i18n.text('appointments.day.today') }}
+          </button>
+          <label class="date-control">
+            <span class="sr-only">{{ i18n.text('appointments.day.date') }}</span>
+            <input
+              #dateInput
+              type="date"
+              min="0001-01-01"
+              max="9999-12-31"
+              [value]="selectedDate"
+              (change)="pickDate(dateInput.value)"
+            />
+          </label>
+          <button type="button" [disabled]="selectedDate === '0001-01-01'" (click)="changeDay(-1)">
+            {{ i18n.text('appointments.day.previousDay') }}
+          </button>
+          <button type="button" [disabled]="selectedDate === '9999-12-31'" (click)="changeDay(1)">
+            {{ i18n.text('appointments.day.nextDay') }}
+          </button>
+        </div>
+      </div>
+      <div class="day-results" [attr.aria-busy]="day().kind === 'loading'">
+        @let current = day();
+        @switch (current.kind) {
+          @case ('loading') {
+            <p class="notice" role="status">{{ i18n.text('appointments.day.loading') }}</p>
+          }
+          @case ('error') {
+            <div class="notice">
+              <p role="alert">{{ i18n.text(current.key) }}</p>
+              <button
+                type="button"
+                (click)="
+                  current.key === 'appointments.error.setupRequired'
+                    ? refreshContext()
+                    : refreshDay()
+                "
+              >
+                {{ i18n.text('retry') }}
+              </button>
+            </div>
+          }
+          @case ('ready') {
+            @if (current.value.content.length) {
+              <ul class="bookings">
+                @for (row of current.value.content; track row.id) {
+                  <li class="booking" [class.cancelled]="row.status === 'CANCELLED'">
+                    <div class="booking-time">
+                      <span class="hours" dir="ltr"
+                        ><time [attr.datetime]="row.startsAt">{{
+                          formatTime(row.startsAt, row.timeZone)
+                        }}</time>
+                        –
+                        <time [attr.datetime]="row.endsAt">{{
+                          formatTime(row.endsAt, row.timeZone)
+                        }}</time></span
+                      >
+                      <span class="muted"
+                        ><bdi
+                          >{{ endpointLabel(row.startsAt, row.timeZone) }} –
+                          {{ endpointLabel(row.endsAt, row.timeZone) }}</bdi
+                        ></span
+                      >
+                      <span class="muted">{{ duration(row.durationMinutes) }}</span>
+                    </div>
+                    <div class="booking-patient">
+                      <strong
+                        ><bdi>{{ row.patient.firstName }} {{ row.patient.familyName }}</bdi></strong
+                      >
+                      <div class="patient-meta muted">
+                        <bdi>{{ row.patient.patientNumber }}</bdi><span aria-hidden="true">·</span>
+                        @if (row.patient.phone; as phone) {
+                          <bdi>{{ phone }}</bdi>
+                        } @else {
+                          <span>{{ i18n.text('appointments.day.noPhone') }}</span>
+                        }
+                      </div>
+                    </div>
+                    <div class="booking-actions">
+                      <span class="status" [attr.data-status]="row.status">{{
+                        i18n.text(statusKey(row.status))
+                      }}</span>
+                      <button #detailTrigger type="button" (click)="openDetail(row, detailTrigger)">
+                        {{ i18n.text('appointments.day.details') }}
+                      </button>
+                    </div>
+                  </li>
+                }
+              </ul>
+            } @else {
+              <p class="notice" role="status">{{ i18n.text('appointments.day.empty') }}</p>
+            }
+            @if (current.value.page > 0 || current.value.totalPages > 1) {
+              <nav
+                class="pagination"
+                [attr.aria-label]="i18n.text('appointments.day.paginationLabel')"
+              >
+                <button
+                  type="button"
+                  [disabled]="current.value.page === 0"
+                  (click)="changePage(current.value.page - 1, current.value.totalPages)"
+                >
+                  {{ i18n.text('patientPreviousPage') }}
+                </button>
+                <span>{{ pageLabel(current.value.page, current.value.totalPages) }}</span>
+                <button
+                  type="button"
+                  [disabled]="current.value.page + 1 >= current.value.totalPages"
+                  (click)="changePage(current.value.page + 1, current.value.totalPages)"
+                >
+                  {{ i18n.text('patientNextPage') }}
+                </button>
+              </nav>
+            }
+          }
+        }
+      </div>
+      @if (editor(); as activeEditor) {
+        <app-appointment-dialog
+          [date]="selectedDate"
+          [timeZone]="zone"
+          [appointment]="activeEditor.appointment"
+          [initialPatient]="activeEditor.patient ?? null"
+          [canWrite]="canWrite()"
+          [permissionRevision]="permissionRevision()"
+          (saved)="saved($event)"
+          (closed)="closeEditor()"
+          (refreshRequested)="refreshAfterEditorError()"
+        />
+      }
+    }
+  }
+
+  <p class="sr-only" role="status">{{ announcement() ? i18n.text(announcement()!) : '' }}</p>
+</section>
+
+@if (selectedDetail()) {
+  <dialog
+    #detailDialog
+    class="detail-modal"
+    aria-labelledby="appointment-detail-title"
+    (cancel)="onCancel($event)"
+  >
+    <header class="detail-header">
+      <h2 id="appointment-detail-title">{{ i18n.text('appointments.day.details') }}</h2>
+      <button
+        #detailClose
+        type="button"
+        [attr.aria-disabled]="savingStatus()"
+        (click)="!savingStatus() && closeDetail()"
+      >
+        {{ i18n.text('appointments.day.close') }}
+      </button>
+    </header>
+    @let currentDetail = detail();
+    @switch (currentDetail.kind) {
+      @case ('loading') {
+        <p role="status">{{ i18n.text('appointments.day.detailLoading') }}</p>
+      }
+      @case ('error') {
+        <p role="alert">{{ i18n.text(currentDetail.key) }}</p>
+        <button type="button" (click)="reloadDetail()">{{ i18n.text('retry') }}</button>
+      }
+      @case ('ready') {
+        @let booking = currentDetail.value;
+        <div class="detail-summary">
+          <div class="booking-patient">
+            <strong
+              ><bdi>{{ booking.patient.firstName }} {{ booking.patient.familyName }}</bdi></strong
+            >
+            <div class="patient-meta muted">
+              <bdi>{{ booking.patient.patientNumber }}</bdi><span aria-hidden="true">·</span>
+              @if (booking.patient.phone; as phone) {
+                <bdi>{{ phone }}</bdi>
+              } @else {
+                <span>{{ i18n.text('appointments.day.noPhone') }}</span>
+              }
+            </div>
+            <a [routerLink]="['/workspace/patients', booking.patient.id]">{{
+              i18n.text('appointments.day.openPatient')
+            }}</a>
+          </div>
+          <div class="booking-time">
+            <span class="hours" dir="ltr"
+              ><time [attr.datetime]="booking.startsAt">{{
+                formatTime(booking.startsAt, booking.timeZone)
+              }}</time>
+              –
+              <time [attr.datetime]="booking.endsAt">{{
+                formatTime(booking.endsAt, booking.timeZone)
+              }}</time></span
+            >
+            <span class="muted"
+              ><bdi
+                >{{ endpointLabel(booking.startsAt, booking.timeZone) }} –
+                {{ endpointLabel(booking.endsAt, booking.timeZone) }}</bdi
+              ></span
+            >
+            <span class="muted">{{ duration(booking.durationMinutes) }}</span>
+            <span class="status" [attr.data-status]="booking.status">{{
+              i18n.text(statusKey(booking.status))
+            }}</span>
+          </div>
+        </div>
+        @if (booking.reason || booking.notes || booking.cancellationReason) {
+          <dl class="details-text">
+            @if (booking.reason) {
+              <dt>{{ i18n.text('appointments.day.reason') }}</dt>
+              <dd dir="auto">{{ booking.reason }}</dd>
+            }
+            @if (booking.notes) {
+              <dt>{{ i18n.text('appointments.day.notes') }}</dt>
+              <dd dir="auto">{{ booking.notes }}</dd>
+            }
+            @if (booking.cancellationReason) {
+              <dt>{{ i18n.text('appointments.day.cancellationReason') }}</dt>
+              <dd dir="auto">{{ booking.cancellationReason }}</dd>
+            }
+          </dl>
+        } @else {
+          <p class="muted">{{ i18n.text('appointments.day.noDetails') }}</p>
+        }
+        @if (statusError(); as error) {
+          <p class="error" role="alert">{{ i18n.text(error) }}</p>
+        }
+        @if (savingStatus()) {
+          <p role="status">{{ i18n.text('appointments.day.savingStatus') }}</p>
+        }
+        @if (mustReloadDetail()) {
+          <button type="button" (click)="reloadDetail()">
+            {{ i18n.text('appointments.day.reloadDetail') }}
+          </button>
+        }
+        @if (confirmingCancellation()) {
+          <section class="confirmation" aria-labelledby="cancellation-title">
+            <h3 id="cancellation-title">{{ i18n.text('appointments.day.cancellationTitle') }}</h3>
+            <p>{{ i18n.text('appointments.day.cancellationHint') }}</p>
+            <label>
+              {{ i18n.text('appointments.day.cancellationReason') }}
+              <textarea
+                [formControl]="cancellationReason"
+                [readOnly]="savingStatus()"
+                maxlength="255"
+                rows="2"
+                dir="auto"
+              ></textarea>
+            </label>
+            <div class="controls">
+              <button #keepAppointment type="button" [disabled]="savingStatus()" (click)="keep()">
+                {{ i18n.text('appointments.day.keepAppointment') }}
+              </button>
+              <button
+                class="danger"
+                type="button"
+                [disabled]="
+                  !canWrite() || savingStatus() || mustReloadDetail() || cancellationReason.invalid
+                "
+                (click)="writeStatus(booking, 'CANCELLED')"
+              >
+                {{ i18n.text('appointments.day.confirmCancel') }}
+              </button>
+            </div>
+          </section>
+        } @else if (canWrite() && !mustReloadDetail()) {
+          <div class="controls status-actions">
+            @if (booking.status === 'SCHEDULED') {
+              <button type="button" [disabled]="savingStatus()" (click)="edit(booking)">
+                {{ i18n.text('appointments.dialog.editTitle') }}
+              </button>
+            }
+            @for (status of booking.allowedNextStatuses; track status) {
+              <button
+                #action
+                type="button"
+                [disabled]="savingStatus()"
+                (click)="chooseStatus(booking, status, action)"
+              >
+                {{ i18n.text(actionKey(status)) }}
+              </button>
+            }
+          </div>
+        }
+        <app-appointment-history
+          [appointmentId]="booking.id"
+          [timeZone]="booking.timeZone"
+          [revision]="booking.version"
+          (refreshRequested)="refreshContext()"
+        />
+      }
+    }
+  </dialog>
+}

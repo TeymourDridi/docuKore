@@ -1,0 +1,67 @@
+<section class="history" [attr.aria-label]="i18n.text('appointments.history.title')">
+  <h2>{{ i18n.text('appointments.history.title') }}</h2>
+  @let history = state();
+  <div role="status">
+    @if (history.status === 'loading') {
+      <p class="status">{{ i18n.text('appointments.history.loading') }}</p>
+    } @else if (history.status === 'ready' && history.result.content.length === 0) {
+      <p class="status">{{ i18n.text('appointments.history.empty') }}</p>
+    }
+  </div>
+  @if (history.status === 'error') {
+    <div class="error-state">
+      <p role="alert">{{ i18n.text('appointments.history.error') }}</p>
+      <button type="button" class="secondary" (click)="retry()">{{ i18n.text('retry') }}</button>
+    </div>
+  } @else if (history.status === 'ready') {
+    @let page = history.result;
+    @if (page.content.length > 0) {
+      <ol class="events" role="list">
+        @for (event of page.content; track event.id) {
+          <li class="event">
+            <div class="event-heading">
+              <h3>{{ i18n.text(eventKey(event.eventKind)) }}</h3>
+              <time [attr.datetime]="event.occurredAt">{{ formatDate(event.occurredAt) }}</time>
+            </div>
+            <p class="actor">{{ actorLabel(event.actorRole) }}</p>
+            @if (changeDetails(event); as change) {
+              <dl class="changes">
+                <div>
+                  <dt>{{ i18n.text('appointments.history.before') }}</dt>
+                  <dd>{{ change.before }}</dd>
+                </div>
+                <div>
+                  <dt>{{ i18n.text('appointments.history.after') }}</dt>
+                  <dd>{{ change.after }}</dd>
+                </div>
+              </dl>
+            }
+          </li>
+        }
+      </ol>
+    }
+    @if (page.totalPages > 1) {
+      <nav class="pagination" [attr.aria-label]="i18n.text('appointments.history.paginationLabel')">
+        <span class="page-summary">{{ pageSummary(page) }}</span>
+        <div class="page-controls">
+          <button
+            type="button"
+            class="secondary"
+            [disabled]="page.page === 0"
+            (click)="goToPage(page.page - 1)"
+          >
+            {{ i18n.text('patientPreviousPage') }}
+          </button>
+          <button
+            type="button"
+            class="secondary"
+            [disabled]="page.page + 1 >= page.totalPages"
+            (click)="goToPage(page.page + 1)"
+          >
+            {{ i18n.text('patientNextPage') }}
+          </button>
+        </div>
+      </nav>
+    }
+  }
+</section>
