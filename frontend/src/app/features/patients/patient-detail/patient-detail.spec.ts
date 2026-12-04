@@ -207,6 +207,41 @@ describe('Patient detail', () => {
     }
   );
 
+  it.each([
+    ['en', 'This patient cannot be deleted because appointment history exists.'],
+    ['fr', 'Ce patient ne peut pas être supprimé car un historique de rendez-vous existe.'],
+    ['ar', 'لا يمكن حذف هذا المريض لوجود سجل مواعيد.'],
+  ] as const)(
+    'localizes appointment history conflicts in %s without replaying deletion',
+    async (language, message) => {
+      supplyNativeDialogMethods();
+      canDeleteRecords.set(true);
+      TestBed.inject(LanguageService).select(language);
+      deletePatient.mockReturnValueOnce(
+        throwError(
+          () =>
+            new HttpErrorResponse({
+              status: 409,
+              error: { code: 'PATIENT_HAS_APPOINTMENTS', message: 'Private dependency detail' },
+            })
+        )
+      );
+      const harness = await RouterTestingHarness.create(patientUrl);
+      view(harness).querySelector<HTMLButtonElement>('button.danger-outline')!.click();
+      harness.detectChanges();
+      view(harness).querySelector<HTMLButtonElement>('dialog button.danger')!.click();
+      harness.detectChanges();
+      const alert = view(harness).querySelector<HTMLElement>('dialog [role="alert"]')!;
+      expect(alert.textContent).toContain(message);
+      expect(document.activeElement).toBe(alert);
+      expect(view(harness).querySelector<HTMLDialogElement>('dialog')?.open).toBe(true);
+      expect(view(harness).textContent).not.toContain('Private dependency detail');
+      expect(deletePatient).toHaveBeenCalledExactlyOnceWith(patient.id, 'first-token');
+      expect(getDeletionImpact).toHaveBeenCalledOnce();
+      expect(listPatients).not.toHaveBeenCalled();
+    }
+  );
+
   it('discards a pending deletion preview on patient navigation, including in Arabic', async () => {
     supplyNativeDialogMethods();
     canDeleteRecords.set(true);

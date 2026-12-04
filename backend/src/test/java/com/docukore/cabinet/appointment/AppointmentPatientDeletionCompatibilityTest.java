@@ -92,8 +92,8 @@ class AppointmentPatientDeletionCompatibilityTest extends SharedSpringBootTest
             UUID appointmentId = UUID.fromString(appointment.get("id").asString());
             long auditBefore = countFor(cabinet, "audit_logs", "entity_id", patient);
             HttpResponse<String> rejected = browser.delete(patientPath(patient), token, true);
-            assertEquals(500, rejected.statusCode());
-            assertEquals("UNAVAILABLE", JSON.readTree(rejected.body()).get("code").asString());
+            assertEquals(409, rejected.statusCode());
+            assertEquals("PATIENT_HAS_APPOINTMENTS", JSON.readTree(rejected.body()).get("code").asString());
             assertTrue(rejected.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
             assertFalse(rejected.body().contains("appointments_patient_fk"));
             assertFalse(rejected.body().contains(patient.toString()));
@@ -108,6 +108,39 @@ class AppointmentPatientDeletionCompatibilityTest extends SharedSpringBootTest
             assertEquals(auditBefore, countFor(cabinet, "audit_logs", "entity_id", patient));
             assertEquals(0, countDeleteAudits(cabinet, patient, appointmentId, clinical));
         }
+    }
+
+    @Test
+    void patientWithoutAppointmentHistoryCanStillBeDeleted() throws Exception
+    {
+        var cabinet = newCabinet();
+        var browser = fixture.login(freshOwner);
+        UUID patient = fixture.insertPatient(cabinet);
+        ClinicalRows clinical = addClinicalRows(cabinet, patient);
+        String confirmation = token(browser.get(patientPath(patient) + "/deletion-impact"));
+        deleted(browser.delete(patientPath(patient), confirmation, true));
+        assertEquals(0, countFor(cabinet, "patients", "id", patient));
+        assertEquals(0, countFor(cabinet, "consultations", "id", clinical.consultation()));
+        assertEquals(0, countFor(cabinet, "patient_allergies", "id", clinical.allergy()));
+        assertEquals(0, countFor(cabinet, "patient_conditions", "id", clinical.condition()));
+        assertEquals(0, countFor(cabinet, "patient_medical_alerts", "id", clinical.alert()));
+        assertEquals(5, countDeleteAudits(cabinet, patient, UUID.randomUUID(), clinical));
+    }
+
+    @Test
+    void tenantWithoutAppointmentsRetainsPatientDeletion() throws Exception
+    {
+        freshOwner = fixture.newOwner();
+        var cabinet = fixture.newV14Cabinet(freshOwner);
+        var browser = fixture.login(freshOwner);
+        UUID patient = fixture.insertPatient(cabinet);
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM information_schema.tables"
+            + " WHERE table_schema = ? AND table_name = 'appointments'", Long.class, cabinet.schemaName()));
+        String confirmation = token(browser.get(patientPath(patient) + "/deletion-impact"));
+        deleted(browser.delete(patientPath(patient), confirmation, true));
+        assertEquals(0, countFor(cabinet, "patients", "id", patient));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + table(cabinet, "audit_logs")
+            + " WHERE entity_type = 'patient' AND entity_id = ? AND operation = 'DELETE'", Long.class, patient));
     }
 
     @Test
@@ -177,8 +210,8 @@ class AppointmentPatientDeletionCompatibilityTest extends SharedSpringBootTest
             }
             JsonNode booked = json(creation.get(25, TimeUnit.SECONDS), 201);
             HttpResponse<String> rejected = deletion.get(25, TimeUnit.SECONDS);
-            assertEquals(500, rejected.statusCode());
-            assertEquals("UNAVAILABLE", JSON.readTree(rejected.body()).get("code").asString());
+            assertEquals(409, rejected.statusCode());
+            assertEquals("PATIENT_HAS_APPOINTMENTS", JSON.readTree(rejected.body()).get("code").asString());
             assertTrue(rejected.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
             assertFalse(rejected.body().contains(patient.toString()));
             assertEquals(patient.toString(), booked.get("patient").get("id").asString());

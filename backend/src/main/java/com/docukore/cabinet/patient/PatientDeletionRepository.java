@@ -51,6 +51,44 @@ class PatientDeletionRepository
         });
     }
 
+    /**
+     * Checks the tenant's appointment history after the deletion transaction locks the patient FOR UPDATE.
+     *
+     * @param patientId the trusted patient identifier already scoped by the deletion transaction
+     * @return whether appointment history is present
+     */
+    boolean hasAppointmentHistory(UUID patientId)
+    {
+        return inTransaction(connection ->
+        {
+            // Older tenant schemas have no agenda. Inspect the catalog, never runtime Flyway history.
+            try (var relation = connection.prepareStatement("SELECT pg_catalog.to_regclass(?) IS NOT NULL"))
+            {
+                relation.setString(1, schema() + ".appointments");
+                try (var rows = relation.executeQuery())
+                {
+                    rows.next();
+                    if (!rows.getBoolean(1))
+                    {
+                        return false;
+                    }
+                }
+            }
+            try (var statement = connection.prepareStatement("SELECT EXISTS (SELECT 1 FROM " + schema()
+                + ".appointments AS appointment JOIN " + schema() + ".patients AS patient"
+                + " ON patient.id = appointment.patient_id WHERE patient.cabinet_id = ? AND patient.id = ?)"))
+            {
+                statement.setObject(1, TenantContext.requireCabinetId());
+                statement.setObject(2, patientId);
+                try (var rows = statement.executeQuery())
+                {
+                    rows.next();
+                    return rows.getBoolean(1);
+                }
+            }
+        });
+    }
+
     void deletePatient(UUID patientId)
     {
         String sql = "DELETE FROM %s.patients WHERE cabinet_id = ? AND id = ?".formatted(schema());

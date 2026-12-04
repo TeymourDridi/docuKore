@@ -130,6 +130,13 @@ public class PatientErrors
         return error(HttpStatus.CONFLICT, "DELETION_CONFIRMATION_STALE", "Review and confirm chart deletion again.");
     }
 
+    @ExceptionHandler(PatientDeletionService.HasAppointments.class)
+    ResponseEntity<ApiError> patientHasAppointments()
+    {
+        return error(HttpStatus.CONFLICT, "PATIENT_HAS_APPOINTMENTS",
+            "This patient cannot be deleted because appointment history exists.");
+    }
+
     @ExceptionHandler(TenantDeletionReadiness.Unavailable.class)
     ResponseEntity<ApiError> deletionUnavailable()
     {

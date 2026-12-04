@@ -458,6 +458,8 @@ export const fr = {
   deletionSaving: 'Suppression en cours…',
   deletionWriteError:
     'Impossible de supprimer cet élément. Vérifiez le dossier avant de réessayer.',
+  deletionPatientHasAppointments:
+    'Ce patient ne peut pas être supprimé car un historique de rendez-vous existe.',
   deletionNoAccess: 'Vous n’avez pas l’autorisation de supprimer cet élément.',
   deletionRecordUnavailable: 'Le dossier ou l’élément n’est plus disponible.',
   deletionUnavailable: 'La suppression est actuellement indisponible dans ce cabinet.',
@@ -954,6 +956,8 @@ export const translations: Record<Language, Messages> = {
     deletionPreviewError: 'Could not load the records to be deleted.',
     deletionSaving: 'Deleting…',
     deletionWriteError: 'Could not delete this record. Check the record before trying again.',
+    deletionPatientHasAppointments:
+      'This patient cannot be deleted because appointment history exists.',
     deletionNoAccess: 'You do not have permission to delete this record.',
     deletionRecordUnavailable: 'The patient or record is no longer available.',
     deletionUnavailable: 'Deletion is currently unavailable in this cabinet.',
@@ -1433,6 +1437,7 @@ export const translations: Record<Language, Messages> = {
     deletionPreviewError: 'تعذر تحميل السجلات التي ستُحذف.',
     deletionSaving: 'جارٍ الحذف…',
     deletionWriteError: 'تعذر حذف هذا السجل. تحقّق من السجل قبل إعادة المحاولة.',
+    deletionPatientHasAppointments: 'لا يمكن حذف هذا المريض لوجود سجل مواعيد.',
     deletionNoAccess: 'ليس لديك إذن لحذف هذا السجل.',
     deletionRecordUnavailable: 'ملف المريض أو السجل لم يعد متاحًا.',
     deletionUnavailable: 'الحذف غير متاح حاليًا في هذه العيادة.',

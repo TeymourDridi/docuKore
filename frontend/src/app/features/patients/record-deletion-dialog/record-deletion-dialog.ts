@@ -176,6 +176,8 @@ function deletionError(error: unknown, fallback: TranslationKey): TranslationKey
   if (error instanceof HttpErrorResponse) {
     if (error.status === 403) return 'deletionNoAccess';
     if (error.status === 404) return 'deletionRecordUnavailable';
+    if (error.status === 409 && error.error?.code === 'PATIENT_HAS_APPOINTMENTS')
+      return 'deletionPatientHasAppointments';
     if (error.status === 503 && error.error?.code === 'DELETION_UNAVAILABLE')
       return 'deletionUnavailable';
   }

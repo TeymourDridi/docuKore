@@ -85,6 +85,12 @@ public class PatientDeletionService
             {
                 throw new ConfirmationStale();
             }
+            // Appointment creation holds FOR KEY SHARE on this same parent until commit.
+            // Under READ COMMITTED this statement sees a creation that won the lock first.
+            if (records.hasAppointmentHistory(patientId))
+            {
+                throw new HasAppointments();
+            }
             for (ClinicalRecord record : ClinicalRecord.values())
             {
                 for (UUID removed : records.deleteClinicalRecords(patientId, record, null))
@@ -145,6 +151,11 @@ public class PatientDeletionService
     private UUID soleCabinet()
     {
         return authorization.requireSoleAvailableCabinet(currentAccount.requireId());
+    }
+
+    /** Appointment history must remain attached to its patient. */
+    static final class HasAppointments extends RuntimeException
+    {
     }
 
     /** No confirmation precondition was supplied. */
