@@ -1,7 +1,6 @@
 package com.docukore.cabinet.patient;
 
 import com.docukore.cabinet.patient.PatientDeletionRepository.ClinicalRecord;
-import jakarta.validation.Valid;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -43,7 +42,7 @@ public class ConsultationController
 
     @PostMapping
     ResponseEntity<ConsultationResponse> create(@PathVariable UUID patientId,
-                                               @Valid @RequestBody CreateConsultationRequest request)
+                                               @RequestBody CreateConsultationRequest request)
     {
         return ResponseEntity.status(HttpStatus.CREATED).header("Cache-Control", "no-store")
             .body(consultations.create(patientId, request));

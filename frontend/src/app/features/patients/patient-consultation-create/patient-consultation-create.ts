@@ -31,9 +31,16 @@ import {
   toOffsetDateTime,
 } from './consultation-date-time';
 
+import {
+  changedConsultationClinicalFields,
+  createConsultationClinicalForm,
+} from '../consultation-clinical-fields';
+import { ConsultationClinicalField } from '../consultation.model';
+import { PatientConsultationFields } from '../patient-consultation-fields/patient-consultation-fields';
+
 @Component({
   selector: 'app-patient-consultation-create',
-  imports: [ReactiveFormsModule],
+  imports: [ReactiveFormsModule, PatientConsultationFields],
   templateUrl: './patient-consultation-create.html',
   styleUrl: './patient-consultation-create.scss',
 })
@@ -46,13 +53,15 @@ export class PatientConsultationCreate {
   private readonly api = inject(ConsultationApi);
   private readonly destroyRef = inject(DestroyRef);
   private readonly dateInput = viewChild.required<ElementRef<HTMLInputElement>>('dateInput');
-  private readonly serverFieldErrors = signal<ConsultationFieldErrors>({});
+  private readonly clinicalFields = viewChild.required(PatientConsultationFields);
+  protected readonly serverFieldErrors = signal<ConsultationFieldErrors>({});
 
   protected readonly saving = signal(false);
   protected readonly submitFailed = signal(false);
   protected readonly form = inject(NonNullableFormBuilder).group({
     consultationDate: [formatLocalDateTime(new Date()), validateConsultationDate],
     note: ['', validateConsultationNote],
+    clinical: createConsultationClinicalForm(),
   });
 
   constructor() {
@@ -65,7 +74,7 @@ export class PatientConsultationCreate {
     );
   }
 
-  protected clearFieldError(field: ConsultationField): void {
+  protected clearFieldError(field: ConsultationField | ConsultationClinicalField): void {
     if (this.serverFieldErrors()[field]) {
       this.serverFieldErrors.update((errors) => ({ ...errors, [field]: undefined }));
     }
@@ -86,6 +95,7 @@ export class PatientConsultationCreate {
     if (this.form.invalid) {
       this.form.markAllAsTouched();
       if (date.invalid) this.dateInput().nativeElement.focus();
+      else if (this.form.controls.clinical.invalid) this.clinicalFields().focusFirstInvalid();
       return;
     }
 
@@ -96,6 +106,7 @@ export class PatientConsultationCreate {
     const request: CreateConsultationRequest = {
       consultationDate: toOffsetDateTime(selectedDate),
       ...(strippedConsultationNote(note) ? { note } : {}),
+      ...changedConsultationClinicalFields(this.form.controls.clinical),
     };
 
     this.saving.set(true);

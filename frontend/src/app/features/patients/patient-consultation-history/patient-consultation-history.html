@@ -97,10 +97,25 @@
                 (cancelled)="closeEdit(consultation, editButton)"
                 (saved)="consultationUpdated($event)"
               />
-            } @else if (consultation.note !== null) {
-              <p class="note" dir="auto">{{ consultation.note }}</p>
             } @else {
-              <p class="note note-unavailable">{{ i18n.text('consultationNoteUnavailable') }}</p>
+              @let details = clinicalDetails(consultation);
+              @if (details.length) {
+                <dl class="clinical-details">
+                  @for (detail of details; track detail.label) {
+                    <div>
+                      <dt>{{ i18n.text(detail.label) }}</dt>
+                      <dd dir="auto">
+                        {{ detail.value + (detail.unit ? ' ' + i18n.text(detail.unit) : '') }}
+                      </dd>
+                    </div>
+                  }
+                </dl>
+              }
+              @if (consultation.note !== null) {
+                <p class="note" dir="auto">{{ consultation.note }}</p>
+              } @else {
+                <p class="note note-unavailable">{{ i18n.text('consultationNoteUnavailable') }}</p>
+              }
             }
           </li>
         }

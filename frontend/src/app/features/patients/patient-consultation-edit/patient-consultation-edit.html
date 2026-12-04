@@ -33,6 +33,13 @@
         <p class="field-error" id="consultation-edit-date-error">{{ i18n.text(dateError) }}</p>
       }
     </div>
+    <app-patient-consultation-fields
+      [form]="form.controls.clinical"
+      idPrefix="consultation-edit"
+      [saving]="saving()"
+      [serverErrors]="serverFieldErrors()"
+      (fieldChanged)="clearFieldError($event)"
+    />
     @let noteError = fieldError('note');
     <div class="field">
       <label for="consultation-edit-note">{{ i18n.text('consultationNoteLabel') }}</label>

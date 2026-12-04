@@ -68,11 +68,11 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void freshSchemasHaveTwentyTwoTablesAndIndependentFifteenVersionHistories()
+    void freshSchemasHaveTwentyTwoTablesAndIndependentSixteenVersionHistories()
     {
         String first = tenant("latest");
         String second = tenant("latest");
-        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"),
+        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"),
             history(first));
         assertEquals(history(first), history(second));
         assertEquals(22, jdbc.queryForObject(
@@ -401,7 +401,7 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         contact(schema, id, "PHONE", PHONE, true);
         assertEquals(List.of("1", "2", "3", "4", "5", "6"), history(schema));
         tenantFlyway(schema, "latest").migrate();
-        assertEquals(15, history(schema).size());
+        assertEquals(16, history(schema).size());
         assertEquals(1, jdbc.queryForObject(
             "SELECT count(*) FROM " + schema + ".patients WHERE id = ?",
             Integer.class, id));
@@ -419,7 +419,7 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         List<String> originalHistory = history(schema);
         tenantFlyway(schema, "latest").migrate();
         assertEquals(originalHistory, history(schema).subList(0, 8));
-        assertEquals("15", history(schema).getLast());
+        assertEquals("16", history(schema).getLast());
         assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".patients", Integer.class));
         assertEquals("PAT-000042", jdbc.queryForObject(
             "SELECT patient_number FROM " + schema + ".patients WHERE id = ?", String.class, id));
@@ -504,6 +504,48 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
             + " WHERE version::integer <= 11 ORDER BY installed_rank"));
         assertEquals("12", history(schema).getLast());
         assertTrue(jdbc.queryForObject(updatePrivilege, Boolean.class, consultations));
+    }
+
+    @Test
+    void structuredConsultationUpgradePreservesLegacyRowsAndAppliedHistory()
+    {
+        String schema = tenant("15");
+        String table = schema + ".consultations";
+        UUID patientId = patient(schema, "P001");
+        UUID noted = consult(schema, patientId, "Fictional note.\nSecond line.");
+        consult(schema, patientId, null);
+        String originalColumns = "SELECT id, patient_id, consultation_date, note, created_at, updated_at FROM ";
+        var rows = jdbc.queryForList(originalColumns + table + " ORDER BY id");
+        String historyQuery = "SELECT * FROM " + schema
+            + ".flyway_schema_history_tenant WHERE version::integer <= 15 ORDER BY installed_rank";
+        var applied = jdbc.queryForList(historyQuery);
+
+        assertEquals(1, tenantFlyway(schema, "16").migrate().migrationsExecuted);
+
+        assertEquals(rows, jdbc.queryForList(originalColumns + table + " ORDER BY id"));
+        assertEquals(applied, jdbc.queryForList(historyQuery));
+        assertEquals("16", history(schema).getLast());
+        List<String> fields = List.of("motif", "symptoms", "medical_observations", "clinical_examination",
+            "blood_pressure", "heart_rate", "temperature_c", "weight_kg", "diagnosis", "treatment",
+            "recommendations", "follow_up");
+        for (String field : fields)
+        {
+            assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE " + field + " IS NULL",
+                Integer.class));
+            assertTrue(jdbc.queryForObject(
+                "SELECT pg_catalog.has_column_privilege('docukore_app', ?, ?, 'UPDATE')", Boolean.class, table, field));
+        }
+        for (String field : List.of("id", "patient_id", "created_at"))
+        {
+            assertFalse(jdbc.queryForObject(
+                "SELECT pg_catalog.has_column_privilege('docukore_app', ?, ?, 'UPDATE')", Boolean.class, table, field));
+        }
+        assertDatabaseError("23514", "consultations_heart_rate_check",
+            () -> jdbc.update("UPDATE " + table + " SET heart_rate = 0 WHERE id = ?", noted));
+        assertDatabaseError("23514", "consultations_temperature_c_check",
+            () -> jdbc.update("UPDATE " + table + " SET temperature_c = 'NaN' WHERE id = ?", noted));
+        assertDatabaseError("23514", "consultations_weight_kg_check",
+            () -> jdbc.update("UPDATE " + table + " SET weight_kg = -1 WHERE id = ?", noted));
     }
 
     @Test

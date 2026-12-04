@@ -73,9 +73,13 @@ public class ConsultationService
         {
             patientLock.beforeClinicalWrite(patientId);
             Instant now = clock.instant();
-            Instant date = parseConsultationDate(request.consultationDate(), now);
-            ConsultationResponse saved = consultations.insert(new Consultation(patientId, date, request.note(),
-                now.truncatedTo(ChronoUnit.MICROS)));
+            ConsultationRequestFields fields = request.fields();
+            fields.requireEditableFields();
+            Instant date = parseConsultationDate(fields.text("consultationDate", 35), now);
+            String note = fields.text("note", ConsultationRequestFields.NARRATIVE_LIMIT);
+            ConsultationClinicalFields clinical = ConsultationClinicalFields.EMPTY.merge(fields);
+            ConsultationResponse saved = consultations.insert(new Consultation(patientId, date, note,
+                now.truncatedTo(ChronoUnit.MICROS), clinical));
             audit.recordEvent(TenantContext.requireCabinetId(), "consultation", saved.id(), "CREATE", null);
             return saved;
         }));
@@ -85,15 +89,19 @@ public class ConsultationService
     {
         return cabinetAccess.executeWrite(soleCabinet(), () -> writes.execute(status ->
         {
-            request.requireEditableFields();
+            ConsultationRequestFields fields = request.fields();
+            fields.requireEditableFields();
             patientLock.beforeClinicalWrite(patientId);
             Consultation consultation = consultations.findForUpdate(patientId, consultationId);
             ConsultationResponse before = consultation.toResponse();
             Instant now = clock.instant();
-            Instant date = request.has("consultationDate")
-                ? parseConsultationDate(request.consultationDate(), now) : before.consultationDate();
-            String note = request.has("note") ? request.note() : before.note();
-            if (date.equals(before.consultationDate()) && Objects.equals(note, before.note()))
+            Instant date = fields.has("consultationDate")
+                ? parseConsultationDate(fields.text("consultationDate", 35), now) : before.consultationDate();
+            String note = fields.has("note") ? fields.text("note", ConsultationRequestFields.NARRATIVE_LIMIT)
+                : before.note();
+            ConsultationClinicalFields clinical = before.clinicalFields().merge(fields);
+            if (date.equals(before.consultationDate()) && Objects.equals(note, before.note())
+                && clinical.equals(before.clinicalFields()))
             {
                 return before;
             }
@@ -103,7 +111,7 @@ public class ConsultationService
             {
                 updatedAt = before.updatedAt().plus(1, ChronoUnit.MICROS);
             }
-            consultation.update(date, note, updatedAt);
+            consultation.update(date, note, updatedAt, clinical);
             ConsultationResponse saved = consultations.flushAndRead(consultation);
             audit.recordEvent(TenantContext.requireCabinetId(), "consultation", saved.id(), "UPDATE", null);
             return saved;

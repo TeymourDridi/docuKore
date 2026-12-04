@@ -20,10 +20,10 @@ public class ConsultationRepository
         WHERE c.patientId = p.id AND p.id = :patient AND p.cabinetId = :cabinet
         """;
 
-    /** Six public fields; patient demographics and the initial note are never fetched. */
+    /** Consultation values only; patient demographics and initial note are never fetched. */
     private static final String PROJECTION = """
         SELECT new com.docukore.cabinet.patient.ConsultationResponse(
-            c.id, c.patientId, c.consultationDate, c.note, c.createdAt, c.updatedAt)
+            c.id, c.patientId, c.consultationDate, c.note, c.createdAt, c.updatedAt, c.clinicalFields)
         """;
 
     /** Factory for the tenant entity manager participating in the service transaction. */

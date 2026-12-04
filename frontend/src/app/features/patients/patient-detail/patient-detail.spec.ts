@@ -11,7 +11,11 @@ import { CabinetDeletionAccess } from '../../deletion-permissions/cabinet-deleti
 import { LanguageService } from '../../../i18n/language.service';
 import { supplyNativeDialogMethods } from '../record-deletion-dialog/native-dialog.testing';
 import { ConsultationApi } from '../consultation-api';
-import { Consultation, ConsultationPage } from '../consultation.model';
+import {
+  Consultation,
+  ConsultationPage,
+  emptyConsultationClinicalFields,
+} from '../consultation.model';
 import { PatientApi } from '../patient-api';
 import { PatientMedicalInformationApi } from '../patient-medical-information-api';
 import { PatientDetail, PatientPage } from '../patient.model';
@@ -43,6 +47,7 @@ const consultationFormSelector = 'app-patient-consultation-create form';
 const consultationDateInput = '2024-06-15T09:00';
 const consultationNote = 'Fictional consultation note';
 const createdConsultation: Consultation = {
+  ...emptyConsultationClinicalFields,
   id: '55555555-5555-4555-8555-555555555555',
   patientId: patient.id,
   consultationDate: new Date(consultationDateInput).toISOString(),
@@ -508,7 +513,8 @@ describe('Patient detail', () => {
   it('preserves the consultation page while hiding it through an edit and same-patient refresh', async () => {
     const refresh = new Subject<PatientDetail>();
     getPatient.mockReturnValueOnce(of(patient)).mockReturnValueOnce(refresh);
-    const consultation = {
+    const consultation: Consultation = {
+      ...emptyConsultationClinicalFields,
       id: '33333333-3333-4333-8333-333333333333',
       patientId: patient.id,
       consultationDate: '2024-06-15T09:00:00Z',

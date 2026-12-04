@@ -1,11 +1,13 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { AbstractControl, ValidatorFn, Validators } from '@angular/forms';
 import { TranslationKey } from '../../i18n/translations';
-import { CreateConsultationRequest } from './consultation.model';
+import { ConsultationClinicalField, emptyConsultationClinicalFields } from './consultation.model';
 import { parseLocalDateTime } from './patient-consultation-create/consultation-date-time';
 
-export type ConsultationField = keyof CreateConsultationRequest;
-export type ConsultationFieldErrors = Partial<Record<ConsultationField, TranslationKey>>;
+export type ConsultationField = 'consultationDate' | 'note';
+export type ConsultationFieldErrors = Partial<
+  Record<ConsultationField | ConsultationClinicalField, TranslationKey>
+>;
 
 // Match the backend's String.strip() rather than JavaScript's trim().
 const javaWhitespace =
@@ -50,5 +52,10 @@ export function consultationApiFieldErrors(error: unknown): ConsultationFieldErr
       ? { consultationDate: 'consultationDateRejected' }
       : {}),
     ...(Object.hasOwn(errors, 'note') ? { note: 'consultationNoteRejected' } : {}),
+    ...Object.fromEntries(
+      Object.keys(emptyConsultationClinicalFields)
+        .filter((field) => Object.hasOwn(errors, field))
+        .map((field) => [field, 'consultationClinicalFieldRejected'])
+    ),
   };
 }

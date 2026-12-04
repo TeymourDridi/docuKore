@@ -6,8 +6,13 @@ import {
   ConsultationPage,
   CreateConsultationRequest,
   UpdateConsultationRequest,
+  emptyConsultationClinicalFields,
 } from './consultation.model';
 import { PatientId } from './patient.model';
+
+const clinicalKeys = Object.keys(
+  emptyConsultationClinicalFields
+) as (keyof typeof emptyConsultationClinicalFields)[];
 
 @Injectable({ providedIn: 'root' })
 export class ConsultationApi {
@@ -34,6 +39,11 @@ export class ConsultationApi {
     const body: UpdateConsultationRequest = {
       ...(request.consultationDate !== undefined && { consultationDate: request.consultationDate }),
       ...(request.note !== undefined && { note: request.note }),
+      ...Object.fromEntries(
+        clinicalKeys.flatMap((field) =>
+          request[field] === undefined ? [] : [[field, request[field]]]
+        )
+      ),
     };
     return this.http.patch<Consultation>(
       `${this.consultationsUrl(patientId)}/${encodeURIComponent(consultationId)}`,

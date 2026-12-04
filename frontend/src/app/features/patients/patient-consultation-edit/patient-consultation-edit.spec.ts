@@ -3,11 +3,12 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
 import { LanguageService } from '../../../i18n/language.service';
-import { Consultation } from '../consultation.model';
+import { Consultation, emptyConsultationClinicalFields } from '../consultation.model';
 import { PatientConsultationEdit } from './patient-consultation-edit';
 
 const patientId = '11111111-1111-4111-8111-111111111111';
 const original: Consultation = {
+  ...emptyConsultationClinicalFields,
   id: '22222222-2222-4222-8222-222222222222',
   patientId,
   consultationDate: '2025-07-17T15:18:49.123456Z',
@@ -66,7 +67,7 @@ describe('PatientConsultationEdit', () => {
     view = fixture.nativeElement;
     form = view.querySelector('form')!;
     date = view.querySelector('input[type="datetime-local"]')!;
-    note = view.querySelector('textarea')!;
+    note = view.querySelector('textarea[formControlName="note"]')!;
   }
 
   function enter(field: HTMLInputElement | HTMLTextAreaElement, value: string): void {
@@ -105,6 +106,21 @@ describe('PatientConsultationEdit', () => {
     expect(date.value).toHaveLength(16);
     expect(note.value).toBe('Fictional first line\nFictional second line');
     expect(document.activeElement).toBe(date);
+  });
+
+  it('clears a prefilled clinical field without changing the encounter time or other values', () => {
+    const saved = { ...original, bloodPressure: '12.5/8', temperatureC: 0, weightKg: 62.35 };
+    open(saved);
+    const pressure = view.querySelector<HTMLInputElement>('#consultation-edit-bloodPressure')!;
+    const temperature = view.querySelector<HTMLInputElement>('#consultation-edit-temperatureC')!;
+    expect(pressure.value).toBe('12.5/8');
+    expect(temperature.value).toBe('0');
+    enter(temperature, '0.0');
+    enter(pressure, '');
+    click('Save changes');
+    const request = expectPatch();
+    expect(request.request.body).toEqual({ bloodPressure: null });
+    request.flush({ ...saved, bloodPressure: null });
   });
 
   it('sends only the note after restoring the original displayed minute', () => {

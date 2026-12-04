@@ -7,7 +7,7 @@ import {
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
 import { LanguageService } from '../../../i18n/language.service';
-import { Consultation } from '../consultation.model';
+import { Consultation, emptyConsultationClinicalFields } from '../consultation.model';
 import { PatientConsultationCreate } from './patient-consultation-create';
 
 const patientId = '11111111-1111-4111-8111-111111111111';
@@ -15,6 +15,7 @@ const endpoint = `/api/patients/${patientId}/consultations`;
 const currentMinute = '2026-02-03T04:05';
 const pastMinute = '2026-02-02T09:15';
 const consultation: Consultation = {
+  ...emptyConsultationClinicalFields,
   id: '22222222-2222-4222-8222-222222222222',
   patientId,
   consultationDate: '2026-02-02T09:15:00Z',
@@ -91,6 +92,28 @@ describe('PatientConsultationCreate', () => {
     click('Save consultation');
     return http.expectOne({ method: 'POST', url: endpoint });
   }
+
+  it('records entered clinical values, including a zero temperature, with other fields omitted', () => {
+    const symptoms = view.querySelector<HTMLTextAreaElement>('#consultation-create-symptoms')!;
+    const temperature = view.querySelector<HTMLInputElement>('#consultation-create-temperatureC')!;
+    enter(symptoms, 'First line\nSecond line');
+    enter(temperature, '0');
+    const request = save();
+    expect(request.request.body).toEqual({
+      consultationDate: expect.any(String),
+      symptoms: 'First line\nSecond line',
+      temperatureC: 0,
+    });
+    request.flush(consultation);
+  });
+
+  it('blocks a fractional heart rate instead of omitting it from the POST', () => {
+    const pulse = view.querySelector<HTMLInputElement>('#consultation-create-heartRate')!;
+    enter(pulse, '72.5');
+    submit();
+    expect(pulse.getAttribute('aria-invalid')).toBe('true');
+    http.expectNone(() => true);
+  });
 
   it('focuses the date, defaults to the current local minute, and leaves the note empty', async () => {
     await fixture.whenStable();

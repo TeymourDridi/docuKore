@@ -1,6 +1,7 @@
 package com.docukore.cabinet.patient;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
@@ -38,12 +39,17 @@ public class Consultation
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    /** Optional clinical details stored alongside the encounter. */
+    @Embedded
+    private ConsultationClinicalFields clinicalFields;
+
     /** Required by JPA field access. */
     protected Consultation()
     {
     }
 
-    Consultation(UUID patientId, Instant consultationDate, String note, Instant recordedAt)
+    Consultation(UUID patientId, Instant consultationDate, String note, Instant recordedAt,
+                 ConsultationClinicalFields clinicalFields)
     {
         this.id = UUID.randomUUID();
         this.patientId = patientId;
@@ -51,6 +57,7 @@ public class Consultation
         this.note = note;
         this.createdAt = recordedAt;
         this.updatedAt = recordedAt;
+        this.clinicalFields = clinicalFields;
     }
 
     UUID id()
@@ -58,15 +65,15 @@ public class Consultation
         return id;
     }
 
-    ConsultationResponse toResponse()
-    {
-        return new ConsultationResponse(id, patientId, consultationDate, note, createdAt, updatedAt);
+    ConsultationResponse toResponse() {
+        return new ConsultationResponse(id, patientId, consultationDate, note, createdAt, updatedAt, clinicalFields);
     }
 
-    void update(Instant consultationDate, String note, Instant updatedAt)
+    void update(Instant consultationDate, String note, Instant updatedAt, ConsultationClinicalFields clinicalFields)
     {
         this.consultationDate = consultationDate;
         this.note = note;
         this.updatedAt = updatedAt;
+        this.clinicalFields = clinicalFields;
     }
 }

@@ -31,9 +31,17 @@ import {
   toOffsetDateTime,
 } from '../patient-consultation-create/consultation-date-time';
 
+import {
+  changedConsultationClinicalFields,
+  createConsultationClinicalForm,
+  populateConsultationClinicalForm,
+} from '../consultation-clinical-fields';
+import { ConsultationClinicalField } from '../consultation.model';
+import { PatientConsultationFields } from '../patient-consultation-fields/patient-consultation-fields';
+
 @Component({
   selector: 'app-patient-consultation-edit',
-  imports: [ReactiveFormsModule],
+  imports: [ReactiveFormsModule, PatientConsultationFields],
   templateUrl: './patient-consultation-edit.html',
   styleUrl: './patient-consultation-edit.scss',
 })
@@ -47,7 +55,8 @@ export class PatientConsultationEdit implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   private readonly dateInput = viewChild.required<ElementRef<HTMLInputElement>>('dateInput');
   private readonly noteInput = viewChild.required<ElementRef<HTMLTextAreaElement>>('noteInput');
-  private readonly serverFieldErrors = signal<ConsultationFieldErrors>({});
+  private readonly clinicalFields = viewChild.required(PatientConsultationFields);
+  protected readonly serverFieldErrors = signal<ConsultationFieldErrors>({});
   private readonly submitting = signal(false);
   readonly saving = this.submitting.asReadonly();
   protected readonly submitFailed = signal(false);
@@ -62,6 +71,7 @@ export class PatientConsultationEdit implements OnInit {
         control.value === this.originalMinute ? null : validateConsultationDate(control),
     ],
     note: ['', validateConsultationNote],
+    clinical: createConsultationClinicalForm(),
   });
 
   constructor() {
@@ -73,7 +83,8 @@ export class PatientConsultationEdit implements OnInit {
     this.originalMinute = formatLocalDateTime(new Date(consultation.consultationDate));
     // Textareas normalize line endings when displaying the stored note.
     this.originalNote = consultation.note?.replace(/\r\n?/g, '\n') ?? '';
-    this.form.setValue({ consultationDate: this.originalMinute, note: this.originalNote });
+    this.form.patchValue({ consultationDate: this.originalMinute, note: this.originalNote });
+    populateConsultationClinicalForm(this.form.controls.clinical, consultation);
   }
 
   protected fieldError(field: ConsultationField): TranslationKey | null {
@@ -82,7 +93,7 @@ export class PatientConsultationEdit implements OnInit {
     );
   }
 
-  protected clearFieldError(field: ConsultationField): void {
+  protected clearFieldError(field: ConsultationField | ConsultationClinicalField): void {
     this.unchanged.set(false);
     if (this.serverFieldErrors()[field]) {
       this.serverFieldErrors.update((errors) => ({ ...errors, [field]: undefined }));
@@ -103,7 +114,9 @@ export class PatientConsultationEdit implements OnInit {
     if (badDate) date.setErrors({ date: true });
     if (this.form.invalid) {
       this.form.markAllAsTouched();
-      (date.invalid ? this.dateInput() : this.noteInput()).nativeElement.focus();
+      if (date.invalid) this.dateInput().nativeElement.focus();
+      else if (this.form.controls.clinical.invalid) this.clinicalFields().focusFirstInvalid();
+      else this.noteInput().nativeElement.focus();
       return;
     }
 
@@ -113,7 +126,11 @@ export class PatientConsultationEdit implements OnInit {
       consultationDate === this.originalMinute ? null : parseLocalDateTime(consultationDate);
     const strippedNote = strippedConsultationNote(note);
     const noteChanged = strippedNote !== strippedConsultationNote(this.originalNote);
-    if (!selected && !noteChanged) {
+    const clinical = changedConsultationClinicalFields(
+      this.form.controls.clinical,
+      this.consultation()
+    );
+    if (!selected && !noteChanged && Object.keys(clinical).length === 0) {
       this.unchanged.set(true);
       return;
     }
@@ -121,6 +138,7 @@ export class PatientConsultationEdit implements OnInit {
     const request: UpdateConsultationRequest = {
       ...(selected ? { consultationDate: toOffsetDateTime(selected) } : {}),
       ...(noteChanged ? { note: strippedNote ? note : null } : {}),
+      ...clinical,
     };
     const { patientId, id } = this.consultation();
     this.submitting.set(true);

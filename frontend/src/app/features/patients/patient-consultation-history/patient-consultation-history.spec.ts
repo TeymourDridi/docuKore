@@ -3,7 +3,11 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
 import { LanguageService } from '../../../i18n/language.service';
-import { Consultation, ConsultationPage } from '../consultation.model';
+import {
+  Consultation,
+  ConsultationPage,
+  emptyConsultationClinicalFields,
+} from '../consultation.model';
 import {
   formatLocalDateTime,
   toOffsetDateTime,
@@ -14,6 +18,7 @@ import { PatientConsultationHistory } from './patient-consultation-history';
 const patientId = '11111111-1111-4111-8111-111111111111';
 const otherPatientId = '22222222-2222-4222-8222-222222222222';
 const recent: Consultation = {
+  ...emptyConsultationClinicalFields,
   id: '33333333-3333-4333-8333-333333333333',
   patientId,
   consultationDate: '2026-03-24T23:30:00.123456Z',
@@ -131,7 +136,11 @@ describe('PatientConsultationHistory', () => {
   }
 
   function editField<K extends 'input' | 'textarea'>(tag: K): HTMLElementTagNameMap[K] {
-    const field = view.querySelector('app-patient-consultation-edit')?.querySelector(tag);
+    const field = view
+      .querySelector('app-patient-consultation-edit')
+      ?.querySelector<HTMLElementTagNameMap[K]>(
+        tag === 'textarea' ? 'textarea[formControlName="note"]' : 'input[type="datetime-local"]'
+      );
     if (!field) throw new Error(`Editor field not found: ${tag}`);
     return field;
   }
@@ -180,6 +189,40 @@ describe('PatientConsultationHistory', () => {
     expect(view.textContent).toContain('Page 1 of 1');
     expect(button('Previous page').disabled).toBe(true);
     expect(button('Next page').disabled).toBe(true);
+  });
+
+  it('shows only populated clinical details, with localized labels and unchanged legacy notes', () => {
+    expectPage().flush({
+      ...firstPage,
+      content: [
+        {
+          ...recent,
+          motif: 'Fictional review',
+          symptoms: '<b>Plain text</b>',
+          temperatureC: 0,
+          weightKg: 62.35,
+        },
+        older,
+      ],
+    });
+    fixture.detectChanges();
+    const details = view.querySelectorAll('.clinical-details');
+    expect(details).toHaveLength(1);
+    expect(view.textContent).toContain('Fictional review');
+    expect(details[0].textContent).toContain('Temperature');
+    expect(details[0].textContent).toContain('0 °C');
+    expect(details[0].textContent).toContain('<b>Plain text</b>');
+    expect(details[0].querySelector('b')).toBeNull();
+    expect(details[0].textContent).not.toContain('Heart rate');
+    expect(view.querySelector('.note')?.textContent).toContain(recent.note!);
+    i18n.select('fr');
+    fixture.detectChanges();
+    expect(view.textContent).toContain('Température');
+    expect(view.textContent).toContain('62,35 kg');
+    i18n.select('ar');
+    fixture.detectChanges();
+    expect(view.textContent).toContain('درجة الحرارة');
+    expect(view.textContent).toContain('Fictional review');
   });
 
   it('shows a zero count and no pagination for an empty history', () => {
@@ -306,7 +349,7 @@ describe('PatientConsultationHistory', () => {
     expect(view.querySelector('form')).not.toBeNull();
     expect(view.querySelectorAll('time')).toHaveLength(2);
     expect(view.textContent).toContain('2 consultations');
-    const note = view.querySelector('textarea')!;
+    const note = view.querySelector<HTMLTextAreaElement>('textarea[formControlName="note"]')!;
     note.value = 'Fictional unsaved draft';
     note.dispatchEvent(new Event('input'));
 
@@ -316,7 +359,9 @@ describe('PatientConsultationHistory', () => {
     expect(view.ownerDocument.activeElement).toBe(button('New consultation'));
     button('New consultation').click();
     fixture.detectChanges();
-    expect(view.querySelector('textarea')?.value).toBe('');
+    expect(view.querySelector<HTMLTextAreaElement>('textarea[formControlName="note"]')?.value).toBe(
+      ''
+    );
     http.expectNone((request) => request.url.endsWith('/consultations'));
   });
 
@@ -364,7 +409,7 @@ describe('PatientConsultationHistory', () => {
     button('New consultation').click();
     fixture.detectChanges();
     const date = view.querySelector<HTMLInputElement>('input[type="datetime-local"]')!;
-    const note = view.querySelector('textarea')!;
+    const note = view.querySelector<HTMLTextAreaElement>('textarea[formControlName="note"]')!;
     date.value = '2025-11-27T08:30';
     date.dispatchEvent(new Event('input'));
     note.value = 'Fictional retry note\nSecond line';
@@ -408,7 +453,9 @@ describe('PatientConsultationHistory', () => {
     fixture.detectChanges();
     expect(view.ownerDocument.documentElement.dir).toBe('rtl');
     expect(view.querySelector('h3')?.textContent).toContain('تسجيل استشارة');
-    expect(view.querySelector('textarea')?.dir).toBe('auto');
+    expect(view.querySelector<HTMLTextAreaElement>('textarea[formControlName="note"]')?.dir).toBe(
+      'auto'
+    );
     expect(button('حفظ الاستشارة')).toBeDefined();
     http.expectNone((request) => request.url.endsWith('/consultations'));
   });
@@ -437,7 +484,7 @@ describe('PatientConsultationHistory', () => {
     expect(rows[0].querySelector('time')?.dateTime).toBe(recent.consultationDate);
     expect(rows[0].querySelector('.note')).toBeNull();
     const date = editor.querySelector<HTMLInputElement>('input[type="datetime-local"]')!;
-    const note = editor.querySelector('textarea')!;
+    const note = editor.querySelector<HTMLTextAreaElement>('textarea[formControlName="note"]')!;
     expect(date.value).toBe(formatLocalDateTime(new Date(recent.consultationDate)));
     expect(note.value).toBe(recent.note);
     expect(date.labels?.item(0)?.textContent).toContain('Consultation date and time');
@@ -602,7 +649,9 @@ describe('PatientConsultationHistory', () => {
     const editor = view.querySelector('app-patient-consultation-edit')!;
     expect(view.ownerDocument.documentElement.dir).toBe('rtl');
     expect(editor.querySelector('h4')?.textContent?.trim()).toBe('تعديل الاستشارة');
-    expect(editor.querySelector('textarea')?.dir).toBe('auto');
+    expect(editor.querySelector<HTMLTextAreaElement>('textarea[formControlName="note"]')?.dir).toBe(
+      'auto'
+    );
     expect(button('حفظ التغييرات', editor)).toBeDefined();
   });
 

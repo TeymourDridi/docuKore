@@ -3,7 +3,11 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { ConsultationApi } from './consultation-api';
-import { Consultation, ConsultationPage } from './consultation.model';
+import {
+  Consultation,
+  ConsultationPage,
+  emptyConsultationClinicalFields,
+} from './consultation.model';
 
 const patientId = '9ac9da9d-c4a4-4d50-96bf-ea16001299c3';
 const consultationId = '1b8f39a3-9dbf-4ea7-9e2e-7c29f5952c6a';
@@ -31,6 +35,7 @@ describe('ConsultationApi', () => {
     const page: ConsultationPage = {
       content: [
         {
+          ...emptyConsultationClinicalFields,
           id: consultationId,
           patientId,
           consultationDate: '2026-03-24T13:30:00.123456Z',
@@ -72,6 +77,7 @@ describe('ConsultationApi', () => {
     const request = http.expectOne({ method: 'POST', url: endpoint });
     expect(request.request.body).toEqual(body);
     const saved: Consultation = {
+      ...emptyConsultationClinicalFields,
       id: consultationId,
       patientId,
       consultationDate: '2026-03-24T13:30:00Z',
@@ -102,6 +108,7 @@ describe('ConsultationApi', () => {
     const request = http.expectOne({ method: 'PATCH', url: `${endpoint}/${consultationId}` });
     expect(request.request.body).toStrictEqual(body);
     const saved: Consultation = {
+      ...emptyConsultationClinicalFields,
       id: consultationId,
       patientId,
       consultationDate: '2026-03-24T13:30:00Z',
@@ -111,6 +118,15 @@ describe('ConsultationApi', () => {
     };
     request.flush(saved);
     expect(await result).toEqual(saved);
+  });
+
+  it('forwards a zero vital and an explicit clinical clear without adding omitted fields', async () => {
+    const body = { temperatureC: 0, diagnosis: null };
+    const result = firstValueFrom(api.updateConsultation(patientId, consultationId, body));
+    const request = http.expectOne({ method: 'PATCH', url: `${endpoint}/${consultationId}` });
+    expect(request.request.body).toStrictEqual(body);
+    request.flush({ ...body, id: consultationId });
+    expect(await result).toMatchObject(body);
   });
 
   it('encodes both identifiers as path segments and propagates the PATCH error', async () => {

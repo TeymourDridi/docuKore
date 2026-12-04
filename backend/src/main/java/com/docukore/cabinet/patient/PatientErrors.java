@@ -179,6 +179,12 @@ public class PatientErrors
                     fieldErrors.put(field, "Enter a note of at most 10000 characters.");
                 case "note" ->
                     fieldErrors.put(field, "Enter valid note text of at most 10000 characters.");
+                case "motif", "symptoms", "medicalObservations", "clinicalExamination", "diagnosis", "treatment",
+                     "recommendations", "followUp" ->
+                    fieldErrors.put(field, "Enter valid text of at most 10000 characters.");
+                case "bloodPressure" -> fieldErrors.put(field, "Enter valid text of at most 32 characters.");
+                case "heartRate", "temperatureC", "weightKg" ->
+                    fieldErrors.put(field, "Enter a number within the supported range and precision.");
                 default ->
                 {
                     // Never expose an unrecognized field name or a rejected value.

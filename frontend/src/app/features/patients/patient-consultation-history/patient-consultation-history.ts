@@ -15,6 +15,7 @@ import { LanguageService } from '../../../i18n/language.service';
 import { TranslationKey } from '../../../i18n/translations';
 import { ConsultationApi } from '../consultation-api';
 import { Consultation, ConsultationPage } from '../consultation.model';
+import { consultationClinicalFields } from '../consultation-clinical-fields';
 import { Instant, PatientId } from '../patient.model';
 import {
   RecordDeletion,
@@ -102,6 +103,15 @@ export class PatientConsultationHistory {
   );
   private readonly numberFormatter = computed(() => new Intl.NumberFormat(this.i18n.language()));
   private readonly pluralRules = computed(() => new Intl.PluralRules(this.i18n.language()));
+
+  protected clinicalDetails(consultation: Consultation) {
+    const numbers = this.numberFormatter();
+    return consultationClinicalFields.flatMap(({ name, label, unit }) => {
+      const value = consultation[name];
+      if (value == null) return [];
+      return [{ label, unit, value: typeof value === 'number' ? numbers.format(value) : value }];
+    });
+  }
 
   protected openCreation(): void {
     if (this.editingId() === null) this.formState.set({ status: 'creating' });

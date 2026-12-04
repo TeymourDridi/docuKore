@@ -1,0 +1,58 @@
+fieldset {
+  min-inline-size: 0;
+  max-inline-size: 40rem;
+  margin: 0 0 0.75rem;
+  padding: 0.65rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+}
+
+legend,
+label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.65rem;
+}
+
+.field {
+  display: grid;
+  align-content: start;
+  gap: 0.4rem;
+  min-inline-size: 0;
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+input,
+textarea {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--dk-control-height);
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  font: inherit;
+}
+
+textarea {
+  resize: vertical;
+}
+
+[aria-invalid='true'] {
+  border-color: var(--dk-danger);
+}
+
+.field-error {
+  margin: 0;
+  color: var(--dk-danger);
+  font-size: 0.875rem;
+}

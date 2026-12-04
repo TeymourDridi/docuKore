@@ -133,7 +133,7 @@ class PatientConsultationHttpIntegrationTest extends SharedSpringBootTest
         String note = "Fictional consultation note.\nSecond line. 📝";
         JsonNode body = response(browser.post(path(patient), JSON.writeValueAsString(Map.of(
             "consultationDate", VISIT, "note", "  " + note + "  ")), true), 201);
-        assertEquals(6, body.size());
+        assertEmptyClinicalFields(body);
         UUID id = UUID.fromString(body.get("id").asString());
         Map<String, Object> stored = jdbc.queryForMap("SELECT patient_id, consultation_date, note, created_at,"
             + " updated_at FROM " + table(first, "consultations") + " WHERE id = ?", id);
@@ -167,7 +167,7 @@ class PatientConsultationHttpIntegrationTest extends SharedSpringBootTest
             "consultationDate", "2024-06-18T14:45:00.987654321+02:00", "note", "  " + note + "  "));
         JsonNode body = response(browser.patch(path(patient, visit), input, true), 200);
 
-        assertEquals(6, body.size());
+        assertEmptyClinicalFields(body);
         assertEquals(visit.toString(), body.get("id").asString());
         assertEquals(patient.toString(), body.get("patientId").asString());
         assertEquals(updatedDate, timestamp(body, "consultationDate"));
@@ -184,6 +184,85 @@ class PatientConsultationHttpIntegrationTest extends SharedSpringBootTest
         assertEquals(body, response(browser.get(path(patient)), 200).get("content").get(0));
         assertEquals(before, response(browser.get("/api/patients/" + patient), 200));
         assertAudit(first, "consultation", visit, "UPDATE", owner);
+    }
+
+    @Test
+    void structuredConsultationsRoundTripAndAcceptSparseCorrections() throws Exception
+    {
+        UUID patient = patient(first);
+        UUID legacy = UUID.randomUUID();
+        fixtureVisit(first, patient, legacy, VISIT_INSTANT.minusSeconds(60), VISIT_INSTANT, "Legacy note.");
+        Browser browser = login(owner);
+        JsonNode created = response(browser.post(path(patient), """
+            {"consultationDate":"%s", "note":"Kept note.", "motif":"  Review  ", "symptoms":"Fictional symptoms",
+              "medicalObservations":"Line one\u005c\u005cnLine two", "clinicalExamination":"Fictional exam",
+              "bloodPressure":"12.5/8", "heartRate":72, "temperatureC":0, "weightKg":62.35,
+              "diagnosis":"Fictional hypothesis", "treatment":"Fictional plan", "recommendations":"Rest",
+              "followUp":"Review as needed"}
+            """.formatted(VISIT), true), 201);
+        assertEquals("Review", created.get("motif").asString());
+        assertEquals("Fictional symptoms", created.get("symptoms").asString());
+        assertEquals("Line one\nLine two", created.get("medicalObservations").asString());
+        assertEquals("Fictional exam", created.get("clinicalExamination").asString());
+        assertEquals("12.5/8", created.get("bloodPressure").asString());
+        assertEquals(72, created.get("heartRate").asInt());
+        assertEquals(0.0, created.get("temperatureC").asDouble());
+        assertEquals(62.35, created.get("weightKg").asDouble());
+        assertEquals("Fictional hypothesis", created.get("diagnosis").asString());
+        assertEquals("Fictional plan", created.get("treatment").asString());
+        assertEquals("Rest", created.get("recommendations").asString());
+        assertEquals("Review as needed", created.get("followUp").asString());
+
+        JsonNode page = response(browser.get(path(patient)), 200);
+        assertEquals(2, page.get("totalElements").asInt());
+        assertEquals(created, page.get("content").get(0));
+        JsonNode oldRow = page.get("content").get(1);
+        assertEquals("Legacy note.", oldRow.get("note").asString());
+        assertEmptyClinicalFields(oldRow);
+
+        UUID id = UUID.fromString(created.get("id").asString());
+        JsonNode corrected = response(browser.patch(path(patient, id), """
+            {"diagnosis":"Revised hypothesis", "bloodPressure":null, "weightKg":62.3500}
+            """, true), 200);
+        assertEquals("Revised hypothesis", corrected.get("diagnosis").asString());
+        assertTrue(corrected.get("bloodPressure").isNull());
+        for (String field : List.of("id", "patientId", "consultationDate", "createdAt", "note", "motif",
+            "symptoms", "medicalObservations", "clinicalExamination", "heartRate", "temperatureC", "weightKg",
+            "treatment", "recommendations", "followUp"))
+        {
+            assertEquals(created.get(field), corrected.get(field), field);
+        }
+        assertTrue(timestamp(corrected, "updatedAt").isAfter(timestamp(created, "updatedAt")));
+        assertEquals(corrected, response(browser.patch(path(patient, id), """
+            {"diagnosis":" Revised hypothesis ", "weightKg":62.35000, "bloodPressure":"   "}
+            """, true), 200));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"heartRate\":\"72\"", "\"heartRate\":72.5", "\"heartRate\":2147483648",
+        "\"weightKg\":62.3500000000000000001", "\"weightKg\":0", "\"temperatureC\":1000",
+        "\"symptoms\":false", "\"diagnosis\":\"\\u0000\""})
+    void invalidStructuredValuesAreRejectedOnCreateAndPatch(String field) throws Exception
+    {
+        UUID patient = patient(first);
+        UUID id = UUID.randomUUID();
+        fixtureVisit(first, patient, id, VISIT_INSTANT, VISIT_INSTANT, "Legacy note.");
+        Browser browser = login(owner);
+        JsonNode before = response(browser.get(path(patient)), 200);
+        response(browser.post(path(patient), "{\"consultationDate\":\"" + VISIT + "\"," + field + "}", true), 400);
+        response(browser.patch(path(patient, id), "{" + field + "}", true), 400);
+        assertEquals(before, response(browser.get(path(patient)), 200));
+    }
+
+    private static void assertEmptyClinicalFields(JsonNode body)
+    {
+        assertEquals(18, body.size());
+        for (String field : List.of("motif", "symptoms", "medicalObservations", "clinicalExamination",
+            "bloodPressure", "heartRate", "temperatureC", "weightKg", "diagnosis", "treatment", "recommendations",
+            "followUp"))
+        {
+            assertTrue(body.has(field) && body.get(field).isNull(), field);
+        }
     }
 
     @Test
@@ -515,7 +594,7 @@ class PatientConsultationHttpIntegrationTest extends SharedSpringBootTest
         Map<String, Object> foreignOnlyBefore = consultationState(second, foreignOnly);
         Map<String, Object> foreignBefore = consultationState(second, shared);
         String query = "?cabinetId=" + second.cabinetId() + "&schema=" + second.schemaName();
-        String change = "{\"note\":\"Fictional local change.\"}";
+        String change = "{\"note\":\"Fictional local change.\",\"diagnosis\":\"Fictional local hypothesis.\"}";
         Browser browser = login(owner);
 
         assertError(browser.patch(path(patient, foreignOnly) + query, change, true), 404, "CONSULTATION_NOT_FOUND");
@@ -523,6 +602,9 @@ class PatientConsultationHttpIntegrationTest extends SharedSpringBootTest
 
         assertEquals("Fictional local change.", body.get("note").asString());
         assertEquals("Fictional local change.", consultationState(first, shared).get("note"));
+        assertEquals("Fictional local hypothesis.", body.get("diagnosis").asString());
+        assertNull(jdbc.queryForObject("SELECT diagnosis FROM " + table(second, "consultations") + " WHERE id = ?",
+            String.class, shared));
         assertEquals(foreignBefore, consultationState(second, shared));
         assertEquals(foreignOnlyBefore, consultationState(second, foreignOnly));
         assertEquals(0L, auditCount(first, foreignOnly));

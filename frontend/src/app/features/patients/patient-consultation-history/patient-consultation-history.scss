@@ -80,6 +80,24 @@ h3,
   margin: 0;
 }
 
+.clinical-details {
+  display: grid;
+  gap: 0.55rem;
+  margin-block: 0.7rem;
+}
+
+.clinical-details dt {
+  font-weight: 600;
+  color: var(--dk-muted);
+  font-size: 0.875rem;
+}
+
+.clinical-details dd {
+  margin-inline-start: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .consultations {
   display: grid;
   gap: 0.75rem;

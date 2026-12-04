@@ -1,0 +1,48 @@
+<div [formGroup]="form()">
+  @for (section of sections; track section.title) {
+    <fieldset>
+      <legend>{{ i18n.text(section.title) }}</legend>
+      <div class="fields">
+        @for (field of section.fields; track field.name) {
+          @let id = idPrefix() + '-' + field.name;
+          @let fieldError = error(field);
+          <div class="field" [class.wide]="field.multiline">
+            <label [for]="id">
+              {{ i18n.text(field.label) }}
+              @if (field.unit) {
+                ({{ i18n.text(field.unit) }})
+              }
+            </label>
+            @if (field.multiline) {
+              <textarea
+                [id]="id"
+                [formControlName]="field.name"
+                rows="2"
+                dir="auto"
+                [readOnly]="saving()"
+                [attr.aria-invalid]="fieldError ? 'true' : null"
+                [attr.aria-describedby]="fieldError ? id + '-error' : null"
+                (input)="fieldChanged.emit(field.name)"
+              ></textarea>
+            } @else {
+              <input
+                [id]="id"
+                [formControlName]="field.name"
+                type="text"
+                dir="auto"
+                [attr.inputmode]="field.unit ? (field.scale === 0 ? 'numeric' : 'decimal') : null"
+                [readOnly]="saving()"
+                [attr.aria-invalid]="fieldError ? 'true' : null"
+                [attr.aria-describedby]="fieldError ? id + '-error' : null"
+                (input)="fieldChanged.emit(field.name)"
+              />
+            }
+            @if (fieldError) {
+              <p class="field-error" [id]="id + '-error'">{{ i18n.text(fieldError) }}</p>
+            }
+          </div>
+        }
+      </div>
+    </fieldset>
+  }
+</div>
