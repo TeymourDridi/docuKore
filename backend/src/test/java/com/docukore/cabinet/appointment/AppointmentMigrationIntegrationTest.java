@@ -48,14 +48,14 @@ class AppointmentMigrationIntegrationTest extends SharedPostgresTest
     }
 
     @Test
-    void freshV15SchemasValidateAndHaveIndependentHistoriesSettingsAndAppointments()
+    void freshSchemasValidateAndHaveIndependentHistoriesSettingsAndAppointments()
     {
         var extensions = jdbc.queryForList("SELECT extname FROM pg_catalog.pg_extension ORDER BY extname",
             String.class);
         String first = tenant("latest");
         String second = tenant("latest");
         List<String> versions = List.of(
-            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15");
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16");
         for (String schema : List.of(first, second))
         {
             assertEquals(versions, jdbc.queryForList("SELECT version FROM " + schema
@@ -90,7 +90,7 @@ class AppointmentMigrationIntegrationTest extends SharedPostgresTest
     }
 
     @Test
-    void v14UpgradePreservesEveryOriginalHistoryRowChecksumAndExistingTableRow()
+    void v14ToV15UpgradePreservesEveryOriginalHistoryRowChecksumAndExistingTableRow()
     {
         String schema = tenant("14");
         UUID patient = patient(schema);
@@ -125,7 +125,8 @@ class AppointmentMigrationIntegrationTest extends SharedPostgresTest
         }
         assertEquals(19, originalRows.size());
 
-        assertEquals(1, tenantFlyway(schema, "latest").migrate().migrationsExecuted);
+        var appointmentMigration = tenantFlyway(schema, "15");
+        assertEquals(1, appointmentMigration.migrate().migrationsExecuted);
 
         assertEquals(history, jdbc.queryForList("SELECT * FROM " + schema
             + ".flyway_schema_history_tenant WHERE version::integer <= 14 ORDER BY installed_rank"));
@@ -135,8 +136,8 @@ class AppointmentMigrationIntegrationTest extends SharedPostgresTest
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".appointments", Integer.class));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".appointment_events", Integer.class));
         assertSchemaContract(schema);
-        assertDoesNotThrow(() -> tenantFlyway(schema, "latest").validate());
-        assertEquals(0, tenantFlyway(schema, "latest").migrate().migrationsExecuted);
+        assertDoesNotThrow(appointmentMigration::validate);
+        assertEquals(0, appointmentMigration.migrate().migrationsExecuted);
     }
 
     @Test
