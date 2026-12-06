@@ -1,6 +1,7 @@
 package com.docukore.cabinet.patient;
 
 import com.docukore.cabinet.patient.PatientDeletionRepository.ClinicalRecord;
+import com.docukore.cabinet.prescription.PrescriptionDesignContext;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -54,6 +55,14 @@ public class ConsultationController
     {
         return ResponseEntity.ok().header("Cache-Control", "no-store")
             .body(consultations.update(patientId, consultationId, request));
+    }
+
+    @GetMapping("/{consultationId}/prescription-context")
+    ResponseEntity<PrescriptionDesignContext> prescriptionContext(@PathVariable UUID patientId,
+        @PathVariable UUID consultationId)
+    {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(consultations.prescriptionContext(patientId, consultationId));
     }
 
     @GetMapping

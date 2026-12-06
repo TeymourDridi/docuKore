@@ -43,6 +43,8 @@ public class DatabaseMigrationConfiguration
                 DatabaseRoleVerifier.verifyRuntime(application);
                 migrations.migrate();
                 DatabaseRoleVerifier.verifyPlatformAccess(application, platform.schema());
+                // The initializer cannot finish (or publish application readiness) until every tenant attempt ends.
+                new TenantStartupMigrations(provisioning, platform).migrate();
             } catch (SQLException | RuntimeException failure)
             {
                 // Never propagate connection configuration, SQL, credentials or provider error text.

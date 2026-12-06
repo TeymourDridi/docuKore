@@ -68,21 +68,81 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void freshSchemasHaveTwentyTwoTablesAndIndependentSixteenVersionHistories()
+    void freshSchemasHaveTwentyThreeTablesAndIndependentSeventeenVersionHistories()
     {
         String first = tenant("latest");
         String second = tenant("latest");
-        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"),
+        assertEquals(List.of(
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17"),
             history(first));
         assertEquals(history(first), history(second));
-        assertEquals(22, jdbc.queryForObject(
+        assertEquals(23, jdbc.queryForObject(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = ? "
                 + "AND table_type = 'BASE TABLE' AND table_name <> 'flyway_schema_history_tenant'",
             Integer.class, first));
         assertEquals(0, jdbc.queryForObject(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = ? "
-                + "AND table_name IN ('patients', 'consultations', 'patient_conditions')",
+                + "AND table_name IN ('patients', 'consultations', 'patient_conditions', 'prescription_designs')",
             Integer.class, platformSchema));
+    }
+
+    @Test
+    void prescriptionDesignUpgradePreservesConsultationsAndBothMigrationHistories()
+    {
+        String schema = tenant("16");
+        UUID visit = consult(schema, patient(schema, "P001"), "Fictional existing consultation.");
+        jdbc.update("UPDATE " + schema + ".consultations SET motif = 'Fictional reason' WHERE id = ?", visit);
+        String encounters = "SELECT * FROM " + schema + ".consultations ORDER BY id";
+        String tenantHistory = "SELECT * FROM " + schema + ".flyway_schema_history_tenant ORDER BY installed_rank";
+        String platformHistory = "SELECT * FROM " + platformSchema + ".flyway_schema_history ORDER BY installed_rank";
+        var consultations = jdbc.queryForList(encounters);
+        var tenantApplied = jdbc.queryForList(tenantHistory);
+        var platformApplied = jdbc.queryForList(platformHistory);
+
+        assertEquals(1, tenantFlyway(schema, "17").migrate().migrationsExecuted);
+
+        assertEquals(consultations, jdbc.queryForList(encounters));
+        var upgraded = jdbc.queryForList(tenantHistory);
+        assertEquals(tenantApplied, upgraded.subList(0, upgraded.size() - 1));
+        assertEquals("17", history(schema).getLast());
+        assertEquals(platformApplied, jdbc.queryForList(platformHistory));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".prescription_designs", Integer.class));
+    }
+
+    @Test
+    void prescriptionDesignTableEnforcesIsolationKeyAndLeastPrivilege()
+    {
+        String first = tenant("latest");
+        String second = tenant("latest");
+        String table = first + ".prescription_designs";
+        String insert = "INSERT INTO " + table + " (doctor_account_id, layout, updated_at)"
+            + " VALUES (?, CAST(? AS JSONB), now())";
+        UUID doctor = UUID.randomUUID();
+        String layout = """
+            {"elements":[],"dateSlot":{"y":46,"style":{"font":"sans","size":12,"align":"center","spacing":1}},
+             "bodyStyle":{"font":"sans","size":12,"align":"left","spacing":1}}
+            """;
+        jdbc.update(insert, doctor, layout);
+        assertDatabaseError("23505", "prescription_designs_pkey", () -> jdbc.update(insert, doctor, layout));
+        assertDatabaseError("23502", null, () -> jdbc.update(insert, null, layout));
+        assertDatabaseError("23502", null, () -> jdbc.update(insert, UUID.randomUUID(), null));
+        assertDatabaseError("23514", "prescription_designs_layout_object_check",
+            () -> jdbc.update(insert, UUID.randomUUID(), "[]"));
+        assertDatabaseError("23502", null, () -> jdbc.update("UPDATE " + table + " SET updated_at = NULL"));
+        jdbc.update(insert.replace(table, second + ".prescription_designs"), doctor, layout);
+        String tablePrivilege = "SELECT pg_catalog.has_table_privilege('docukore_app', ?, ?)";
+        for (String operation : List.of("SELECT", "INSERT"))
+        {
+            assertTrue(jdbc.queryForObject(tablePrivilege, Boolean.class, table, operation));
+        }
+        for (String operation : List.of("UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"))
+        {
+            assertFalse(jdbc.queryForObject(tablePrivilege, Boolean.class, table, operation));
+        }
+        String columnPrivilege = "SELECT pg_catalog.has_column_privilege('docukore_app', ?, ?, 'UPDATE')";
+        assertTrue(jdbc.queryForObject(columnPrivilege, Boolean.class, table, "layout"));
+        assertTrue(jdbc.queryForObject(columnPrivilege, Boolean.class, table, "updated_at"));
+        assertFalse(jdbc.queryForObject(columnPrivilege, Boolean.class, table, "doctor_account_id"));
     }
 
     @Test
@@ -401,7 +461,7 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         contact(schema, id, "PHONE", PHONE, true);
         assertEquals(List.of("1", "2", "3", "4", "5", "6"), history(schema));
         tenantFlyway(schema, "latest").migrate();
-        assertEquals(16, history(schema).size());
+        assertEquals(17, history(schema).size());
         assertEquals(1, jdbc.queryForObject(
             "SELECT count(*) FROM " + schema + ".patients WHERE id = ?",
             Integer.class, id));
@@ -419,7 +479,7 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         List<String> originalHistory = history(schema);
         tenantFlyway(schema, "latest").migrate();
         assertEquals(originalHistory, history(schema).subList(0, 8));
-        assertEquals("16", history(schema).getLast());
+        assertEquals("17", history(schema).getLast());
         assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".patients", Integer.class));
         assertEquals("PAT-000042", jdbc.queryForObject(
             "SELECT patient_number FROM " + schema + ".patients WHERE id = ?", String.class, id));

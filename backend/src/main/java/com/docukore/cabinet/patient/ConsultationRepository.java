@@ -47,6 +47,17 @@ public class ConsultationRepository
         }
     }
 
+    void requireConsultation(UUID patientId, UUID consultationId)
+    {
+        var matches = entityManager().createQuery("SELECT c.id " + PATIENT_SCOPE + " AND c.id = :id", UUID.class)
+            .setParameter("patient", patientId).setParameter("cabinet", TenantContext.requireCabinetId())
+            .setParameter("id", consultationId).getResultList();
+        if (matches.isEmpty())
+        {
+            throw new NotFound();
+        }
+    }
+
     ConsultationResponse insert(Consultation consultation)
     {
         EntityManager entityManager = entityManager();

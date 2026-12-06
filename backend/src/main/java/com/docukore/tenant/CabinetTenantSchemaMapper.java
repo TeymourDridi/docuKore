@@ -61,7 +61,7 @@ public final class CabinetTenantSchemaMapper implements TenantSchemaMapper<UUID>
      * @param cabinetId the cabinet identifier
      * @return the resolved schema name
      */
-    String resolveSchemaName(UUID cabinetId)
+    public String resolveSchemaName(UUID cabinetId)
     {
         if (cabinetId == null || cabinetId.equals(new UUID(0, 0)))
         {

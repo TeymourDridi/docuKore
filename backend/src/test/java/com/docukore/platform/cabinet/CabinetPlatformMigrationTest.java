@@ -172,9 +172,9 @@ public abstract class CabinetPlatformMigrationTest extends SharedPostgresTest
             "SELECT * FROM " + schema + "." + historyTable + " ORDER BY installed_rank");
     }
 
-    protected void assertFourteenVersions(String schema)
+    protected void assertFifteenVersions(String schema)
     {
-        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14"),
+        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"),
             jdbc.queryForList(
                 "SELECT version FROM " + schema
                     + ".flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank",

@@ -26,6 +26,17 @@ public final class CurrentAccount
 
     public UUID requireId()
     {
+        return requireAccount().id();
+    }
+
+    public Profile requireProfile()
+    {
+        var account = requireAccount();
+        return new Profile(account.id(), account.fullName());
+    }
+
+    private AccountRepository.Account requireAccount()
+    {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !authentication.isAuthenticated()
                 || authentication instanceof AnonymousAuthenticationToken
@@ -36,7 +47,21 @@ public final class CurrentAccount
         }
         return accounts.find(principal.getUsername())
                 .filter(account -> account.loginAllowed(deployment))
-                .map(AccountRepository.Account::id)
                 .orElseThrow(() -> new AuthenticationCredentialsNotFoundException("Authentication is required"));
+    }
+
+    /**
+     * Identifies the current account and provides its configured display name without exposing credentials.
+     *
+     * @param id authenticated account identifier
+     * @param fullName configured display name, if present
+     */
+    public record Profile(UUID id, String fullName)
+    {
+        @Override
+        public String toString()
+        {
+            return "Profile[redacted]";
+        }
     }
 }

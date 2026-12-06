@@ -274,6 +274,29 @@ public final class TestSchemaAllocator
                 .cleanDisabled(true)
                 .load();
         flyway.migrate();
+        // Historical platform migration tests also use this allocator; V15 health does not exist before V15.
+        try (Connection connection = OwnedTestDatabase.connection();
+             PreparedStatement column = connection.prepareStatement("SELECT EXISTS (SELECT 1 "
+                 + "FROM information_schema.columns WHERE table_schema=? AND table_name='cabinets' "
+                 + "AND column_name='migration_status')"))
+        {
+            column.setString(1, platformSchema);
+            try (ResultSet result = column.executeQuery())
+            {
+                if (result.next() && result.getBoolean(1))
+                {
+                    try (PreparedStatement ready = connection.prepareStatement("UPDATE \"" + platformSchema
+                        + "\".cabinets SET migration_status='READY' WHERE id=?"))
+                    {
+                        ready.setObject(1, allocation.cabinetId());
+                        ready.executeUpdate();
+                    }
+                }
+            }
+        } catch (SQLException failure)
+        {
+            throw new IllegalStateException("Fixture migration state publication failed", failure);
+        }
         return allocation;
     }
 

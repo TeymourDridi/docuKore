@@ -6,6 +6,30 @@
 
 **Snapshot:** 2026-11-30, current working tree at Git `d9c605a`. This is a read-only audit, not a rollout or a release sign-off. SQL sources, local Git history, existing build artifacts, and the running local development database were inspected separately. No migration or Flyway command ran; no data, history, or privileges were changed. Test and production database state was not inspected.
 
+## Automatic startup migrations (Task 9.9.1, 2026-12-06)
+
+The current backend applies platform Flyway first, then synchronously discovers and migrates fully provisioned
+`ACTIVE` cabinets (including administrative `SUSPENDED`) before completing the platform Flyway initializer and
+application startup. `PENDING`, `PROVISIONING`, `PROVISIONING_FAILED`, and missing completion timestamps are excluded.
+Platform V15 adds persistent cabinet migration state; ordinary tenant access requires `READY` as well as existing
+availability and trusted schema evidence. Provisioning publishes `READY` only after tenant migrations and activation.
+
+Startup uses the provisioning cabinet session advisory lock and the same tenant locations/history/configuration.
+Each committed `MIGRATING` attempt becomes `READY` or `MIGRATION_FAILED`; individual failures do not stop other tenants.
+Later startups retry automatically. Registry or claim failures stop startup. Failure-status recording errors leave the
+committed closed state intact. No automatic baseline, repair, clean, history rewrite, or administrative suspension occurs.
+
+Migration-specific error logs intentionally include cabinet UUID/name/schema, lifecycle and administrative states,
+current/latest versions, attempted script, attempt UUID/time, original exception class/message and full stack. This is
+the task-authorized exception to generic request-diagnostic redaction; keep these operational logs restricted and do
+not add clinical data or credentials. Success logs include cabinet, schema and resulting version.
+
+Normal local launcher verification on 2026-12-06 upgraded `cabinet00000` V13→V17 and `cabinet00001` V14→V17,
+with both recorded `READY` at version 17 and HTTP health `UP`. No manual tenant migration was executed.
+See [Task 9.9.1 report](task-9-9-1-completion-report.md) for verification details and unrelated check failures.
+
+The remainder of this document is the historical audit snapshot described above.
+
 ## Findings at a glance
 
 | Scope | Current SQL files | In Git at `HEAD` | Observed local development history | Pending against the current working tree |
@@ -151,6 +175,12 @@ The [medical information task contract](patient-medical-safety-backend.md#tenant
 An approved rollout should use the existing tenant migration role, trusted cabinet namespace and existing tenant history, with only the tenant migration location. Check target ownership and history, protect and verify backups, account for table locks/backfill and compatibility with the running app, and verify resulting history, runtime grants and feature readiness per cabinet before enabling the dependent features. There is no existing startup sweep or documented operator upgrade command in this codebase. This audit does not authorize or perform the rollout.
 
 **Existing verification evidence, not rerun:** `backend/target/patient-information-final-verify.log` recorded 981 tests, no failures/errors, one skip and zero Checkstyle violations before the deletion changes. The later `backend/target/record-deletion-focused.log` recorded 124 tests and one error during the V13→V14 integration test (JDBC connection loss and failed rollback); that run was not a clean V14 verification. Neither result establishes development or deployment migration state. The later [Task 9.5.8.1 verification record](task-9-5-8-1-plan.md#verification-and-rollout) records a final focused backend run of 34 passing tests, including the V13→V14 upgrade case. That supersedes the earlier upgrade-test error as the latest focused evidence; it does not mean active cabinets were migrated or that full integrated acceptance passed.
+
+## Prescription rollout prerequisite (tenant V17)
+
+Before enabling the prescription routes for an existing cabinet, apply all pending tenant migrations through [`V17__create_prescription_designs.sql`](../backend/src/main/resources/db/migration/tenant/V17__create_prescription_designs.sql) in a separately approved upgrade. Confirm V17 and its runtime grants in each affected cabinet. V17 stores reusable designs only, has no platform migration, and is not applied to existing cabinets by ordinary startup. A cabinet missing V17 returns `500 UNAVAILABLE` when an authorized doctor opens the designer; `403 ACCESS_DENIED` and `409 CABINET_SELECTION_REQUIRED` are separate authorization and cabinet-resolution outcomes.
+
+Task 9.8.1 read-only development check: both active local tenants were behind V17 (highest successful tenant versions V13 and V14), and neither had `prescription_designs`. No development migration was performed.
 
 ## Documentation discrepancies identified at the audit checkpoint
 

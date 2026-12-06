@@ -684,17 +684,7 @@ public class CabinetProvisioningService
 
     private void applyTenantMigrations(String schemaName)
     {
-        Flyway flyway = Flyway.configure()
-            .dataSource(properties.url(), properties.username(), properties.password())
-            .schemas(schemaName)
-            .defaultSchema(schemaName)
-            .locations("classpath:db/migration/tenant")
-            .table("flyway_schema_history_tenant")
-            .createSchemas(false)
-            .baselineOnMigrate(false)
-            .validateOnMigrate(true)
-            .cleanDisabled(true)
-            .load();
+        Flyway flyway = TenantFlyway.configure(properties, schemaName).load();
 
         flyway.migrate();
     }
@@ -831,6 +821,7 @@ public class CabinetProvisioningService
         try (PreparedStatement activateStmt = conn.prepareStatement(
             "UPDATE \"" + platformSchema
                 + "\".cabinets SET provisioning_status = 'ACTIVE', provisioned_at = CURRENT_TIMESTAMP, "
+                + "migration_status = 'READY', migration_finished_at = CURRENT_TIMESTAMP, "
                 + "provisioning_attempt_id = ? WHERE id = ? AND provisioning_attempt_id = ? "
                 + "AND provisioning_status = 'PROVISIONING'"))
         {

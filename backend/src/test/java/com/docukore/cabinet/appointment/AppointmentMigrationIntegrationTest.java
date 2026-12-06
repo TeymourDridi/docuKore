@@ -55,13 +55,13 @@ class AppointmentMigrationIntegrationTest extends SharedPostgresTest
         String first = tenant("latest");
         String second = tenant("latest");
         List<String> versions = List.of(
-            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16");
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17");
         for (String schema : List.of(first, second))
         {
             assertEquals(versions, jdbc.queryForList("SELECT version FROM " + schema
                 + ".flyway_schema_history_tenant WHERE success AND version IS NOT NULL ORDER BY installed_rank",
                 String.class));
-            assertEquals(22, jdbc.queryForObject("SELECT count(*) FROM information_schema.tables"
+            assertEquals(23, jdbc.queryForObject("SELECT count(*) FROM information_schema.tables"
                 + " WHERE table_schema = ? AND table_type = 'BASE TABLE'"
                 + " AND table_name <> 'flyway_schema_history_tenant'", Integer.class, schema));
             assertDoesNotThrow(() -> tenantFlyway(schema, "latest").validate());

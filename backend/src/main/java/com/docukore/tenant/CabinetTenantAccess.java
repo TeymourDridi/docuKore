@@ -37,6 +37,7 @@ public final class CabinetTenantAccess
                 SELECT 1 FROM "%s".cabinets c
                 WHERE c.id = ? AND c.provisioning_status = 'ACTIVE'
                     AND c.administrative_status = 'AVAILABLE' AND c.schema_name = ?
+                    AND c.provisioned_at IS NOT NULL AND c.migration_status = 'READY'
             )
             """.formatted(platform.schema());
     }

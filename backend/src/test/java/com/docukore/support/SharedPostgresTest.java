@@ -193,6 +193,19 @@ public abstract class SharedPostgresTest
         return new CabinetWithSchema(cabinet.cabinetId(), cabinet.schemaName());
     }
 
+    /**
+     * Creates a receipt-owned cabinet at an explicit historical version without downgrading an existing schema.
+     *
+     * @param ownerId fictional owner identifier
+     * @param target initial tenant Flyway version
+     * @return the owned cabinet and schema
+     */
+    protected CabinetWithSchema createCabinetAtVersion(UUID ownerId, String target)
+    {
+        var allocation = TestSchemaAllocator.allocateSchema(jdbc, platformSchema, resources, ownerId, target);
+        return new CabinetWithSchema(allocation.cabinetId(), allocation.schemaName());
+    }
+
     public record CabinetWithSchema(UUID cabinetId, String schemaName)
     {
     }

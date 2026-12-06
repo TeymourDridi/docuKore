@@ -212,9 +212,9 @@ class PlatformMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void platformHasExactlyFourteenSuccessfulVersionedMigrations()
+    void platformHasExactlyFifteenSuccessfulVersionedMigrations()
     {
-        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14"),
+        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"),
             jdbc.queryForList("SELECT version FROM " + platformSchema
                 + ".flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank",
                 String.class));

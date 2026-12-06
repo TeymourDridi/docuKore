@@ -2,6 +2,8 @@ package com.docukore.cabinet.patient;
 
 import com.docukore.audit.AuditService;
 import com.docukore.cabinet.access.CabinetMembershipRepository;
+import com.docukore.cabinet.prescription.PrescriptionDesignContext;
+import com.docukore.cabinet.prescription.PrescriptionDesignService;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
 import com.docukore.tenant.TenantContext;
@@ -41,6 +43,8 @@ public class ConsultationService
     private final PatientRecordLock patientLock;
     /** Existing mandatory append-only audit service. */
     private final AuditService audit;
+    /** Owner-only design context, separate from ordinary consultation permissions. */
+    private final PrescriptionDesignService prescriptions;
     /** Application clock for consultation date validation and record timestamps. */
     private final Clock clock;
     /** Writable transaction opened after tenant authorization. */
@@ -51,7 +55,8 @@ public class ConsultationService
     public ConsultationService(CabinetMembershipRepository memberships,
                                AuthorizedCabinetAccessWithPermissions cabinetAccess,
                                CurrentAccount currentAccount, ConsultationRepository consultations,
-                               PatientRecordLock patientLock, AuditService audit, Clock clock,
+                               PatientRecordLock patientLock, AuditService audit,
+                               PrescriptionDesignService prescriptions, Clock clock,
                                @Qualifier("transactionManager") PlatformTransactionManager transactionManager)
     {
         this.memberships = memberships;
@@ -60,6 +65,7 @@ public class ConsultationService
         this.consultations = consultations;
         this.patientLock = patientLock;
         this.audit = audit;
+        this.prescriptions = prescriptions;
         this.clock = clock;
         this.writes = new TransactionTemplate(transactionManager);
         this.reads = new TransactionTemplate(transactionManager);
@@ -131,6 +137,16 @@ public class ConsultationService
             audit.recordEvent(TenantContext.requireCabinetId(), "medical_record", patientId, "VIEW", null);
             return result;
         }));
+    }
+
+    PrescriptionDesignContext prescriptionContext(UUID patientId, UUID consultationId)
+    {
+        return prescriptions.consultationContext(() ->
+        {
+            consultations.requirePatient(patientId);
+            consultations.requireConsultation(patientId, consultationId);
+            audit.recordEvent(TenantContext.requireCabinetId(), "medical_record", patientId, "VIEW", null);
+        });
     }
 
     private UUID soleCabinet()

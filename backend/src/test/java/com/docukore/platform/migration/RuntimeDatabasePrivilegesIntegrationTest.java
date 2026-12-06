@@ -93,7 +93,7 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
         {
             assertTableMatrix(runtime, platformSchema, grants);
             assertSequencePrivileges(runtime, platformSchema);
-            assertEquals(14L, jdbc.queryForObject("SELECT max(version::integer) FROM "
+            assertEquals(15L, jdbc.queryForObject("SELECT max(version::integer) FROM "
                 + table(platformSchema, "flyway_schema_history") + " WHERE success", Long.class));
             runtime.setAutoCommit(false);
             try
@@ -352,7 +352,7 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
             assertTrue(readiness.isDeletePermissionReady());
 
             assertEquals(1, platformFlyway(schema, "14").migrate().migrationsExecuted);
-            platformFlyway(schema, "latest").validate();
+            platformFlyway(schema, "14").validate();
             assertEquals(grants, jdbc.queryForList(readGrants));
             assertEquals(applied, jdbc.queryForList("SELECT * FROM " + migrationHistory
                 + " WHERE version IS DISTINCT FROM '14' ORDER BY installed_rank"));

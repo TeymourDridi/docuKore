@@ -95,7 +95,7 @@ class CabinetProvisioningAttemptTransactionTest
         Flyway.configure().dataSource(DATA_SOURCE).schemas(PLATFORM).defaultSchema(PLATFORM)
             .locations("classpath:db/migration/platform").createSchemas(false)
             .cleanDisabled(true).baselineOnMigrate(false).load().migrate();
-        assertEquals(14, JDBC.queryForObject("SELECT count(*) FROM " + QUOTED_PLATFORM
+        assertEquals(15, JDBC.queryForObject("SELECT count(*) FROM " + QUOTED_PLATFORM
             + ".flyway_schema_history WHERE success AND version IS NOT NULL", Integer.class));
         initializeFreshSequence();
         REPOSITORY = new CabinetRegistrationRepository(DATA_SOURCE, manager, PLATFORM);
@@ -190,6 +190,8 @@ class CabinetProvisioningAttemptTransactionTest
             var result = SERVICE.provision(fixture.registrationId, fixture.accountId);
             assertEquals(fixture.allocation.cabinetId(), result.cabinetId());
             assertEquals(ProvisioningStatus.ACTIVE, result.status());
+            assertEquals("READY", JDBC.queryForObject("SELECT migration_status FROM " + QUOTED_PLATFORM
+                + ".cabinets WHERE id=?", String.class, result.cabinetId()));
             assertTrue(observation.ddlCommitted);
             assertTrue(observation.migrationsObserved,
                 "Real tenant history must be committed before finalization while L still holds its lock");
