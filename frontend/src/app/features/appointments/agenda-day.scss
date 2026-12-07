@@ -7,9 +7,11 @@
 .agenda {
   display: grid;
   gap: 1.25rem;
-  max-inline-size: 76rem;
-  margin-inline: auto;
-  padding: clamp(0.75rem, 2vw, 1.5rem);
+  padding: clamp(1rem, 2.5vw, 1.75rem);
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-surface);
+  box-shadow: var(--dk-shadow);
 }
 
 .agenda-header,
@@ -30,6 +32,10 @@
   flex-wrap: wrap;
 }
 
+.agenda-header {
+  align-items: flex-start;
+}
+
 h1,
 h2,
 h3,
@@ -38,11 +44,12 @@ p {
 }
 
 h1 {
-  font-size: clamp(1.45rem, 3vw, 1.85rem);
+  margin-block-end: 0.35rem;
+  font-size: clamp(1.5rem, 2.5vw, 1.9rem);
 }
 
 h2 {
-  font-size: 1.2rem;
+  font-size: 1.15rem;
 }
 
 .muted,
@@ -50,26 +57,47 @@ h2 {
   color: var(--dk-muted);
 }
 
-.agenda-header .primary,
+.return-link {
+  justify-self: start;
+  color: var(--dk-accent-hover);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.return-link:hover {
+  text-decoration: underline;
+}
+
 button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-block-size: var(--dk-control-height);
+  padding: 0.45rem 0.9rem;
   border: 1px solid var(--dk-border-strong);
   border-radius: var(--dk-radius);
   background: var(--dk-surface);
   color: var(--dk-text);
   font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.4;
   cursor: pointer;
 }
 
-button {
-  padding: 0.45rem 0.75rem;
+button:not(:disabled):not(.primary):not(.danger):not(.danger-action):hover {
+  border-color: var(--dk-accent);
+  background: var(--dk-accent-soft);
+  color: var(--dk-accent-hover);
 }
 
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 a:focus-visible {
-  outline: none;
+  outline: 2px solid var(--dk-accent);
+  outline-offset: 2px;
   border-color: var(--dk-accent);
   box-shadow: var(--dk-focus-ring);
 }
@@ -82,21 +110,39 @@ button:disabled {
 button.primary {
   border-color: var(--dk-accent);
   background: var(--dk-accent);
-  color: white;
+  color: var(--dk-surface);
 }
 
 button.primary:hover:not(:disabled) {
+  border-color: var(--dk-accent-hover);
   background: var(--dk-accent-hover);
+  color: var(--dk-surface);
 }
 
 button.danger {
   border-color: var(--dk-danger);
+  background: var(--dk-danger);
+  color: var(--dk-surface);
+}
+
+button.danger:hover:not(:disabled) {
+  background: #731d1d;
+  border-color: #731d1d;
+}
+
+button.danger-action {
+  border-color: var(--dk-danger-border);
   color: var(--dk-danger);
+}
+
+button.danger-action:hover:not(:disabled) {
+  border-color: var(--dk-danger);
+  background: var(--dk-danger-soft);
 }
 
 .day-heading {
   border-block: 1px solid var(--dk-border);
-  padding-block: 0.85rem;
+  padding-block: 0.9rem;
 }
 
 .day-heading > div:first-child {
@@ -113,15 +159,27 @@ button.danger {
   min-inline-size: 2.75rem;
 }
 
+.today {
+  border-color: #c5ded9;
+  background: var(--dk-accent-soft);
+  color: var(--dk-accent-hover);
+}
+
 .date-control input {
   min-block-size: var(--dk-control-height);
   max-inline-size: 11.5rem;
-  padding-inline: 0.55rem;
+  padding-inline: 0.65rem;
   border: 1px solid var(--dk-border-strong);
   border-radius: var(--dk-radius);
   background: var(--dk-surface);
   color: var(--dk-text);
   font: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.date-control input:hover {
+  border-color: var(--dk-accent);
 }
 
 .day-results {
@@ -130,19 +188,42 @@ button.danger {
 
 .notice {
   padding: 1.25rem;
-  border: 1px solid var(--dk-border);
+  border: 1px dashed var(--dk-border-strong);
   border-radius: var(--dk-radius);
-  background: var(--dk-surface-soft);
+  background: var(--dk-surface-subtle);
+  text-align: center;
 }
 
-.notice p + button,
-.notice p + .controls {
-  margin-block-start: 0.75rem;
+.notice.error-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border: 0;
+  border-inline-start: 3px solid var(--dk-danger);
+  background: var(--dk-danger-soft);
+  color: var(--dk-danger);
+  text-align: start;
+}
+
+.banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 [role='alert'],
 .error {
   color: var(--dk-danger);
+}
+
+.error-inline {
+  margin-block: 0.75rem 0;
+  padding: 0.7rem 0.85rem;
+  border-inline-start: 3px solid var(--dk-danger);
+  border-radius: var(--dk-radius);
+  background: var(--dk-danger-soft);
 }
 
 .bookings {
@@ -157,33 +238,49 @@ button.danger {
   flex-wrap: wrap;
   align-items: center;
   min-inline-size: 0;
-  padding: clamp(0.75rem, 2vw, 1.1rem);
+  padding: clamp(0.85rem, 2vw, 1.15rem);
   border: 1px solid var(--dk-border);
   border-inline-start: 4px solid var(--dk-accent);
-  border-radius: var(--dk-radius-lg);
+  border-radius: var(--dk-radius);
   background: var(--dk-surface);
-  box-shadow: var(--dk-shadow);
+  box-shadow: 0 2px 10px rgb(24 43 58 / 4%);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.booking:hover {
+  border-color: var(--dk-border-strong);
+  box-shadow: 0 4px 14px rgb(24 43 58 / 6%);
 }
 
 .booking.cancelled {
-  border-inline-start-color: var(--dk-muted);
-  background: var(--dk-surface-soft);
+  border-inline-start-color: var(--dk-border-strong);
+  background: var(--dk-surface-subtle);
+  opacity: 0.8;
 }
 
 .booking-time,
 .booking-patient,
 .patient-meta {
   display: grid;
-  gap: 0.35rem;
+  gap: 0.25rem;
 }
 
 .booking-time {
-  min-inline-size: 9rem;
+  min-inline-size: 11.5rem;
 }
 
 .booking-time .hours {
   font-variant-numeric: tabular-nums;
-  font-weight: 650;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--dk-text);
+}
+
+.time-meta,
+.duration-meta {
+  font-size: 0.8125rem;
 }
 
 .booking-patient {
@@ -191,12 +288,17 @@ button.danger {
   min-inline-size: 9rem;
 }
 
+.booking-patient strong {
+  font-size: 0.975rem;
+  color: var(--dk-text);
+}
+
 .patient-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem 0.45rem;
-  overflow-wrap: anywhere;
-  font-size: 0.9rem;
+  overflow-wrap: break-word;
+  font-size: 0.875rem;
 }
 
 .booking-actions {
@@ -207,25 +309,34 @@ button.danger {
 .status {
   display: inline-flex;
   align-items: center;
-  min-block-size: 1.8rem;
-  padding: 0.15rem 0.6rem;
+  justify-self: start;
+  width: fit-content;
+  min-block-size: 1.85rem;
+  padding: 0.15rem 0.7rem;
   border: 1px solid var(--dk-border-strong);
   border-radius: 999px;
   background: var(--dk-surface-soft);
-  font-size: 0.875rem;
-  font-weight: 600;
+  color: var(--dk-text);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.status[data-status='IN_PROGRESS'] {
+  border-color: #bfe0d8;
+  background: var(--dk-accent-soft);
+  color: var(--dk-accent-hover);
 }
 
 .status[data-status='ARRIVED'],
 .status[data-status='COMPLETED'] {
-  border-color: var(--dk-success);
+  border-color: #b7dec3;
   background: var(--dk-success-soft);
   color: var(--dk-success);
 }
 
 .status[data-status='CANCELLED'],
 .status[data-status='NO_SHOW'] {
-  border-color: var(--dk-danger);
+  border-color: var(--dk-danger-border);
   background: var(--dk-danger-soft);
   color: var(--dk-danger);
 }
@@ -237,10 +348,11 @@ button.danger {
 }
 
 .detail-modal {
-  inline-size: min(40rem, calc(100vw - 2rem));
-  max-block-size: min(85dvh, 52rem);
-  overflow: auto;
-  padding: clamp(1rem, 3vw, 1.5rem);
+  inline-size: min(42rem, calc(100vw - 2rem));
+  max-block-size: min(88dvh, 54rem);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
   border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius-lg);
   background: var(--dk-surface);
@@ -248,61 +360,100 @@ button.danger {
   box-shadow: var(--dk-shadow-raised);
 }
 
+.detail-modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
 .detail-modal::backdrop {
-  background: rgb(16 31 44 / 48%);
+  background: color-mix(in srgb, var(--dk-text) 52%, transparent);
+  backdrop-filter: blur(3px);
 }
 
 .detail-header {
-  position: sticky;
-  inset-block-start: -1.5rem;
-  z-index: 1;
-  padding-block: 0.25rem 0.8rem;
+  flex: none;
+  padding: 1rem clamp(1rem, 3vw, 1.5rem);
   border-block-end: 1px solid var(--dk-border);
   background: var(--dk-surface);
+}
+
+.detail-body {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(1rem, 3vw, 1.5rem);
 }
 
 .detail-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
   gap: 1rem;
-  padding-block: 1rem;
+  padding: 0.95rem 1rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface-soft);
 }
 
 .detail-summary .booking-time {
   align-content: start;
 }
 
+.detail-summary .booking-patient a {
+  justify-self: start;
+  margin-block-start: 0.25rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
 a {
   color: var(--dk-accent-hover);
-  text-underline-offset: 0.15em;
+  text-underline-offset: 0.2em;
 }
 
 .details-text {
   display: grid;
-  grid-template-columns: minmax(6rem, 0.35fr) minmax(0, 1fr);
-  gap: 0.6rem 1rem;
+  grid-template-columns: minmax(7rem, 0.35fr) minmax(0, 1fr);
+  gap: 0.65rem 1rem;
+  margin-block: 1rem 0;
   padding-block: 0.9rem;
   border-block: 1px solid var(--dk-border);
 }
 
 .details-text dt {
   color: var(--dk-muted);
+  font-size: 0.875rem;
   font-weight: 600;
 }
 
 .details-text dd {
   min-inline-size: 0;
   margin: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   white-space: pre-wrap;
+}
+
+:host-context([dir='rtl']) .details-text dd {
+  text-align: right;
+}
+
+.status-actions {
+  justify-content: flex-start;
+  gap: 0.5rem;
+  margin-block-start: 1rem;
+}
+
+.detail-history {
+  margin-block-start: 1.25rem;
 }
 
 .confirmation {
   display: grid;
   gap: 0.75rem;
-  margin-block: 1rem;
+  margin-block: 1rem 0;
   padding: 1rem;
-  border: 1px solid var(--dk-danger);
+  border: 1px solid var(--dk-danger-border);
+  border-inline-start: 3px solid var(--dk-danger);
   border-radius: var(--dk-radius);
   background: var(--dk-danger-soft);
 }
@@ -310,6 +461,8 @@ a {
 .confirmation label {
   display: grid;
   gap: 0.4rem;
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
 .confirmation textarea {
@@ -333,12 +486,12 @@ a {
 
 @media (max-width: 40rem) {
   .agenda {
-    gap: 0.85rem;
-    padding: 0.65rem;
+    gap: 1rem;
   }
 
   .agenda-header {
-    align-items: flex-start;
+    align-items: stretch;
+    flex-direction: column;
   }
 
   .agenda-header .primary {

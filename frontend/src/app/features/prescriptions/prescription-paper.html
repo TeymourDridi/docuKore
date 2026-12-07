@@ -1,0 +1,188 @@
+<article class="rx-page" [class.rx-editable]="editable()" dir="ltr" (click)="pick($event, null)">
+  @for (element of layout().elements; track element.id) {
+    @if (visible(element)) {
+      <div
+        class="rx-element"
+        [class.rx-serial]="element.type === 'serial'"
+        [class.rx-selected]="editable() && selected() === 'element:' + element.id"
+        [attr.data-rx-type]="element.type ?? 'text'"
+        [attr.data-rx-id]="'element:' + element.id"
+        [attr.lang]="element.language"
+        [attr.dir]="element.direction ?? (element.language === 'ar' ? 'rtl' : 'ltr')"
+        [attr.tabindex]="editable() ? 0 : null"
+        [attr.role]="editable() ? 'button' : null"
+        [attr.aria-pressed]="editable() ? selected() === 'element:' + element.id : null"
+        [attr.aria-label]="
+          editable()
+            ? element.type === 'serial'
+              ? i18n.text('rxSerial')
+              : value(element) || i18n.text('rxElement')
+            : null
+        "
+        [style.left.mm]="element.x"
+        [style.top.mm]="element.y"
+        [style.width.mm]="element.width"
+        [style.height.mm]="element.height"
+        [style.min-height]="element.height ? null : '1em'"
+        [style.font-family]="font(element.style, element.language)"
+        [style.font-size.pt]="element.style.size"
+        [style.font-weight]="element.style.bold ? '700' : '400'"
+        [style.font-style]="element.style.italic ? 'italic' : 'normal'"
+        [style.text-align]="element.style.align"
+        [style.line-height]="element.style.spacing"
+        [style.color]="element.style.color ?? '#000000'"
+        [style.background-color]="
+          shape(element) ? 'transparent' : (element.style.backgroundColor ?? 'transparent')
+        "
+        (click)="pick($event, 'element:' + element.id)"
+        (keydown)="key($event, 'element:' + element.id)"
+        (pointerdown)="start($event, 'element:' + element.id)"
+      >
+        @if (shape(element)) {
+          <span
+            class="rx-shape"
+            aria-hidden="true"
+            style="
+              display: block;
+              position: absolute;
+              box-sizing: border-box;
+              left: 0;
+              top: 0;
+              width: 100%;
+              height: 100%;
+              pointer-events: none;
+            "
+            [style.border-style]="'solid'"
+            [style.border-color]="element.style.color ?? '#000000'"
+            [style.background-color]="element.style.backgroundColor ?? 'transparent'"
+            [style.border-width.mm]="element.style.lineWidth ?? 0.3"
+            [style.border-left-width]="element.type === 'hline' ? '0' : null"
+            [style.border-right-width]="
+              element.type === 'hline' || element.type === 'vline' ? '0' : null
+            "
+            [style.border-top-width]="element.type === 'vline' ? '0' : null"
+            [style.border-bottom-width.mm]="
+              element.type === 'vline'
+                ? 0
+                : element.type === 'hline'
+                  ? 0
+                  : (element.style.lineWidth ?? 0.3)
+            "
+            [style.border-radius]="element.type === 'ellipse' ? '50%' : '0'"
+          ></span>
+        } @else {
+          <span
+            class="rx-content"
+            style="display: block; white-space: pre-wrap; overflow-wrap: anywhere"
+          >
+            @for (part of parts(element); track $index) {
+              @if ($odd) {
+                <bdi dir="ltr" [textContent]="part"></bdi>
+              } @else {
+                @for (run of runs(part); track $index) {
+                  <span [style.font-family]="font(element.style, script(run, element.language))">{{
+                    run
+                  }}</span>
+                }
+              }
+            }
+          </span>
+        }
+        @if (editable() && selected() === 'element:' + element.id) {
+          @for (handle of handles; track handle) {
+            <button
+              type="button"
+              class="rx-resize-handle"
+              [attr.data-rx-resize]="handle"
+              [attr.aria-label]="i18n.text('rxResize') + ' ' + handle"
+              [style.left.%]="handleX(handle)"
+              [style.top.%]="handleY(handle)"
+              [style.cursor]="handle + '-resize'"
+              (click)="$event.stopPropagation()"
+              (pointerdown)="start($event, 'element:' + element.id, handle)"
+            ></button>
+          }
+        }
+      </div>
+    }
+  }
+  @let dateSlot = layout().dateSlot;
+  <div
+    class="rx-date"
+    data-rx-id="date"
+    [class.rx-selected]="editable() && selected() === 'date'"
+    [attr.aria-pressed]="editable() ? selected() === 'date' : null"
+    [attr.dir]="dateSlot.direction ?? 'auto'"
+    [attr.tabindex]="editable() ? 0 : null"
+    [attr.role]="editable() ? 'button' : null"
+    [attr.aria-label]="editable() ? i18n.text('rxDateSlot') : null"
+    [style.pointer-events]="
+      dateSlot.enabled === false && hasAuthoredDate() && selected() !== 'date' ? 'none' : null
+    "
+    [style.left.mm]="dateSlot.x ?? 8"
+    style="right: auto"
+    [style.width.mm]="dateSlot.width ?? 132"
+    [style.height.mm]="dateSlot.height"
+    [style.top.mm]="dateSlot.y"
+    [style.font-family]="font(dateSlot.style)"
+    [style.font-size.pt]="dateSlot.style.size"
+    [style.font-weight]="dateSlot.style.bold ? '700' : '400'"
+    [style.font-style]="dateSlot.style.italic ? 'italic' : 'normal'"
+    [style.color]="dateSlot.style.color ?? '#000000'"
+    [style.background-color]="dateSlot.style.backgroundColor ?? 'transparent'"
+    [style.text-align]="dateSlot.style.align"
+    [style.line-height]="dateSlot.style.spacing"
+    (click)="pick($event, 'date')"
+    (keydown)="key($event, 'date')"
+    (pointerdown)="start($event, 'date')"
+  >
+    <span class="rx-content">
+      @for (run of runs(dateSlot.enabled === false ? '' : dateValue(dateSlot.text)); track $index) {
+        <span [style.font-family]="font(dateSlot.style, script(run, 'fr'))">{{ run }}</span>
+      }
+    </span>
+    @if (editable() && selected() === 'date') {
+      @for (handle of handles; track handle) {
+        <button
+          type="button"
+          class="rx-resize-handle"
+          [attr.data-rx-resize]="handle"
+          [attr.aria-label]="i18n.text('rxResize') + ' ' + handle"
+          [style.left.%]="handleX(handle)"
+          [style.top.%]="handleY(handle)"
+          [style.cursor]="handle + '-resize'"
+          (click)="$event.stopPropagation()"
+          (pointerdown)="start($event, 'date', handle)"
+        ></button>
+      }
+    }
+  </div>
+  @let style = layout().bodyStyle;
+  <div
+    class="rx-body"
+    [class.rx-selected]="editable() && selected() === 'body'"
+    dir="auto"
+    [style.top.mm]="bodyTop()"
+    [style.height.mm]="bodyHeight()"
+    style="overflow: hidden"
+    [style.font-family]="font(style)"
+    [style.font-size.pt]="style.size"
+    [style.font-weight]="style.bold ? '700' : '400'"
+    [style.font-style]="style.italic ? 'italic' : 'normal'"
+    [style.color]="style.color ?? '#000000'"
+    [style.background-color]="style.backgroundColor ?? 'transparent'"
+    [style.text-align]="style.align"
+    [style.line-height]="style.spacing"
+  >
+    @for (run of runs(body().trim() ? body() : ''); track $index) {
+      <span [style.font-family]="font(style, script(run, 'fr'))">{{ run }}</span>
+    }
+    @if (editable() && selected() === 'body' && bodySample()) {
+      <span class="rx-body-sample">
+        @for (run of runs(bodySample()); track $index) {
+          <span [style.font-family]="font(style, script(run, 'fr'))">{{ run }}</span>
+        }
+      </span>
+    }
+  </div>
+</article>

@@ -68,15 +68,15 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void freshSchemasHaveTwentyThreeTablesAndIndependentSeventeenVersionHistories()
+    void freshSchemasHaveTwentyFiveTablesAndIndependentEighteenVersionHistories()
     {
         String first = tenant("latest");
         String second = tenant("latest");
         assertEquals(List.of(
-            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17"),
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18"),
             history(first));
         assertEquals(history(first), history(second));
-        assertEquals(23, jdbc.queryForObject(
+        assertEquals(25, jdbc.queryForObject(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = ? "
                 + "AND table_type = 'BASE TABLE' AND table_name <> 'flyway_schema_history_tenant'",
             Integer.class, first));
@@ -143,6 +143,50 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         assertTrue(jdbc.queryForObject(columnPrivilege, Boolean.class, table, "layout"));
         assertTrue(jdbc.queryForObject(columnPrivilege, Boolean.class, table, "updated_at"));
         assertFalse(jdbc.queryForObject(columnPrivilege, Boolean.class, table, "doctor_account_id"));
+    }
+
+    @Test
+    void serialMigrationPreservesDesignsAndHistoryWithRestrictedNonCyclingSequence()
+    {
+        String schema = tenant("17");
+        UUID doctor = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + schema + ".prescription_designs VALUES (?, '{}'::jsonb, now())", doctor);
+        var designs = jdbc.queryForList("SELECT * FROM " + schema + ".prescription_designs");
+        var applied = history(schema);
+        assertEquals(1, tenantFlyway(schema, "18").migrate().migrationsExecuted);
+        assertEquals(designs, jdbc.queryForList("SELECT * FROM " + schema + ".prescription_designs"));
+        assertEquals(applied, history(schema).subList(0, 17));
+        assertEquals("18", history(schema).getLast());
+        String sequence = schema + ".prescription_serial_seq";
+        assertFalse(jdbc.queryForObject("SELECT seqcycle FROM pg_catalog.pg_sequence WHERE seqrelid = ?::regclass",
+            Boolean.class, sequence));
+        assertEquals(100000L, jdbc.queryForObject("SELECT nextval(?::regclass)", Long.class, sequence));
+        assertTrue(jdbc.queryForObject("SELECT has_sequence_privilege('docukore_app', ?, 'USAGE')",
+            Boolean.class, sequence));
+        assertFalse(jdbc.queryForObject("SELECT has_sequence_privilege('docukore_app', ?, 'UPDATE')",
+            Boolean.class, sequence));
+        String jobs = schema + ".prescription_print_jobs";
+        String values = schema + ".prescription_print_job_serials";
+        UUID job = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + jobs + " VALUES (?, ?, 1, now() + interval '24 hours')", doctor, job);
+        jdbc.update("INSERT INTO " + values + " VALUES (?, ?, 0, 100000)", doctor, job);
+        assertDatabaseError("23505", "prescription_print_job_serials_number_key", () ->
+            jdbc.update("INSERT INTO " + values + " VALUES (?, ?, 1, 100000)", doctor, job));
+        for (String table : List.of(jobs, values))
+        {
+            for (String privilege : List.of("SELECT", "INSERT", "DELETE"))
+            {
+                assertTrue(jdbc.queryForObject("SELECT has_table_privilege('docukore_app', ?, ?)",
+                    Boolean.class, table, privilege));
+            }
+            for (String privilege : List.of("UPDATE", "TRUNCATE", "REFERENCES", "TRIGGER"))
+            {
+                assertFalse(jdbc.queryForObject("SELECT has_table_privilege('docukore_app', ?, ?)",
+                    Boolean.class, table, privilege));
+            }
+        }
+        jdbc.update("DELETE FROM " + jobs);
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + values, Integer.class));
     }
 
     @Test
@@ -461,7 +505,7 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         contact(schema, id, "PHONE", PHONE, true);
         assertEquals(List.of("1", "2", "3", "4", "5", "6"), history(schema));
         tenantFlyway(schema, "latest").migrate();
-        assertEquals(17, history(schema).size());
+        assertEquals(18, history(schema).size());
         assertEquals(1, jdbc.queryForObject(
             "SELECT count(*) FROM " + schema + ".patients WHERE id = ?",
             Integer.class, id));
@@ -479,7 +523,7 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         List<String> originalHistory = history(schema);
         tenantFlyway(schema, "latest").migrate();
         assertEquals(originalHistory, history(schema).subList(0, 8));
-        assertEquals("17", history(schema).getLast());
+        assertEquals("18", history(schema).getLast());
         assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".patients", Integer.class));
         assertEquals("PAT-000042", jdbc.queryForObject(
             "SELECT patient_number FROM " + schema + ".patients WHERE id = ?", String.class, id));

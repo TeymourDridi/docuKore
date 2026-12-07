@@ -8,7 +8,7 @@
   border-radius: var(--dk-radius-lg);
   background: var(--dk-surface);
   color: var(--dk-text);
-  box-shadow: 0 6px 24px rgb(24 43 58 / 4%);
+  box-shadow: var(--dk-shadow);
 }
 
 .team-heading,
@@ -34,10 +34,10 @@
 
 .team-heading h1 {
   margin-block: 0 0.375rem;
-  font-size: clamp(1.375rem, 2.5vw, 1.75rem);
+  font-size: clamp(1.5rem, 2.5vw, 1.9rem);
   font-weight: 700;
   line-height: 1.25;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .team-heading p,
@@ -62,7 +62,7 @@
 
 .member-list {
   display: grid;
-  gap: 0.75rem;
+  gap: 0.9rem;
   margin: 1rem 0 0;
   padding: 0;
   list-style: none;
@@ -70,12 +70,12 @@
 
 .member-card {
   min-inline-size: 0;
-  padding: 1.125rem;
+  padding: 1.15rem;
   border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius);
   background: var(--dk-surface);
-  box-shadow: 0 2px 8px rgb(24 43 58 / 3%);
-  overflow-wrap: anywhere;
+  box-shadow: 0 2px 10px rgb(24 43 58 / 3%);
+  overflow-wrap: break-word;
 }
 .member-card:focus-within {
   border-color: var(--dk-border-strong);
@@ -93,9 +93,9 @@
 
 .role-badge {
   max-inline-size: 100%;
-  padding: 0.2rem 0.625rem;
+  padding: 0.15rem 0.65rem;
   border: 1px solid #c7e5dc;
-  border-radius: 2rem;
+  border-radius: 999px;
   background: var(--dk-accent-soft);
   color: var(--dk-accent-hover);
   font-size: 0.75rem;
@@ -112,13 +112,17 @@
 .permission-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
+  gap: 0.85rem;
   margin-block-start: 1rem;
 }
 
 .permission {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.55rem;
   min-inline-size: 0;
-  padding: 0.875rem;
+  padding: 0.95rem 1rem;
   border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius);
   background: var(--dk-surface-soft);
@@ -127,57 +131,51 @@
 .permission h3 {
   margin: 0;
   font-size: 0.9375rem;
-  font-weight: 600;
+  font-weight: 650;
   line-height: 1.4;
 }
 
 .permission dl {
   display: grid;
-  gap: 0.375rem;
-  margin-block: 0.625rem;
+  gap: 0.4rem;
+  inline-size: 100%;
+  margin: 0;
 }
 
 .permission dl > div {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.125rem 0.75rem;
+  gap: 0.125rem 0.65rem;
 }
 
 .permission dt {
   color: var(--dk-muted);
-  font-size: 0.875rem;
+  font-size: 0.85rem;
 }
 
 .permission dd {
   margin: 0;
-  font-size: 0.9375rem;
+  font-size: 0.9rem;
   font-weight: 650;
 }
 
 .permission .permission-stored-grant dd {
   color: var(--dk-muted);
-  font-size: 0.875rem;
+  font-size: 0.85rem;
   font-weight: 500;
 }
 
 .permission p {
   color: var(--dk-muted);
-  font-size: 0.875rem;
-}
-
-.permission p + p {
-  margin-block-start: 0.25rem;
-}
-
-.permission .permission-action {
-  margin-block-start: 0.625rem;
+  font-size: 0.84rem;
+  line-height: 1.5;
 }
 
 .permission-action {
   max-inline-size: 100%;
   min-block-size: var(--dk-control-height);
-  padding: 0.5rem 0.75rem;
+  padding: 0.5rem 0.9rem;
   border: 1px solid var(--dk-border-strong);
   border-radius: var(--dk-radius);
   background: var(--dk-surface);
@@ -187,13 +185,18 @@
   line-height: 1.4;
   text-align: start;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   box-shadow: 0 1px 2px rgb(24 43 58 / 4%);
 }
 
+.permission > .permission-action {
+  margin-block-start: auto;
+}
+
 .permission-action:focus-visible {
-  outline: 3px solid var(--dk-accent);
-  outline-offset: 3px;
+  outline: 2px solid var(--dk-accent);
+  outline-offset: 2px;
+  box-shadow: var(--dk-focus-ring);
 }
 
 .permission-action--grant {
@@ -203,7 +206,7 @@
 }
 
 .permission-action--deletion.permission-action--grant {
-  border-color: var(--dk-border-strong);
+  border-color: var(--dk-danger-border);
   background: var(--dk-surface);
   color: var(--dk-danger);
 }
@@ -215,12 +218,12 @@
 }
 
 .permission-action--grant:not([aria-disabled='true']):hover {
-  background: var(--dk-accent-soft);
-  color: var(--dk-accent-hover);
+  background: var(--dk-accent);
+  color: var(--dk-surface);
 }
 
 .permission-action--deletion.permission-action--grant:not([aria-disabled='true']):hover {
-  border-color: var(--dk-border-strong);
+  border-color: var(--dk-danger);
   background: var(--dk-danger-soft);
   color: var(--dk-danger);
 }
@@ -231,11 +234,20 @@
 }
 
 .error {
+  padding: 0.75rem 0.9rem;
+  border-inline-start: 3px solid var(--dk-danger);
+  border-radius: var(--dk-radius);
+  background: var(--dk-danger-soft);
   color: var(--dk-danger);
 }
 
 .success {
+  padding: 0.75rem 0.9rem;
+  border-inline-start: 3px solid var(--dk-success);
+  border-radius: var(--dk-radius);
+  background: var(--dk-success-soft);
   color: var(--dk-success);
+  font-weight: 600;
 }
 
 .visually-hidden {
@@ -253,6 +265,6 @@
   }
 
   .member-card {
-    padding: 0.875rem;
+    padding: 0.9rem;
   }
 }

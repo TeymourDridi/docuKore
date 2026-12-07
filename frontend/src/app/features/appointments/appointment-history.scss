@@ -13,13 +13,13 @@
 
 h2 {
   margin-block: 0 0.75rem;
-  font-size: 1.125rem;
+  font-size: 1.0625rem;
 }
 
 .status,
 .error-state,
 .event {
-  padding: 0.75rem 1rem;
+  padding: 0.8rem 1rem;
   border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius);
 }
@@ -54,7 +54,7 @@ h3 {
 
 .events {
   display: grid;
-  gap: 0.5rem;
+  gap: 0.55rem;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -62,12 +62,12 @@ h3 {
 
 .event {
   min-inline-size: 0;
-  overflow-wrap: anywhere;
-  background: var(--dk-surface);
+  overflow-wrap: break-word;
+  background: var(--dk-surface-subtle);
 }
 
 h3 {
-  font-size: 1rem;
+  font-size: 0.95rem;
 }
 
 time,
@@ -75,7 +75,7 @@ time,
 .changes dt,
 .page-summary {
   color: var(--dk-muted);
-  font-size: 0.875rem;
+  font-size: 0.84rem;
 }
 
 .actor {
@@ -86,7 +86,7 @@ time,
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem 1.25rem;
-  margin-block: 0.75rem 0;
+  margin-block: 0.65rem 0;
   font-size: 0.875rem;
 }
 

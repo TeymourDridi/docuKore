@@ -14,6 +14,8 @@ import { EMPTY, Observable, Subject, catchError, map, of, startWith, switchMap }
 import { LanguageService } from '../../../i18n/language.service';
 import { TranslationKey } from '../../../i18n/translations';
 import { ConsultationApi } from '../consultation-api';
+import { WorkspaceTeamAccess } from '../../../layout/workspace-shell/workspace-team-access';
+import { PrescriptionEncounter, PrescriptionJob } from '../../prescriptions/prescription-job';
 import { Consultation, ConsultationPage } from '../consultation.model';
 import { consultationClinicalFields } from '../consultation-clinical-fields';
 import { Instant, PatientId } from '../patient.model';
@@ -47,13 +49,36 @@ const countKeys: Record<Intl.LDMLPluralRule, TranslationKey> = {
 
 @Component({
   selector: 'app-patient-consultation-history',
-  imports: [PatientConsultationCreate, PatientConsultationEdit, RecordDeletionDialog],
+  imports: [
+    PatientConsultationCreate,
+    PatientConsultationEdit,
+    RecordDeletionDialog,
+    PrescriptionJob,
+  ],
   templateUrl: './patient-consultation-history.html',
   styleUrl: './patient-consultation-history.scss',
 })
 export class PatientConsultationHistory {
   readonly patientId = input.required<PatientId>();
   readonly canDeleteRecords = input(false);
+  readonly prescriptionPatient = input<string | null>(null);
+  protected readonly teamAccess = inject(WorkspaceTeamAccess, { optional: true });
+  protected readonly prescription = linkedSignal<PatientId | null, PrescriptionEncounter | null>({
+    source: () =>
+      this.prescriptionPatient() && this.teamAccess?.canManageTeam() ? this.patientId() : null,
+    computation: () => null,
+  });
+
+  protected openPrescription(visit: Consultation): void {
+    const name = this.prescriptionPatient();
+    if (!name || !this.teamAccess?.canManageTeam() || visit.patientId !== this.patientId()) return;
+    if (this.prescription()?.consultationId === visit.id) return;
+    this.prescription.set({
+      patientId: visit.patientId,
+      consultationId: visit.id,
+      label: `${name} — ${this.formatDate(visit.consultationDate)}`,
+    });
+  }
   protected readonly deletion = linkedSignal<
     PatientId,
     { patientId: PatientId; page: number; request: RecordDeletion } | null

@@ -135,8 +135,14 @@
         }
       </div>
     }
+    @let prescriptionDetail = state();
     <app-patient-consultation-history
       [patientId]="patientId"
+      [prescriptionPatient]="
+        editingPatient() === null && prescriptionDetail.status === 'ready'
+          ? prescriptionDetail.patient.firstName + ' ' + prescriptionDetail.patient.familyName
+          : null
+      "
       [canDeleteRecords]="canDeleteRecords()"
       [hidden]="editingPatient() !== null || state().status !== 'ready'"
     />

@@ -178,24 +178,24 @@
                 : null
             "
           />
-          <div
-            class="duration-presets"
-            role="group"
-            [attr.aria-label]="i18n.text('appointments.dialog.duration')"
-          >
-            @for (preset of durationPresets; track preset) {
-              <button
-                type="button"
-                class="dk-button dk-button-secondary duration-preset"
-                [attr.data-duration]="preset"
-                [attr.aria-pressed]="form.controls.durationMinutes.value === preset"
-                [disabled]="saving()"
-                (click)="setDuration(preset)"
-              >
-                {{ preset }} min
-              </button>
-            }
-          </div>
+        </div>
+        <div
+          class="duration-presets full-row"
+          role="group"
+          [attr.aria-label]="i18n.text('appointments.dialog.duration')"
+        >
+          @for (preset of durationPresets; track preset) {
+            <button
+              type="button"
+              class="dk-button dk-button-secondary duration-preset"
+              [attr.data-duration]="preset"
+              [attr.aria-pressed]="form.controls.durationMinutes.value === preset"
+              [disabled]="saving()"
+              (click)="setDuration(preset)"
+            >
+              {{ preset }} min
+            </button>
+          }
         </div>
         @if (offsetChoices().length) {
           <div class="field full-row">

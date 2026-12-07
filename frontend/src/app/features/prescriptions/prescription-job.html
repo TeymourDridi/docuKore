@@ -1,0 +1,103 @@
+<section class="rx-workspace" aria-label="A5">
+  <header class="rx-actions">
+    <h2>{{ i18n.text(encounter() ? 'rxCreate' : 'rxBlank') }}</h2>
+    <button type="button" (click)="closed.emit()">{{ i18n.text('rxClose') }}</button>
+  </header>
+  @if (encounter(); as visit) {
+    <p>{{ visit.label }}</p>
+  }
+  @if (context(); as state) {
+    @if (state.layout; as layout) {
+      <div class="rx-workspace-grid">
+        <fieldset class="rx-fields rx-job-fields" [disabled]="printing()">
+          @if (encounter()) {
+            <label
+              >{{ i18n.text('rxBody') }}<textarea rows="8" [formControl]="body"></textarea>
+            </label>
+          } @else {
+            <label
+              >{{ i18n.text('rxCopies')
+              }}<input type="number" min="1" step="1" [formControl]="quantity"
+            /></label>
+            @if (count() === null) {
+              <p role="alert">{{ i18n.text('rxInvalidCopies') }}</p>
+            }
+            <p>{{ i18n.text('rxNativeCopies') }}</p>
+          }
+          <label class="rx-checkbox"
+            ><input type="checkbox" [formControl]="addDate" />{{ i18n.text('rxToday') }}</label
+          >
+          <label class="rx-checkbox"
+            ><input type="checkbox" data-testid="include-serial" [formControl]="includeSerial" />{{
+              i18n.text('rxIncludeSerial')
+            }}</label
+          >
+          @if (allocationError(); as error) {
+            <p role="alert">{{ i18n.text(error) }}</p>
+          }
+          <button
+            type="button"
+            data-testid="preview-job"
+            [disabled]="count() === null || printing()"
+            (click)="preview()"
+          >
+            {{ i18n.text('rxPreview') }}
+          </button>
+          <button type="button" [disabled]="count() === null || printing()" (click)="print()">
+            {{ i18n.text('rxPrint') }}
+          </button>
+          <button type="button" [disabled]="printing()" (click)="newJob()">
+            {{ i18n.text('rxNewJob') }}
+          </button>
+          @if (printError(); as error) {
+            <p role="alert">
+              {{
+                i18n.text(
+                  error === 'overflow'
+                    ? 'rxOverflow'
+                    : error === 'tooLarge'
+                      ? 'rxTooLarge'
+                      : error === 'designChanged'
+                        ? 'rxDesignChanged'
+                        : 'rxPrintError'
+                )
+              }}
+            </p>
+          }
+        </fieldset>
+        <div class="rx-preview" [attr.aria-label]="i18n.text('rxPreview')">
+          @if (!encounter() && count() !== null) {
+            <div class="rx-actions">
+              <button type="button" [disabled]="sheet() <= 1" (click)="sheet.set(sheet() - 1)">
+                {{ i18n.text('rxPrevious') }}
+              </button>
+              <output aria-live="polite">{{ sheet() }} / {{ count() }}</output>
+              <button
+                type="button"
+                [disabled]="sheet() >= (count() ?? 1)"
+                (click)="sheet.set(sheet() + 1)"
+              >
+                {{ i18n.text('rxNext') }}
+              </button>
+            </div>
+          }
+          <div #paper class="rx-page-scroll">
+            <app-prescription-paper
+              [layout]="layout"
+              [date]="dateText()"
+              [dateDay]="day()"
+              [body]="bodyText()"
+              [serial]="serial()"
+              [doctor]="state.doctor ?? null"
+            />
+          </div>
+        </div>
+      </div>
+    } @else {
+      <p role="alert">{{ i18n.text(state.error ?? 'rxUnavailable') }}</p>
+      <button type="button" (click)="retry()">{{ i18n.text('retry') }}</button>
+    }
+  } @else {
+    <p role="status">{{ i18n.text('rxLoading') }}</p>
+  }
+</section>

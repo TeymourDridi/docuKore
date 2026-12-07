@@ -27,6 +27,16 @@
               {
                 "glob": "**/*",
                 "input": "public"
+              },
+              {
+                "glob": "*/files/*-{latin,arabic}-{400,700}-{normal,italic}.woff2",
+                "input": "node_modules/@fontsource",
+                "output": "assets/fontsource"
+              },
+              {
+                "glob": "*/LICENSE",
+                "input": "node_modules/@fontsource",
+                "output": "assets/fontsource"
               }
             ],
             "styles": ["src/styles.scss"]

@@ -1,39 +1,44 @@
 dialog {
   inline-size: min(32rem, calc(100% - 2rem));
-  max-block-size: calc(100% - 2rem);
+  max-block-size: calc(100dvb - 2rem);
   box-sizing: border-box;
-  padding: clamp(1.1rem, 4vw, 1.75rem);
+  margin: auto;
+  padding: clamp(1.15rem, 4vw, 1.75rem);
   border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius-lg);
   background: var(--dk-surface);
   color: var(--dk-text);
-  box-shadow: var(--dk-shadow);
-  overflow-wrap: anywhere;
+  box-shadow: var(--dk-shadow-raised);
+  overflow-wrap: break-word;
 }
 
 dialog::backdrop {
-  background: color-mix(in srgb, var(--dk-text) 50%, transparent);
+  background: color-mix(in srgb, var(--dk-text) 52%, transparent);
+  backdrop-filter: blur(3px);
 }
 
 h2 {
   margin-block: 0 0.75rem;
-  font-size: 1.25rem;
+  color: var(--dk-text);
+  font-size: 1.2rem;
   line-height: 1.35;
 }
 
 p {
+  margin-block: 0 0.75rem;
   color: var(--dk-muted);
   font-size: 0.9375rem;
   line-height: 1.6;
 }
 
 .record-label {
-  padding: 0.75rem 0.9rem;
-  border: 1px solid var(--dk-border);
+  padding: 0.75rem 0.95rem;
+  border: 1px solid var(--dk-danger-border);
+  border-inline-start: 3px solid var(--dk-danger);
   border-radius: var(--dk-radius);
-  background: var(--dk-surface-soft);
+  background: var(--dk-danger-soft);
   color: var(--dk-text);
-  font-weight: 600;
+  font-weight: 650;
   white-space: pre-wrap;
 }
 
@@ -41,7 +46,8 @@ p {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.6rem 0.75rem;
-  padding: 1rem;
+  margin-block: 0.75rem;
+  padding: 0.95rem 1rem;
   border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius);
   background: var(--dk-surface-soft);
@@ -54,7 +60,7 @@ p {
 
 .impact dd {
   margin: 0;
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
@@ -78,7 +84,7 @@ p {
 
 .deletion-actions button {
   min-block-size: var(--dk-control-height);
-  padding: 0.5rem 0.9rem;
+  padding: 0.5rem 0.95rem;
   font-size: 0.875rem;
   font-weight: 600;
   line-height: 1.4;
@@ -93,8 +99,8 @@ p {
 }
 
 .danger:not(:disabled):hover {
-  background: var(--dk-danger-soft);
-  color: var(--dk-danger);
+  background: #731d1d;
+  border-color: #731d1d;
 }
 
 .deletion-secondary:not(:disabled):not([aria-disabled='true']):hover {
@@ -111,7 +117,8 @@ button[aria-disabled='true'] {
 
 :where(button, .feedback):focus-visible {
   outline: 2px solid var(--dk-accent);
-  outline-offset: 3px;
+  outline-offset: 2px;
+  box-shadow: var(--dk-focus-ring);
 }
 
 @media (max-width: 600px) {

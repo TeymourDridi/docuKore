@@ -31,6 +31,9 @@
       (created)="consultationCreated($event)"
     />
   }
+  @if (prescription(); as encounter) {
+    <app-prescription-job [encounter]="encounter" (closed)="prescription.set(null)" />
+  }
   @let history = state();
   <div aria-live="polite">
     @if (history.status === 'loading') {
@@ -77,6 +80,16 @@
                 >
                   {{ i18n.text('consultationEditAction') }}
                 </button>
+                @if (teamAccess?.canManageTeam() && prescriptionPatient()) {
+                  <button
+                    class="secondary"
+                    type="button"
+                    [disabled]="editingId() !== null || formState().status === 'creating'"
+                    (click)="openPrescription(consultation)"
+                  >
+                    {{ i18n.text('rxCreate') }}
+                  </button>
+                }
                 @if (canDeleteRecords()) {
                   <button
                     #trigger

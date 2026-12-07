@@ -65,7 +65,8 @@ public class Consultation
         return id;
     }
 
-    ConsultationResponse toResponse() {
+    ConsultationResponse toResponse()
+    {
         return new ConsultationResponse(id, patientId, consultationDate, note, createdAt, updatedAt, clinicalFields);
     }
 

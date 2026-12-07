@@ -1,13 +1,22 @@
 fieldset {
   min-inline-size: 0;
-  max-inline-size: 40rem;
-  margin: 0 0 0.75rem;
-  padding: 0.65rem;
+  max-inline-size: 44rem;
+  margin: 0 0 0.85rem;
+  padding: 0.85rem 1rem 1rem;
   border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius);
+  background: var(--dk-surface);
 }
 
-legend,
+legend {
+  padding-inline: 0.4rem;
+  color: var(--dk-accent-hover);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 label {
   font-size: 0.875rem;
   font-weight: 600;
@@ -16,7 +25,7 @@ label {
 .fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-  gap: 0.65rem;
+  gap: 0.75rem 0.9rem;
 }
 
 .field {
@@ -45,6 +54,10 @@ textarea {
 
 textarea {
   resize: vertical;
+}
+
+:is(input, textarea):not([readonly]):not([aria-invalid='true']):hover {
+  border-color: var(--dk-accent);
 }
 
 [aria-invalid='true'] {

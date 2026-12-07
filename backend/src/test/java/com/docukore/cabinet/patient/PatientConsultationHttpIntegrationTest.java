@@ -560,6 +560,96 @@ class PatientConsultationHttpIntegrationTest extends SharedSpringBootTest
     }
 
     @Test
+    void prescriptionContextReturnsOnlySavedDesignAndNameAndAuditsThePatientView() throws Exception
+    {
+        UUID patient = patient(first);
+        UUID visit = UUID.randomUUID();
+        fixtureVisit(first, patient, visit, VISIT_INSTANT, VISIT_INSTANT, "Fictional private consultation note.");
+        Map<String, Object> before = consultationState(first, visit);
+        Browser browser = login(owner);
+        String endpoint = path(patient, visit) + "/prescription-context";
+        assertEquals(JSON.readTree("{\"savedDesign\":null,\"doctorFullName\":null}"),
+            response(browser.get(endpoint), 200));
+        assertAudit(first, "medical_record", patient, "VIEW", owner);
+        assertEquals(0L, auditCount(first, visit));
+
+        String layout = """
+            {"elements":[],"dateSlot":{"y":46,"style":{"font":"sans","size":12,"align":"center","spacing":1}},
+             "bodyStyle":{"font":"sans","size":12,"align":"left","spacing":1}}
+            """;
+        var designContext = browser.get("/api/prescriptions/design");
+        String token = designContext.headers().firstValue("X-Prescription-Context").orElseThrow();
+        HttpRequest.Builder request = browser.request("/api/prescriptions/design")
+            .header("X-Prescription-Context", token)
+            .header("Content-Type", "application/json").header("X-XSRF-TOKEN", browser.csrf())
+            .PUT(HttpRequest.BodyPublishers.ofString(layout));
+        JsonNode design = response(browser.send(request), 200);
+        assertEquals(JSON.readTree(layout), design.get("savedDesign"));
+        assertEquals(design, response(browser.get(endpoint), 200));
+        assertEquals(2L, auditCount(first, patient, owner));
+        assertEquals(0L, auditCount(first, visit));
+        assertEquals(before, consultationState(first, visit));
+    }
+
+    @Test
+    void prescriptionContextRejectsWrongPatientUnknownConsultationAndCrossTenantIdsWithoutAuditing() throws Exception
+    {
+        UUID patient = patient(first);
+        UUID sibling = patient(first);
+        UUID foreignPatient = patient(second);
+        UUID visit = UUID.randomUUID();
+        UUID foreignVisit = UUID.randomUUID();
+        fixtureVisit(first, patient, visit, VISIT_INSTANT, VISIT_INSTANT, null);
+        fixtureVisit(second, foreignPatient, foreignVisit, VISIT_INSTANT, VISIT_INSTANT, null);
+        Browser browser = login(owner);
+        assertError(browser.get(path(sibling, visit) + "/prescription-context"), 404, "CONSULTATION_NOT_FOUND");
+        assertError(browser.get(path(patient, UUID.randomUUID()) + "/prescription-context"),
+            404, "CONSULTATION_NOT_FOUND");
+        assertError(browser.get(path(patient, foreignVisit) + "/prescription-context"), 404, "CONSULTATION_NOT_FOUND");
+        assertError(browser.get(path(foreignPatient, foreignVisit) + "/prescription-context"),
+            404, "PATIENT_NOT_FOUND");
+        assertError(browser.get(path(UUID.randomUUID(), visit) + "/prescription-context"), 404, "PATIENT_NOT_FOUND");
+        assertEquals(0L, auditCount(first, patient));
+        assertEquals(0L, auditCount(first, sibling));
+        assertEquals(0L, auditCount(second, foreignPatient));
+    }
+
+    @Test
+    void prescriptionContextRequiresOwnershipEvenWhenOrdinaryConsultationAccessIsAllowed() throws Exception
+    {
+        UUID patient = patient(first);
+        UUID visit = UUID.randomUUID();
+        fixtureVisit(first, patient, visit, VISIT_INSTANT, VISIT_INSTANT, null);
+        String endpoint = path(patient, visit) + "/prescription-context";
+        assertError(new Browser(port).get(endpoint), 401, "AUTHENTICATION_FAILED");
+        assertError(login(reader).get(endpoint), 403, "ACCESS_DENIED");
+        Browser writable = login(writer);
+        assertError(writable.get(endpoint), 403, "ACCESS_DENIED");
+        assertEquals(0L, auditCount(first, patient));
+        response(writable.get(path(patient)), 200);
+        response(writable.patch(path(patient, visit), "{\"note\":\"Changed\"}", true), 200);
+    }
+
+    @Test
+    void prescriptionContextIsNotReturnedWhenItsMandatoryAuditFails() throws Exception
+    {
+        UUID patient = patient(first);
+        UUID visit = UUID.randomUUID();
+        fixtureVisit(first, patient, visit, VISIT_INSTANT, VISIT_INSTANT, null);
+        String auditTable = table(first, "audit_logs");
+        jdbc.execute("ALTER TABLE " + auditTable + " ADD CONSTRAINT test_deny_consultation_context_view"
+            + " CHECK (entity_type <> 'medical_record' OR operation <> 'VIEW') NOT VALID");
+        try
+        {
+            assertError(login(owner).get(path(patient, visit) + "/prescription-context"), 500, "UNAVAILABLE");
+            assertEquals(0L, auditCount(first, patient));
+        } finally
+        {
+            jdbc.execute("ALTER TABLE " + auditTable + " DROP CONSTRAINT test_deny_consultation_context_view");
+        }
+    }
+
+    @Test
     void patchShowsNoConsultationForUnknownOrMismatchedPatientConsultationPairs() throws Exception
     {
         UUID patient = patient(first);

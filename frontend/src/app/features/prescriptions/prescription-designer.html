@@ -1,0 +1,459 @@
+<section class="rx-workspace">
+  <header class="rx-actions">
+    <h2>{{ i18n.text('rxDesign') }}</h2>
+    <button
+      type="button"
+      [disabled]="context()?.status !== 'ready' || saving()"
+      [attr.aria-expanded]="printOptionsOpen()"
+      (click)="printOptionsOpen.set(!printOptionsOpen())"
+    >
+      {{ i18n.text('rxBlank') }}
+    </button>
+  </header>
+  @if (context(); as state) {
+    @if (state.status === 'error') {
+      <p role="alert">{{ i18n.text(state.error) }}</p>
+      @if (
+        state.error !== 'sessionExpired' &&
+        state.error !== 'rxAccessDenied' &&
+        state.error !== 'rxCabinetRequired'
+      ) {
+        <button type="button" (click)="retry()">{{ i18n.text('retry') }}</button>
+      }
+    } @else if (printOptionsOpen()) {
+      <app-prescription-job (closed)="printOptionsOpen.set(false)" />
+    } @else {
+      <div #workspace class="rx-designer-grid" [style.--rx-workspace-start]="workspaceStart()">
+        <form class="rx-designer-form rx-fields" [formGroup]="editor" (ngSubmit)="save()">
+          <div class="rx-editor-header">
+            <div class="rx-preview-heading">
+              <h3 #editorHeading id="rx-edit-properties" class="rx-editor-heading" tabindex="-1">
+                {{ i18n.text('rxEditProperties') }}
+              </h3>
+              <button class="rx-designer-jump" type="button" (click)="jumpTo(previewHeading)">
+                {{ i18n.text('rxGoToPreview') }}
+              </button>
+            </div>
+            <label
+              >{{ i18n.text('rxElement') }}
+              <select #elementPicker [disabled]="saving()" (change)="choose(elementPicker.value)">
+                @for (element of layout().elements; track element.id) {
+                  <option
+                    [value]="'element:' + element.id"
+                    [selected]="selection() === 'element:' + element.id"
+                  >
+                    {{ elementLabel(element) }}
+                  </option>
+                }
+                <option value="date" [selected]="selection() === 'date'">
+                  {{ i18n.text('rxDateSlot') }}
+                </option>
+                <option value="body" [selected]="selection() === 'body'">
+                  {{ i18n.text('rxBody') }}
+                </option>
+              </select>
+            </label>
+            <div class="rx-actions">
+              @if (selection().startsWith('element:')) {
+                <button
+                  type="button"
+                  data-rx-action="duplicate"
+                  (click)="duplicate()"
+                  [disabled]="saving() || base().elements.length >= 24"
+                >
+                  {{ i18n.text('rxDuplicate') }}
+                </button>
+                <button
+                  type="button"
+                  data-rx-action="delete"
+                  (click)="remove()"
+                  [disabled]="saving()"
+                >
+                  {{ i18n.text('rxRemove') }}
+                </button>
+              }
+            </div>
+          </div>
+          <div class="rx-properties">
+            <fieldset
+              class="rx-property-fields"
+              [disabled]="saving()"
+              aria-labelledby="rx-edit-properties"
+            >
+              <details class="rx-tool-list">
+                <summary>{{ i18n.text('rxAddElement') }}</summary>
+                <div class="rx-actions">
+                  @for (tool of tools; track tool.type) {
+                    <button
+                      type="button"
+                      [attr.data-rx-add]="tool.type"
+                      (click)="add(tool.type)"
+                      [disabled]="base().elements.length >= 24"
+                    >
+                      {{ i18n.text(tool.label) }}
+                    </button>
+                  }
+                </div>
+              </details>
+              @if (!shapeSelected() && selection() !== 'body') {
+                <section class="rx-property-group" aria-labelledby="rx-content-heading">
+                  <h4 id="rx-content-heading">{{ i18n.text('rxContent') }}</h4>
+                  @if (selection() === 'date') {
+                    <label class="rx-checkbox"
+                      ><input type="checkbox" formControlName="dateEnabled" />{{
+                        i18n.text('rxEnableDateSlot')
+                      }}</label
+                    >
+                    <label
+                      >{{ i18n.text('rxDatePrefix')
+                      }}<input formControlName="text" maxlength="1000"
+                    /></label>
+                  } @else if (selectedType() !== 'serial') {
+                    <label
+                      >{{ i18n.text('rxText')
+                      }}<textarea
+                        dir="auto"
+                        maxlength="1000"
+                        rows="2"
+                        formControlName="text"
+                      ></textarea>
+                    </label>
+                  }
+                  <div class="rx-compact-grid">
+                    @if (selection().startsWith('element:')) {
+                      <label
+                        >{{ i18n.text('rxLanguage') }}
+                        <select formControlName="language">
+                          <option value="fr">Français</option>
+                          <option value="ar">العربية</option>
+                        </select>
+                      </label>
+                    }
+                    <label
+                      >{{ i18n.text('rxDirection') }}
+                      <select formControlName="direction">
+                        <option value="ltr">LTR →</option>
+                        <option value="rtl">RTL ←</option>
+                        <option value="auto">{{ i18n.text('rxAuto') }}</option>
+                      </select>
+                    </label>
+                  </div>
+                </section>
+              }
+              @if (!shapeSelected()) {
+                <section class="rx-property-group" aria-labelledby="rx-typography-heading">
+                  <h4 id="rx-typography-heading">{{ i18n.text('rxTypography') }}</h4>
+                  <div class="rx-compact-grid rx-font-grid">
+                    <div class="rx-font-picker" data-rx-font-picker="latin">
+                      <label
+                        >{{ i18n.text('rxLatinFont') }}
+                        <select formControlName="latinFont">
+                          <option value="">{{ i18n.text('rxLegacyFont') }}</option>
+                          @for (font of latinFonts; track font.id) {
+                            <option [value]="font.id">{{ font.label }}</option>
+                          }
+                        </select>
+                      </label>
+                      <details>
+                        <summary>
+                          {{ i18n.text('rxFontSamples') }}
+                          <span
+                            class="rx-font-sample"
+                            lang="fr"
+                            dir="ltr"
+                            [style.font-family]="font(fontPreviewStyle(), 'fr')"
+                            >{{ latinFontSample }}</span
+                          >
+                        </summary>
+                        <div
+                          class="rx-font-options"
+                          role="group"
+                          [attr.aria-label]="i18n.text('rxLatinFont')"
+                        >
+                          @for (font of latinFonts; track font.id) {
+                            <button
+                              type="button"
+                              [attr.data-rx-font]="font.id"
+                              [attr.aria-pressed]="editor.controls.latinFont.value === font.id"
+                              (click)="editor.controls.latinFont.setValue(font.id)"
+                            >
+                              <span class="rx-font-label"
+                                ><bdi dir="ltr">{{ font.label }}</bdi
+                                ><span aria-hidden="true">{{
+                                  editor.controls.latinFont.value === font.id ? '✓' : ''
+                                }}</span></span
+                              >
+                              <span
+                                class="rx-font-sample"
+                                lang="fr"
+                                dir="ltr"
+                                [style.font-family]="font.family"
+                                >{{ latinFontSample }}</span
+                              >
+                            </button>
+                          }
+                        </div>
+                      </details>
+                    </div>
+                    <div class="rx-font-picker" data-rx-font-picker="arabic">
+                      <label
+                        >{{ i18n.text('rxArabicFont') }}
+                        <select formControlName="arabicFont">
+                          <option value="">{{ i18n.text('rxLegacyFont') }}</option>
+                          @for (font of arabicFonts; track font.id) {
+                            <option [value]="font.id">{{ font.label }}</option>
+                          }
+                        </select>
+                      </label>
+                      <details>
+                        <summary>
+                          {{ i18n.text('rxFontSamples') }}
+                          <span
+                            class="rx-font-sample"
+                            lang="ar"
+                            dir="rtl"
+                            [style.font-family]="font(fontPreviewStyle(), 'ar')"
+                            >{{ arabicFontSample }}</span
+                          >
+                        </summary>
+                        <div
+                          class="rx-font-options"
+                          role="group"
+                          [attr.aria-label]="i18n.text('rxArabicFont')"
+                        >
+                          @for (font of arabicFonts; track font.id) {
+                            <button
+                              type="button"
+                              [attr.data-rx-font]="font.id"
+                              [attr.aria-pressed]="editor.controls.arabicFont.value === font.id"
+                              (click)="editor.controls.arabicFont.setValue(font.id)"
+                            >
+                              <span class="rx-font-label"
+                                ><bdi dir="ltr">{{ font.label }}</bdi
+                                ><span aria-hidden="true">{{
+                                  editor.controls.arabicFont.value === font.id ? '✓' : ''
+                                }}</span></span
+                              >
+                              <span
+                                class="rx-font-sample"
+                                lang="ar"
+                                dir="rtl"
+                                [style.font-family]="font.family"
+                                >{{ arabicFontSample }}</span
+                              >
+                            </button>
+                          }
+                        </div>
+                      </details>
+                    </div>
+                    <label
+                      >{{ i18n.text('rxSize')
+                      }}<input type="number" formControlName="size" step="0.5" min="8" max="22"
+                    /></label>
+                    <label
+                      >{{ i18n.text('rxAlign') }}
+                      <select formControlName="align">
+                        <option value="left">{{ i18n.text('rxLeft') }}</option>
+                        <option value="center">{{ i18n.text('rxCenter') }}</option>
+                        <option value="right">{{ i18n.text('rxRight') }}</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="rx-actions">
+                    <label class="rx-checkbox"
+                      ><input type="checkbox" formControlName="bold" />{{
+                        i18n.text('rxBold')
+                      }}</label
+                    >
+                    <label class="rx-checkbox"
+                      ><input type="checkbox" formControlName="italic" />{{
+                        i18n.text('rxItalic')
+                      }}</label
+                    >
+                  </div>
+                  <details class="rx-more-text">
+                    <summary>{{ i18n.text('rxTypographyOptions') }}</summary>
+                    <div class="rx-compact-grid">
+                      <label
+                        >{{ i18n.text('rxFont') }}
+                        <select formControlName="font">
+                          <option value="sans">{{ i18n.text('rxSans') }}</option>
+                          <option value="serif">{{ i18n.text('rxSerif') }}</option>
+                          <option value="mono">{{ i18n.text('rxMono') }}</option>
+                        </select>
+                      </label>
+                      <label
+                        >{{ i18n.text('rxSpacing')
+                        }}<input type="number" formControlName="spacing" step="0.1" min="1" max="2"
+                      /></label>
+                    </div>
+                    <p class="rx-font-note">{{ i18n.text('rxFontFallbackNote') }}</p>
+                  </details>
+                </section>
+              }
+              <section class="rx-property-group" aria-labelledby="rx-appearance-heading">
+                <h4 id="rx-appearance-heading">{{ i18n.text('rxAppearance') }}</h4>
+                @let colorLabel = i18n.text(shapeSelected() ? 'rxLineColor' : 'rxTextColor');
+                <label class="rx-color-picker"
+                  >{{ colorLabel }}<input type="color" formControlName="color"
+                /></label>
+                <div class="rx-palette" role="group" [attr.aria-label]="colorLabel">
+                  @for (ink of palette; track ink) {
+                    <button
+                      type="button"
+                      class="rx-swatch"
+                      [style.background-color]="ink"
+                      [attr.aria-label]="ink"
+                      [attr.aria-pressed]="editor.controls.color.value === ink"
+                      (click)="color('color', ink)"
+                    ></button>
+                  }
+                </div>
+                <label class="rx-color-picker"
+                  >{{ i18n.text('rxBackgroundColor')
+                  }}<input
+                    #backgroundPicker
+                    type="color"
+                    [value]="
+                      editor.controls.backgroundColor.value === 'transparent'
+                        ? '#ffffff'
+                        : editor.controls.backgroundColor.value
+                    "
+                    (input)="color('backgroundColor', backgroundPicker.value)"
+                /></label>
+                <div
+                  class="rx-palette"
+                  role="group"
+                  [attr.aria-label]="i18n.text('rxBackgroundColor')"
+                >
+                  @for (ink of palette; track ink) {
+                    <button
+                      type="button"
+                      class="rx-swatch"
+                      [style.background-color]="ink"
+                      [attr.aria-label]="ink"
+                      [attr.aria-pressed]="editor.controls.backgroundColor.value === ink"
+                      (click)="color('backgroundColor', ink)"
+                    ></button>
+                  }
+                  <button
+                    type="button"
+                    [attr.aria-pressed]="editor.controls.backgroundColor.value === 'transparent'"
+                    (click)="color('backgroundColor', 'transparent')"
+                  >
+                    {{ i18n.text('rxTransparent') }}
+                  </button>
+                </div>
+                @if (shapeSelected()) {
+                  <label
+                    >{{ i18n.text('rxLineWidth')
+                    }}<input type="number" formControlName="lineWidth" min="0.1" max="5" step="0.1"
+                  /></label>
+                }
+              </section>
+              @if (selection() !== 'body') {
+                <section class="rx-property-group" aria-labelledby="rx-geometry-heading">
+                  <h4 id="rx-geometry-heading">{{ i18n.text('rxGeometry') }}</h4>
+                  <div class="rx-compact-grid">
+                    <label
+                      >{{ i18n.text('rxX') }}<input type="number" formControlName="x" step="0.5"
+                    /></label>
+                    <label
+                      >{{ i18n.text('rxY') }}<input type="number" formControlName="y" step="0.5"
+                    /></label>
+                    <label
+                      >{{ i18n.text('rxWidth')
+                      }}<input type="number" formControlName="width" step="0.5"
+                    /></label>
+                    <label
+                      >{{ i18n.text('rxHeight')
+                      }}<input type="number" formControlName="height" step="0.5" min="1" max="194"
+                    /></label>
+                  </div>
+                </section>
+              }
+            </fieldset>
+          </div>
+          <div class="rx-editor-footer">
+            <div class="rx-actions">
+              <button class="rx-save" type="submit" [disabled]="saving()">
+                {{ i18n.text('medicalSave') }}
+              </button>
+              <button type="button" (click)="reset()" [disabled]="saving()">
+                {{ i18n.text('rxStandard') }}
+              </button>
+              <button class="rx-designer-jump" type="button" (click)="jumpTo(previewHeading)">
+                {{ i18n.text('rxGoToPreview') }}
+              </button>
+            </div>
+            @if (message(); as feedback) {
+              <p [attr.role]="feedback === 'rxSaved' ? 'status' : 'alert'">
+                {{ i18n.text(feedback) }}
+              </p>
+            }
+          </div>
+        </form>
+        <section
+          class="rx-preview rx-designer-preview"
+          aria-labelledby="rx-designer-preview-heading"
+        >
+          <div class="rx-preview-heading">
+            <h3 #previewHeading id="rx-designer-preview-heading" tabindex="-1">
+              {{ i18n.text('rxPreview') }}
+            </h3>
+            <button class="rx-designer-jump" type="button" (click)="jumpTo(editorHeading)">
+              {{ i18n.text('rxGoToEditor') }}
+            </button>
+          </div>
+          <div
+            #paper
+            class="rx-page-scroll"
+            [style.--rx-width-scale]="previewScale()"
+          >
+            <app-prescription-paper
+              [layout]="layout()"
+              [date]="date()"
+              [doctor]="doctorName()"
+              [bodySample]="i18n.text('rxBodySample')"
+              [editable]="!saving()"
+              [selected]="canvasSelection()"
+              (manipulation)="manipulate($event)"
+            />
+          </div>
+        </section>
+      </div>
+      <section class="rx-model-gallery" aria-labelledby="rx-model-heading">
+        <h3 id="rx-model-heading">{{ i18n.text('rxChooseModel') }}</h3>
+        <p>{{ i18n.text('rxModelHint') }}</p>
+        <div class="rx-model-grid">
+          @for (model of models; track model.id) {
+            <article class="rx-model-card">
+              <div class="rx-model-miniature" aria-hidden="true" inert>
+                <app-prescription-paper
+                  [layout]="model.preview"
+                  [doctor]="galleryDoctor"
+                  [doctorArabic]="'د. إيناس مثال'"
+                  [date]="date()"
+                  [serial]="gallerySerial"
+                  [body]="galleryBody"
+                />
+              </div>
+              <h4>{{ i18n.text(model.nameKey) }}</h4>
+              <p>{{ i18n.text(model.descriptionKey) }}</p>
+              <button
+                type="button"
+                [attr.data-rx-model]="model.id"
+                [disabled]="saving()"
+                (click)="loadModel(model.id)"
+              >
+                {{ i18n.text('rxUseModel') }}
+              </button>
+            </article>
+          }
+        </div>
+      </section>
+    }
+  } @else {
+    <p role="status">{{ i18n.text('rxLoading') }}</p>
+  }
+</section>

@@ -1,8 +1,11 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
 import { LanguageService } from '../../../i18n/language.service';
+import { WorkspaceTeamAccess } from '../../../layout/workspace-shell/workspace-team-access';
+import { AuthService } from '../../../auth/auth.service';
 import {
   Consultation,
   ConsultationPage,
@@ -61,12 +64,19 @@ describe('PatientConsultationHistory', () => {
   let http: HttpTestingController;
   let i18n: LanguageService;
   let view: HTMLElement;
+  const owner = signal(false);
 
   beforeEach(() => {
     vi.setSystemTime(new Date('2026-04-01T12:00:00Z'));
+    owner.set(false);
     TestBed.configureTestingModule({
       imports: [PatientConsultationHistory],
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: WorkspaceTeamAccess, useValue: { canManageTeam: owner } },
+        { provide: AuthService, useValue: { account: () => ({ id: 'doctor' }) } },
+      ],
     });
     http = TestBed.inject(HttpTestingController);
     i18n = TestBed.inject(LanguageService);
@@ -81,6 +91,54 @@ describe('PatientConsultationHistory', () => {
     vi.useRealTimers();
     http.verify();
     i18n.select('fr');
+  });
+
+  it('opens the selected saved consultation for an owner and cancels it on patient switch', () => {
+    expectPage().flush(firstPage);
+    fixture.componentRef.setInput('prescriptionPatient', 'Patient Exemple');
+    fixture.detectChanges();
+    expect(view.textContent).not.toContain('Create prescription');
+
+    owner.set(true);
+    fixture.detectChanges();
+    const rows = view.querySelectorAll('.consultation');
+    button('Create prescription', rows[1]).click();
+    fixture.detectChanges();
+    const contextUrl = `/api/patients/${patientId}/consultations/${older.id}/prescription-context`;
+    const context = http.expectOne({ method: 'GET', url: contextUrl });
+    expect(view.querySelector('app-prescription-job')?.textContent).toContain('Patient Exemple');
+    expect(view.querySelector('app-prescription-job .rx-page')).toBeNull();
+
+    fixture.componentRef.setInput('patientId', otherPatientId);
+    fixture.detectChanges();
+    expectPage(0, otherPatientId).flush(emptyPage);
+    fixture.detectChanges();
+    expect(context.cancelled).toBe(true);
+    expect(view.querySelector('app-prescription-job')).toBeNull();
+  });
+
+  it('keeps a consultation prescription draft open when the history page changes', () => {
+    expectPage().flush(multiPage);
+    fixture.componentRef.setInput('prescriptionPatient', 'Patient Exemple');
+    owner.set(true);
+    fixture.detectChanges();
+    button('Create prescription', view.querySelector('.consultation')!).click();
+    fixture.detectChanges();
+    http
+      .expectOne(
+        `/api/patients/${patientId}/consultations/${multiPage.content[0].id}/prescription-context`
+      )
+      .flush({ savedDesign: null, doctorFullName: 'Fiction' });
+    fixture.detectChanges();
+    const draft = view.querySelector<HTMLTextAreaElement>('app-prescription-job textarea')!;
+    draft.value = 'Fictional draft';
+    draft.dispatchEvent(new Event('input'));
+    button('Next page').click();
+    expectPage(1).flush({ ...multiPage, content: [older], page: 1 });
+    fixture.detectChanges();
+    expect(view.querySelector<HTMLTextAreaElement>('app-prescription-job textarea')?.value).toBe(
+      'Fictional draft'
+    );
   });
 
   it('confirms one deletion, then corrects an out-of-range history page and focuses the heading', () => {

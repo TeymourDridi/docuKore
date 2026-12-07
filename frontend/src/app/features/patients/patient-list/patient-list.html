@@ -40,14 +40,30 @@
   <div class="search-field">
     <label for="patient-search">{{ i18n.text('patientSearchLabel') }}</label>
     <div class="search-control">
-      <input
-        id="patient-search"
-        type="search"
-        [value]="searchText()"
-        [placeholder]="i18n.text('patientSearchPlaceholder')"
-        [attr.aria-describedby]="'patient-search-help'"
-        (input)="updateSearch($event)"
-      />
+      <div class="search-input-wrap">
+        <svg
+          class="search-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-3.5-3.5" />
+        </svg>
+        <input
+          id="patient-search"
+          type="search"
+          [value]="searchText()"
+          [placeholder]="i18n.text('patientSearchPlaceholder')"
+          [attr.aria-describedby]="'patient-search-help'"
+          (input)="updateSearch($event)"
+        />
+      </div>
       @if (searchText()) {
         <button
           class="clear-search"
@@ -98,10 +114,10 @@
         <tbody>
           @for (patient of patients(); track patient.id) {
             <tr>
-              <td class="patient-number">
+              <td class="patient-number" [attr.data-label]="i18n.text('patientNumberLabel')">
                 <bdi dir="ltr">{{ patient.patientNumber }}</bdi>
               </td>
-              <td class="name-cell">
+              <td class="name-cell" [attr.data-label]="i18n.text('patientFirstNameLabel')">
                 <a
                   class="patient-link"
                   [routerLink]="[patient.id]"
@@ -109,17 +125,17 @@
                   ><bdi>{{ patient.firstName }}</bdi></a
                 >
               </td>
-              <td class="name-cell">
+              <td class="name-cell" [attr.data-label]="i18n.text('patientFamilyNameLabel')">
                 <bdi>{{ patient.familyName }}</bdi>
               </td>
-              <td>
+              <td [attr.data-label]="i18n.text('patientPhoneLabel')">
                 @if (patient.phone !== null) {
                   <bdi dir="ltr">{{ patient.phone }}</bdi>
                 } @else {
                   {{ i18n.text('patientFieldUnavailable') }}
                 }
               </td>
-              <td>
+              <td [attr.data-label]="i18n.text('patientDateOfBirthLabel')">
                 @if (patient.dateOfBirth !== null) {
                   <time [attr.datetime]="patient.dateOfBirth">{{
                     formatDate(patient.dateOfBirth)

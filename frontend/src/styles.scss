@@ -9,15 +9,20 @@
   --dk-border-strong: #bccbd5;
   --dk-surface: #fff;
   --dk-surface-soft: #f4f7fa;
+  --dk-surface-subtle: #f8fafc;
   --dk-danger: #8c2626;
   --dk-danger-soft: #fff1f0;
+  --dk-danger-border: #dfbdbb;
+  --dk-warning: #8f5600;
+  --dk-warning-soft: #fff8eb;
+  --dk-warning-border: #edd5a7;
   --dk-success: #23614b;
   --dk-success-soft: #edf7f0;
   --dk-radius: 0.65rem;
   --dk-radius-lg: 1rem;
   --dk-control-height: 2.75rem;
   --dk-shadow: 0 8px 28px rgb(24 43 58 / 6%);
-  --dk-shadow-raised: 0 14px 36px rgb(24 43 58 / 10%);
+  --dk-shadow-raised: 0 14px 36px rgb(24 43 58 / 12%);
   --dk-focus-ring: 0 0 0 4px rgb(8 127 120 / 16%);
 }
 
@@ -28,11 +33,13 @@ body {
   margin: 0;
   color: var(--dk-text);
   background:
-    radial-gradient(ellipse at 92% 0%, rgb(8 127 120 / 4%), transparent 34rem),
+    radial-gradient(ellipse at 92% 0%, rgb(8 127 120 / 5%), transparent 34rem),
     var(--dk-surface-soft);
   font-family:
     Inter,
     'Segoe UI',
+    'Noto Sans Arabic',
+    Tahoma,
     -apple-system,
     BlinkMacSystemFont,
     Arial,
@@ -41,6 +48,15 @@ body {
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+a {
+  color: var(--dk-accent-hover);
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  color: var(--dk-accent);
 }
 
 ::selection {
@@ -58,24 +74,30 @@ button {
 }
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.65;
+  opacity: 0.58;
 }
 .danger-outline,
 .deletion-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
   min-height: var(--dk-control-height);
-  padding: 0.55rem 0.85rem;
+  padding: 0.5rem 0.9rem;
   border: 1px solid var(--dk-border-strong);
   border-radius: var(--dk-radius);
   background: var(--dk-surface);
   color: var(--dk-text);
   font-weight: 600;
+  line-height: 1.4;
 }
 button.danger-outline {
-  border-color: #c98f8f;
+  border-color: var(--dk-danger-border);
   color: var(--dk-danger);
 }
 button.danger-outline:not(:disabled):hover {
   background: var(--dk-danger-soft);
+  border-color: var(--dk-danger);
 }
 .deletion-secondary[aria-disabled='true'] {
   cursor: wait;
@@ -90,8 +112,9 @@ button.danger-outline:not(:disabled):hover {
   white-space: nowrap;
 }
 :focus-visible {
-  outline: 3px solid var(--dk-accent);
-  outline-offset: 3px;
+  outline: 2px solid var(--dk-accent);
+  outline-offset: 2px;
+  box-shadow: var(--dk-focus-ring);
 }
 
 form input:not([type='checkbox']):not([type='radio']),
@@ -113,7 +136,7 @@ form input:not([type='checkbox']):not([type='radio']):focus-visible,
 form select:focus-visible,
 form textarea:focus-visible {
   border-color: var(--dk-accent);
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow: var(--dk-focus-ring);
 }
 h1 {
@@ -177,7 +200,7 @@ h2 {
 
 .language select:focus-visible {
   border-color: var(--dk-accent);
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow: var(--dk-focus-ring);
 }
 .auth-card {
@@ -235,22 +258,27 @@ form small {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
   min-height: var(--dk-control-height);
   border-radius: var(--dk-radius);
-  padding: 0.6rem 1rem;
+  padding: 0.55rem 1rem;
   font-weight: 600;
   line-height: 1.4;
+  text-decoration: none;
 }
 .primary {
-  margin-top: 1.4rem;
   background: var(--dk-accent);
   border: 1px solid var(--dk-accent);
   color: #fff;
 }
+.auth-card > .primary,
+.auth-card form .primary {
+  margin-top: 1.4rem;
+}
 .primary:hover:not(:disabled) {
   background: var(--dk-accent-hover);
   border-color: var(--dk-accent-hover);
+  color: #fff;
   box-shadow: 0 4px 12px rgb(8 127 120 / 18%);
 }
 .secondary {
@@ -261,6 +289,7 @@ form small {
 .secondary:hover:not(:disabled) {
   background: var(--dk-accent-soft);
   border-color: var(--dk-accent);
+  color: var(--dk-accent-hover);
 }
 .error {
   padding: 0.75rem 0.9rem;
@@ -278,15 +307,25 @@ form small {
   font-size: 0.9rem;
 }
 .card-footer {
-  margin: 1.4rem 0 0;
+  margin: 1.25rem 0 0;
   text-align: center;
   font-size: 0.8125rem;
   color: var(--dk-muted);
+}
+.card-footer a {
+  color: var(--dk-accent-hover);
+  font-weight: 600;
+  text-decoration-thickness: 1px;
+}
+.card-footer a:hover {
+  color: var(--dk-accent);
+  text-decoration-thickness: 2px;
 }
 @media (prefers-reduced-motion: no-preference) {
   button,
   .primary,
   .secondary,
+  .danger-outline,
   .language select {
     transition:
       background-color 140ms ease,

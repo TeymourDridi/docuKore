@@ -54,6 +54,13 @@
       </a>
       @if (teamAccess.canManageTeam()) {
         <a
+          routerLink="/workspace/prescriptions/design"
+          routerLinkActive="active"
+          ariaCurrentWhenActive="page"
+        >
+          {{ i18n.text('rxDesign') }}
+        </a>
+        <a
           routerLink="/workspace/team-access"
           routerLinkActive="active"
           ariaCurrentWhenActive="page"
@@ -87,8 +94,8 @@
       }
     </nav>
   </aside>
-  <div class="workspace-body">
-    <header class="workspace-header">
+  <div class="workspace-body" [style.--dk-workspace-header-height]="headerHeight()">
+    <header #header class="workspace-header">
       <div class="account">
         <span class="account-label">{{ i18n.text('account') }}</span>
         <strong>{{ accountName() }}</strong>

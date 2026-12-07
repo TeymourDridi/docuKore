@@ -27,6 +27,13 @@ const resolveTeamAccess: ResolveFn<TeamAccessInitial> = () => {
 export const WORKSPACE_ROUTES: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'patients' },
   {
+    path: 'prescriptions',
+    loadChildren: () =>
+      import('../../features/prescriptions/prescriptions.routes').then(
+        (m) => m.PRESCRIPTIONS_ROUTES
+      ),
+  },
+  {
     path: 'team-access',
     resolve: { teamAccessInitial: resolveTeamAccess },
     loadComponent: () => import('../../features/team-access/team-access').then((m) => m.TeamAccess),

@@ -112,6 +112,13 @@ describe('WorkspaceShell', () => {
     http.expectOne({ method: 'GET', url: '/api/cabinet/team/members' }).flush([]);
     await fixture.whenStable();
     expect(view.querySelector('a[href="/workspace/team-access"]')).not.toBeNull();
+    const prescriptionLinks = view.querySelectorAll<HTMLAnchorElement>(
+      'nav a[href^="/workspace/prescriptions"]'
+    );
+    expect(prescriptionLinks).toHaveLength(1);
+    expect(prescriptionLinks[0].getAttribute('href')).toBe('/workspace/prescriptions/design');
+    expect(prescriptionLinks[0].textContent?.trim()).toBe('Prescription Design');
+    expect(view.querySelector('nav')?.textContent).not.toContain('Print blank prescriptions');
     expect(view.querySelector('nav [role="alert"]')).toBeNull();
     http.expectNone((request) => request.method === 'PUT');
   });

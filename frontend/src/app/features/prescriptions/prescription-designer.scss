@@ -1,0 +1,225 @@
+.rx-workspace {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.rx-designer-grid {
+  --rx-header-gap: calc(var(--dk-workspace-header-height, 4.35rem) + 0.75rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.rx-designer-form,
+.rx-designer-preview {
+  min-inline-size: 0;
+}
+
+.rx-designer-form {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0;
+  border: 1px solid var(--dk-border);
+  border-radius: 0.6rem;
+  background: var(--dk-surface);
+}
+
+.rx-editor-header,
+.rx-editor-footer,
+.rx-properties {
+  min-inline-size: 0;
+  padding: 0.65rem 0.75rem;
+}
+
+.rx-editor-header {
+  display: grid;
+  gap: 0.45rem;
+  border-block-end: 1px solid var(--dk-border);
+}
+
+.rx-editor-footer {
+  display: grid;
+  gap: 0.35rem;
+  border-block-start: 1px solid var(--dk-border);
+}
+
+.rx-designer-form .rx-save {
+  border-color: var(--dk-accent-hover);
+  background: var(--dk-accent-hover);
+  color: #fff;
+}
+
+.rx-editor-heading,
+.rx-preview-heading h3 {
+  scroll-margin-block-start: var(--rx-header-gap);
+  font-size: 1rem;
+}
+
+.rx-preview-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.rx-property-fields {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: 0.65rem;
+}
+
+.rx-property-group {
+  display: grid;
+  gap: 0.4rem;
+  padding-block-start: 0.55rem;
+  border-block-start: 1px solid var(--dk-border);
+}
+
+.rx-property-group h4 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.rx-compact-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 0.4rem 0.6rem;
+}
+
+.rx-compact-grid > * {
+  min-inline-size: 0;
+}
+
+.rx-designer-form label {
+  font-size: 0.85rem;
+}
+
+.rx-designer-form :is(input:not([type='checkbox']), select) {
+  min-block-size: 2rem;
+  min-inline-size: 0;
+  border-color: var(--dk-border);
+}
+
+.rx-designer-form textarea {
+  min-inline-size: 0;
+  border-color: var(--dk-border);
+  resize: vertical;
+}
+
+.rx-designer-form label.rx-color-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.75rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.rx-designer-form input[type='color'] {
+  block-size: 2rem;
+  min-block-size: 0;
+}
+
+.rx-designer-form .rx-palette {
+  gap: 0.3rem;
+  margin-block-end: 0.1rem;
+}
+
+.rx-designer-form .rx-font-sample {
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.rx-designer-form .rx-font-sample[lang='ar'] {
+  font-size: 1rem;
+}
+
+.rx-tool-list,
+.rx-more-text {
+  font-size: 0.85rem;
+}
+
+.rx-designer-form summary {
+  padding-block: 0.3rem;
+  cursor: pointer;
+}
+
+.rx-tool-list > .rx-actions,
+.rx-more-text > .rx-compact-grid {
+  margin-block-start: 0.35rem;
+}
+
+.rx-designer-form summary:focus-visible,
+.rx-editor-heading:focus-visible,
+.rx-preview-heading h3:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.rx-designer-preview .rx-page-scroll {
+  --rx-fit-scale: var(--rx-width-scale, 1);
+  display: flex;
+  border: 1px solid var(--dk-border);
+  border-radius: 0.6rem;
+  padding: 0.6rem;
+}
+
+// Fit the actual A5 box as a unit; pointer handling already measures its rendered size.
+.rx-designer-preview .rx-page-scroll app-prescription-paper {
+  flex: 0 0 auto;
+  margin: auto;
+  zoom: var(--rx-fit-scale);
+  box-shadow: 0 2px 8px #0002;
+}
+
+@media (min-width: 66rem) and (min-height: 28rem) {
+  .rx-designer-grid {
+    --rx-sticky-height: max(16rem, calc(100dvh - var(--rx-header-gap) - 0.75rem));
+    --rx-workspace-height: max(
+      16rem,
+      calc(100dvh - max(var(--rx-workspace-start, 0px), var(--rx-header-gap)) - 0.75rem)
+    );
+    grid-template-columns: minmax(18rem, 23rem) minmax(0, 1fr);
+    // Allow both panes to follow the sticky header as the title above them scrolls away.
+    grid-template-rows: var(--rx-sticky-height);
+  }
+
+  .rx-designer-form,
+  .rx-designer-preview {
+    position: sticky;
+    inset-block-start: var(--rx-header-gap);
+    block-size: var(--rx-workspace-height);
+  }
+
+  .rx-properties {
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+  }
+
+  .rx-designer-preview {
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 0.45rem;
+  }
+
+  .rx-designer-preview .rx-page-scroll {
+    // Keep the paper readable at full width; scroll instead of shrinking it to fit the height.
+    scrollbar-gutter: stable;
+  }
+
+  .rx-designer-grid .rx-designer-jump {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .rx-designer-grid {
+    --rx-header-gap: 0.75rem;
+  }
+}
+
+@media (max-width: 23rem) {
+  .rx-font-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

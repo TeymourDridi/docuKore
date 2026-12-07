@@ -1,0 +1,211 @@
+.rx-workspace {
+  display: grid;
+  gap: 1rem;
+  padding-block: 1rem;
+}
+.rx-workspace :is(h2, h3, p) {
+  margin-block: 0;
+}
+.rx-workspace-grid {
+  display: grid;
+  gap: 1rem;
+  align-items: start;
+  grid-template-columns: minmax(14rem, 20rem) minmax(0, 1fr);
+}
+.rx-fields,
+.rx-preview {
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+  align-content: start;
+}
+.rx-actions,
+.rx-checkbox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+.rx-fields label:not(.rx-checkbox) {
+  display: grid;
+  gap: 0.25rem;
+}
+.rx-fields :is(input:not([type='checkbox']), select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 0.35rem;
+  padding: 0.35rem;
+}
+.rx-workspace button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 0.35rem;
+  padding: 0.35rem 0.65rem;
+  cursor: pointer;
+}
+.rx-workspace button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.rx-page-scroll {
+  direction: ltr;
+  overflow: auto;
+  width: 100%;
+  background: #e8edf2;
+  padding: 0.35rem;
+  box-sizing: border-box;
+}
+.rx-page-scroll app-prescription-paper {
+  display: block;
+  width: max-content;
+  margin-inline: auto;
+}
+.rx-job-fields {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+fieldset {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.6rem;
+}
+.rx-geometry {
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.rx-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+.rx-workspace .rx-swatch {
+  width: 1.8rem;
+  height: 1.8rem;
+  padding: 0;
+  border: 1px solid #64748b;
+}
+.rx-swatch[aria-pressed='true'] {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+.rx-workspace :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+.rx-fields input[type='color'] {
+  min-height: 2.2rem;
+  padding: 0.15rem;
+}
+.rx-model-gallery {
+  display: grid;
+  gap: 1rem;
+}
+.rx-model-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+.rx-model-card {
+  display: grid;
+  align-content: start;
+  gap: 0.8rem;
+  padding: 1rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.6rem;
+}
+.rx-model-card h4 {
+  margin: 0;
+}
+.rx-model-miniature {
+  width: 224px;
+  height: 318px;
+  max-width: 100%;
+  overflow: hidden;
+  margin-inline: auto;
+  background: white;
+  box-shadow: 0 2px 8px #0002;
+  direction: ltr;
+}
+.rx-model-miniature app-prescription-paper {
+  display: block;
+  width: 148mm;
+  height: 210mm;
+  transform: scale(0.4);
+  transform-origin: top left;
+}
+.rx-font-note {
+  font-size: 0.85rem;
+}
+.rx-font-picker {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.rx-font-picker details {
+  border: 1px solid currentColor;
+  border-radius: 0.35rem;
+}
+.rx-font-picker summary {
+  padding: 0.4rem;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+.rx-font-picker summary:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+.rx-font-sample {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1.6;
+  text-align: start;
+}
+.rx-font-sample[lang='ar'] {
+  font-size: 1.15rem;
+  line-height: 1.8;
+}
+.rx-font-options {
+  display: grid;
+  gap: 0.35rem;
+  max-height: 18rem;
+  overflow-y: auto;
+  padding: 0.4rem;
+}
+.rx-font-options button {
+  display: grid;
+  gap: 0.15rem;
+  width: 100%;
+  text-align: start;
+}
+.rx-font-options button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.rx-font-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+@media (max-width: 70rem) {
+  .rx-model-grid {
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  }
+}
+@media (max-width: 65rem) {
+  .rx-workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -15,7 +15,9 @@ import { TranslationKey } from '../i18n/translations';
   templateUrl: './login.html',
   styles: [
     'form > label:first-child { margin-top: 0; }',
-    '.verification-resend { white-space: normal; }',
+    '.verification-resend { margin-top: 0.75rem; white-space: normal; }',
+    '.card-footer:first-of-type { margin-top: 1.25rem; padding-top: 1.15rem; border-top: 1px solid var(--dk-border); }',
+    '.card-footer + .card-footer { margin-top: 0.65rem; }',
   ],
 })
 export class Login {

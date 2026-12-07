@@ -3,10 +3,12 @@
 }
 
 .edit-panel {
-  padding: clamp(0.9rem, 2vw, 1.25rem);
-  border: 1px solid var(--dk-border);
+  padding: clamp(1rem, 2.2vw, 1.35rem);
+  border: 1px solid #c7dce0;
+  border-inline-start: 4px solid var(--dk-accent);
   border-radius: var(--dk-radius-lg);
   background: var(--dk-surface-soft);
+  box-shadow: 0 4px 14px rgb(24 43 58 / 5%);
 }
 
 h2 {
@@ -18,20 +20,24 @@ h2 {
 
 .required-hint,
 .unchanged {
-  margin-block: 0.45rem 1rem;
+  margin-block: 0.4rem 1rem;
   color: var(--dk-muted);
   font-size: 0.875rem;
 }
 
 .unchanged {
   margin-block: 0.75rem 0;
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--dk-radius);
+  background: var(--dk-accent-soft);
+  color: var(--dk-accent-hover);
 }
 
 .fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
-  max-inline-size: 40rem;
+  max-inline-size: 42rem;
 }
 
 .field {
@@ -85,13 +91,17 @@ textarea {
 
 .submit-error {
   margin-block-start: 1rem;
+  padding: 0.65rem 0.85rem;
+  border-inline-start: 3px solid var(--dk-danger);
+  border-radius: var(--dk-radius);
+  background: var(--dk-danger-soft);
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
-  margin-block-start: 1rem;
+  margin-block-start: 1.1rem;
   padding-block-start: 0.9rem;
   border-block-start: 1px solid var(--dk-border);
 }
@@ -100,7 +110,7 @@ textarea {
   min-block-size: var(--dk-control-height);
   margin-block-start: 0;
   font-size: 0.875rem;
-  padding: 0.5rem 0.9rem;
+  padding: 0.5rem 0.95rem;
   border: 1px solid var(--dk-border-strong);
   border-radius: var(--dk-radius);
   font-weight: 600;
@@ -134,7 +144,8 @@ textarea {
 
 :where(input, textarea, button):focus-visible {
   outline: 2px solid var(--dk-accent);
-  outline-offset: 3px;
+  outline-offset: 2px;
+  box-shadow: var(--dk-focus-ring);
 }
 
 :is(input, textarea):not([readonly]):not(:disabled):not([aria-invalid='true']):hover {

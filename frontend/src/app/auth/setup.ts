@@ -17,7 +17,7 @@ import { passwordPolicy } from './auth-validators';
   styles: [
     'form > label:first-child { margin-top: 0; }',
     'input[aria-invalid="true"] { border-color: var(--dk-danger); }',
-    '.field-error { color: var(--dk-danger); font-size: .8125rem; line-height: 1.5; }',
+    '.field-error { margin-top: 0.35rem; color: var(--dk-danger); font-size: 0.8125rem; font-weight: 500; line-height: 1.5; }',
   ],
 })
 export class Setup {

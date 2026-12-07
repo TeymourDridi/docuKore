@@ -15,9 +15,10 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 1rem;
-  padding: 1.1rem clamp(1.25rem, 4vw, 3.5rem);
+  padding: 0.9rem clamp(1.25rem, 4vw, 3.5rem);
   background: var(--dk-surface);
   border-bottom: 1px solid var(--dk-border);
+  box-shadow: 0 2px 10px rgb(24 43 58 / 3%);
 }
 
 .brand {
@@ -66,11 +67,11 @@ footer {
 @media (max-width: 480px) {
   .app-header {
     gap: 0.75rem;
-    padding-block: 0.9rem;
+    padding-block: 0.75rem;
   }
 
   .app-main {
-    padding-block: 1.5rem;
+    padding-block: 1.25rem;
   }
 
   footer {
