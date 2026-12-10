@@ -104,6 +104,7 @@ public class PatientUpdateService
         {
             throw new PatientDetailService.NotFound();
         }
+        new PatientRecordLock(entityManagers).requireNoPendingDeletion(patientId, null);
         Patient patient = patients.findById(patientId).orElseThrow(PatientDetailService.NotFound::new);
         PatientDetailResponse before = patients.findDetail(patientId).orElseThrow(PatientDetailService.NotFound::new);
         boolean changed = applyIdentity(patient, patch, values, birth);

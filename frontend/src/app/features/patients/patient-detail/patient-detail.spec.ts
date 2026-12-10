@@ -17,6 +17,7 @@ import {
   emptyConsultationClinicalFields,
 } from '../consultation.model';
 import { PatientApi } from '../patient-api';
+import { PatientDocumentApi } from '../patient-document-api';
 import { PatientMedicalInformationApi } from '../patient-medical-information-api';
 import { PatientDetail, PatientPage } from '../patient.model';
 import { PATIENTS_ROUTES } from '../patients.routes';
@@ -67,6 +68,9 @@ const impact = {
   allergies: 2,
   conditions: 3,
   medicalAlerts: 4,
+  documents: 3,
+  documentBytes: 987,
+  incompleteUploads: 2,
   confirmationToken: 'first-token',
 };
 const emptyHistory: ConsultationPage = {
@@ -110,6 +114,12 @@ describe('Patient detail', () => {
       providers: [
         provideRouter([{ path: 'workspace/patients', children: PATIENTS_ROUTES }]),
         provideLocationMocks(),
+        {
+          provide: PatientDocumentApi,
+          useValue: {
+            list: () => of({ items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 }),
+          },
+        },
         { provide: CabinetDeletionAccess, useValue: { canDeleteRecords } },
         {
           provide: PatientApi,
@@ -279,7 +289,12 @@ describe('Patient detail', () => {
       heading.textContent?.trim()
     );
 
-    expect(headings).toEqual(['Allergies', 'Chronic conditions', 'Consultation history']);
+    expect(headings).toEqual([
+      'Allergies',
+      'Chronic conditions',
+      'Documents',
+      'Consultation history',
+    ]);
   });
 
   it('cancels medical reads and waits for the next patient to be confirmed on navigation', async () => {
@@ -540,7 +555,11 @@ describe('Patient detail', () => {
       );
     const harness = await RouterTestingHarness.create(patientUrl);
     const page = view(harness);
-    click(harness, 'Next page');
+    const historyNext = Array.from(
+      page.querySelectorAll<HTMLButtonElement>('app-patient-consultation-history button')
+    ).find((button) => button.textContent?.trim() === 'Next page')!;
+    historyNext.click();
+    harness.detectChanges();
     const history = page.querySelector('app-patient-consultation-history')!;
     expect(history.textContent).toContain(consultation.note);
 

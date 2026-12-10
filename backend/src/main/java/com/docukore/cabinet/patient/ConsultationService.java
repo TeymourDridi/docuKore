@@ -98,6 +98,7 @@ public class ConsultationService
             ConsultationRequestFields fields = request.fields();
             fields.requireEditableFields();
             patientLock.beforeClinicalWrite(patientId);
+            patientLock.requireNoPendingDeletion(patientId, consultationId);
             Consultation consultation = consultations.findForUpdate(patientId, consultationId);
             ConsultationResponse before = consultation.toResponse();
             Instant now = clock.instant();

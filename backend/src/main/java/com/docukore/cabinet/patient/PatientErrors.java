@@ -18,7 +18,8 @@ import java.util.Map;
 
 /** Patient error mapping without exposing rejected values or persistence details. */
 @RestControllerAdvice(assignableTypes = {
-    PatientController.class, ConsultationController.class, PatientMedicalInformationController.class
+    PatientController.class, ConsultationController.class, PatientMedicalInformationController.class,
+    PatientDocumentController.class
 })
 public class PatientErrors
 {
@@ -141,6 +142,38 @@ public class PatientErrors
     ResponseEntity<ApiError> deletionUnavailable()
     {
         return error(HttpStatus.SERVICE_UNAVAILABLE, "DELETION_UNAVAILABLE", "Record deletion is unavailable.");
+    }
+
+    @ExceptionHandler(PatientDocumentFailure.class)
+    ResponseEntity<ApiError> documentFailure(PatientDocumentFailure failure)
+    {
+        var response = ResponseEntity.status(failure.status()).header("Cache-Control", "no-store");
+        if (failure.status() == 416 && failure.length() != null)
+        {
+            response.header("Content-Range", "bytes */" + failure.length());
+        }
+        return response.body(new ApiError(failure.code(), "Document operation could not be completed."));
+    }
+
+    @ExceptionHandler(com.docukore.cabinet.patient.document.DocumentStorageException.class)
+    ResponseEntity<ApiError> documentStorageFailure(
+        com.docukore.cabinet.patient.document.DocumentStorageException failure)
+    {
+        return switch (failure.code())
+        {
+            case INVALID_DOCUMENT -> error(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                "DOCUMENT_TYPE_UNSUPPORTED", "Document content is invalid or unsupported.");
+            case LENGTH_MISMATCH -> error(HttpStatus.BAD_REQUEST,
+                "DOCUMENT_LENGTH_MISMATCH", "Document transfer is incomplete.");
+            case NOT_FOUND -> error(HttpStatus.NOT_FOUND,
+                "DOCUMENT_CONTENT_UNAVAILABLE", "Document content is unavailable.");
+            case INVALID_RANGE -> error(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
+                "DOCUMENT_RANGE_INVALID", "Document range is invalid.");
+            case WRITER_BUSY -> error(HttpStatus.CONFLICT,
+                "DOCUMENT_UPLOAD_PENDING", "Document transfer has not settled.");
+            case UNAVAILABLE -> error(HttpStatus.SERVICE_UNAVAILABLE,
+                "DOCUMENT_STORAGE_UNAVAILABLE", "Document storage is unavailable.");
+        };
     }
 
     @ExceptionHandler(PatientCreationService.PhoneConflict.class)

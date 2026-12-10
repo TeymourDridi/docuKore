@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
+import { RecordDeletionResult } from './patient-document.model';
 import {
   Consultation,
   ConsultationPage,
@@ -51,8 +52,11 @@ export class ConsultationApi {
     );
   }
 
-  deleteConsultation(patientId: PatientId, consultationId: Consultation['id']): Observable<void> {
-    return this.http.delete<void>(
+  deleteConsultation(
+    patientId: PatientId,
+    consultationId: Consultation['id']
+  ): Observable<RecordDeletionResult> {
+    return this.http.delete<RecordDeletionResult>(
       `${this.consultationsUrl(patientId)}/${encodeURIComponent(consultationId)}`
     );
   }

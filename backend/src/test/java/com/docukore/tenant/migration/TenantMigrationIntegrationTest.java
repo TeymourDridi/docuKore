@@ -1,6 +1,7 @@
 package com.docukore.tenant.migration;
 
 import com.docukore.support.PostgresMigrationTest;
+import com.docukore.support.OwnedTestDatabase;
 import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -68,15 +69,534 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void freshSchemasHaveTwentyFiveTablesAndIndependentEighteenVersionHistories()
+    void patientDocumentsUpgradePreservesHistoryAndEnforcesAssociationAndPrivileges()
+    {
+        String schema = tenant("18");
+        UUID first = patient(schema, "DOC001");
+        UUID second = patient(schema, "DOC002");
+        UUID visit = consult(schema, first, "Fictional document visit.");
+        var before = jdbc.queryForList("SELECT * FROM " + schema
+            + ".flyway_schema_history_tenant ORDER BY installed_rank");
+        assertEquals(1, tenantFlyway(schema, "19").migrate().migrationsExecuted);
+        var after = jdbc.queryForList("SELECT * FROM " + schema
+            + ".flyway_schema_history_tenant ORDER BY installed_rank");
+        assertEquals(before, after.subList(0, before.size()));
+        String insert = "INSERT INTO " + schema + ".patient_documents"
+            + " (id, patient_id, consultation_id, upload_request_id, original_filename, declared_media_type,"
+            + " uploaded_by, category, storage_provider, storage_key, storage_state)"
+            + " VALUES (?, ?, ?, ?, 'fictional.pdf', 'application/pdf', ?, 'OTHER', 'FILESYSTEM', ?, 'UPLOADING')";
+        UUID document = UUID.randomUUID();
+        jdbc.update(insert, document, first, visit, UUID.randomUUID(), UUID.randomUUID(), document.toString());
+        assertDatabaseError("23503", "patient_documents_consultation_patient_fk", () -> jdbc.update(insert,
+            UUID.randomUUID(), second, visit, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID().toString()));
+        assertFalse(jdbc.queryForObject("SELECT has_table_privilege('docukore_app', ?, 'DELETE')",
+            Boolean.class, schema + ".patient_documents"));
+        assertFalse(jdbc.queryForObject("SELECT has_column_privilege('docukore_app', ?, 'storage_key', 'UPDATE')",
+            Boolean.class, schema + ".patient_documents"));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + schema
+            + ".patient_document_deletions", Integer.class));
+    }
+
+    @Test
+    void documentLifecycleFunctionsDoNotGrantRuntimeDirectReceiptMutationOrDelete() throws Exception
+    {
+        String schema = tenant("latest");
+        UUID parent = patient(schema, "DOC-PRIVILEGES");
+        UUID document = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + schema + ".patient_documents"
+            + " (id,patient_id,upload_request_id,original_filename,declared_media_type,uploaded_by,"
+            + "storage_provider,storage_key,storage_state) VALUES (?,?,?,'fictional.png','image/png',?,"
+            + "'FILESYSTEM',?,'UPLOADING')", document, parent, UUID.randomUUID(), UUID.randomUUID(),
+            document.toString());
+        try (var connection = OwnedTestDatabase.runtimeConnection(); var statement = connection.createStatement())
+        {
+            var denied = assertThrows(java.sql.SQLException.class,
+                () -> statement.executeUpdate("DELETE FROM " + schema + ".patient_documents"));
+            assertEquals("42501", denied.getSQLState());
+            denied = assertThrows(java.sql.SQLException.class, () -> statement.executeUpdate("UPDATE " + schema
+                + ".patient_documents SET storage_state='AVAILABLE' WHERE id='" + document + "'"));
+            assertEquals("42501", denied.getSQLState());
+            assertTrue(statement.executeQuery("SELECT " + schema + ".patient_document_candidate('" + document
+                + "','AVAILABLE','image/png',10,'" + "a".repeat(64) + "',NULL,NULL,NULL)").next());
+            try (var result = statement.executeQuery("SELECT " + schema + ".patient_document_discard_candidate('"
+                + document + "')"))
+            {
+                assertTrue(result.next());
+                assertFalse(result.getBoolean(1));
+            }
+        }
+        assertEquals("AVAILABLE", jdbc.queryForObject("SELECT storage_state FROM " + schema
+            + ".patient_documents WHERE id=?", String.class, document));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".patient_documents", Integer.class));
+    }
+
+    @Test
+    void documentUploadAttemptJournalPreservesReceiptsAndRestrictsCleanup() throws Exception
+    {
+        String schema = tenant("19");
+        UUID parent = patient(schema, "DOC-ATTEMPTS");
+        UUID document = UUID.randomUUID();
+        String documents = schema + ".patient_documents";
+        String attempts = schema + ".patient_document_upload_attempts";
+        jdbc.update("INSERT INTO " + documents
+            + " (id,patient_id,upload_request_id,original_filename,declared_media_type,uploaded_by,"
+            + "storage_provider,storage_key,storage_state) VALUES (?,?,?,'fictional.pdf','application/pdf',?,"
+            + "'FILESYSTEM',?,'UPLOADING')", document, parent, UUID.randomUUID(), UUID.randomUUID(),
+            document.toString());
+        var receipt = jdbc.queryForList("SELECT * FROM " + documents);
+        var before = jdbc.queryForList("SELECT * FROM " + schema
+            + ".flyway_schema_history_tenant ORDER BY installed_rank");
+        assertEquals(1, tenantFlyway(schema, "20").migrate().migrationsExecuted);
+        assertEquals(receipt, jdbc.queryForList("SELECT * FROM " + documents));
+        var after = jdbc.queryForList("SELECT * FROM " + schema
+            + ".flyway_schema_history_tenant ORDER BY installed_rank");
+        assertEquals(before, after.subList(0, before.size()));
+        assertEquals("20", history(schema).getLast());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + attempts, Integer.class));
+        assertEquals(List.of("id"), jdbc.queryForList(
+            "SELECT k.column_name FROM information_schema.table_constraints c"
+                + " JOIN information_schema.key_column_usage k USING (table_schema, table_name, constraint_name)"
+                + " WHERE c.table_schema=? AND c.table_name='patient_document_upload_attempts'"
+                + " AND c.constraint_type='PRIMARY KEY'", String.class, schema));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM pg_catalog.pg_indexes WHERE schemaname=?"
+            + " AND indexname IN ('patient_document_upload_attempts_document_idx',"
+            + "'patient_document_upload_attempts_pending_idx')", Integer.class, schema));
+        for (String privilege : List.of("SELECT", "INSERT"))
+        {
+            assertTrue(jdbc.queryForObject("SELECT has_table_privilege('docukore_app', ?, ?)",
+                Boolean.class, attempts, privilege));
+        }
+        for (String privilege : List.of("UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"))
+        {
+            assertFalse(jdbc.queryForObject("SELECT has_table_privilege('docukore_app', ?, ?)",
+                Boolean.class, attempts, privilege));
+        }
+        for (String function : List.of("patient_document_remove_attempt(uuid)",
+            "patient_document_remove(uuid,uuid)", "patient_document_discard_candidate(uuid)"))
+        {
+            assertTrue(jdbc.queryForObject("SELECT has_function_privilege('docukore_app', ?, 'EXECUTE')",
+                Boolean.class, schema + "." + function));
+        }
+        UUID attempt = UUID.randomUUID();
+        UUID owner = UUID.randomUUID();
+        UUID instance = UUID.randomUUID();
+        try (var connection = OwnedTestDatabase.runtimeConnection(); var statement = connection.createStatement())
+        {
+            assertEquals(1, statement.executeUpdate("INSERT INTO " + attempts
+                + " (id,document_id,owner_id,instance_id,storage_provider,storage_key,writer_state,provider_phase)"
+                + " VALUES ('" + attempt + "','" + document + "','" + owner + "','" + instance
+                + "','FILESYSTEM','" + document + "','RESERVED','IDLE')"));
+            for (String column : List.of("id", "document_id", "owner_id", "instance_id", "storage_provider",
+                "storage_key", "created_at"))
+            {
+                var denied = assertThrows(java.sql.SQLException.class, () -> statement.executeUpdate(
+                    "UPDATE " + attempts + " SET " + column + "=" + column));
+                assertEquals("42501", denied.getSQLState(), column);
+            }
+            var denied = assertThrows(java.sql.SQLException.class,
+                () -> statement.executeUpdate("DELETE FROM " + attempts));
+            assertEquals("42501", denied.getSQLState());
+            assertEquals(1, statement.executeUpdate("UPDATE " + attempts
+                + " SET writer_state='ACTIVE',provider_phase='CREATING',multipart_upload_id='fictional-multipart',"
+                + "updated_at=now() WHERE id='" + attempt + "' AND writer_state='RESERVED' AND cancelled=false"));
+            assertEquals(1, statement.executeUpdate("UPDATE " + attempts
+                + " SET writer_state='RESERVED',cancelled=true,updated_at=now() WHERE id='" + attempt + "'"));
+            assertEquals(0, statement.executeUpdate("UPDATE " + attempts
+                + " SET writer_state='ACTIVE',updated_at=now() WHERE id='" + attempt
+                + "' AND writer_state='RESERVED' AND cancelled=false"));
+            try (var result = statement.executeQuery("SELECT owner_id,instance_id,cancelled FROM " + attempts))
+            {
+                assertTrue(result.next());
+                assertEquals(owner, result.getObject(1, UUID.class));
+                assertEquals(instance, result.getObject(2, UUID.class));
+                assertTrue(result.getBoolean(3));
+            }
+        }
+        assertDatabaseError("23502", null,
+            () -> jdbc.update("UPDATE " + attempts + " SET owner_id=NULL WHERE id=?", attempt));
+        assertDatabaseError("23514", "patient_document_upload_attempts_writer_state_check",
+            () -> jdbc.update("UPDATE " + attempts + " SET writer_state='UNKNOWN' WHERE id=?", attempt));
+        assertDatabaseError("23514", "patient_document_upload_attempts_provider_phase_check",
+            () -> jdbc.update("UPDATE " + attempts + " SET provider_phase='UNKNOWN' WHERE id=?", attempt));
+        assertDatabaseError("23514", "patient_document_upload_attempts_provider_check",
+            () -> jdbc.update("UPDATE " + attempts + " SET storage_provider='UNKNOWN' WHERE id=?", attempt));
+        assertDatabaseError("23514", "patient_document_upload_attempts_key_check",
+            () -> jdbc.update("UPDATE " + attempts + " SET storage_key='   ' WHERE id=?", attempt));
+        assertDatabaseError("23503", "patient_document_upload_attempts_document_fk",
+            () -> jdbc.update("UPDATE " + attempts + " SET document_id=? WHERE id=?", UUID.randomUUID(), attempt));
+        assertDatabaseError("23001", "patient_document_upload_attempts_document_fk",
+            () -> jdbc.update("DELETE FROM " + documents + " WHERE id=?", document));
+        assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
+            Boolean.class, attempt));
+        assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_discard_candidate(?)",
+            Boolean.class, document));
+        jdbc.update("UPDATE " + attempts + " SET writer_state='SETTLED',provider_phase='COMPLETED' WHERE id=?",
+            attempt);
+        assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_discard_candidate(?)",
+            Boolean.class, document));
+        assertTrue(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
+            Boolean.class, attempt));
+        jdbc.update("INSERT INTO " + attempts
+            + " (id,document_id,owner_id,instance_id,storage_provider,storage_key,writer_state,provider_phase)"
+            + " VALUES (?,?,?,?,'FILESYSTEM',?,'SETTLED','COMPLETED')",
+            attempt, document, owner, instance, document.toString());
+        assertTrue(jdbc.queryForObject("SELECT " + schema
+            + ".patient_document_candidate(?,'AVAILABLE','application/pdf',10,?,NULL,NULL,NULL)",
+            Boolean.class, document, "a".repeat(64)));
+        assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
+            Boolean.class, attempt));
+        UUID replay = UUID.randomUUID();
+        String insertAttempt = "INSERT INTO " + attempts
+            + " (id,document_id,owner_id,instance_id,storage_provider,storage_key,writer_state,provider_phase)"
+            + " VALUES (?,?,?,?,'FILESYSTEM',?,'SETTLED','IDLE')";
+        assertDatabaseError("23505", "patient_document_upload_attempts_storage_key", () -> jdbc.update(insertAttempt,
+            replay, document, owner, instance, document.toString()));
+        jdbc.update(insertAttempt, replay, document, owner, instance, replay.toString());
+        assertTrue(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
+            Boolean.class, replay));
+        jdbc.update("UPDATE " + documents + " SET storage_state='DELETING' WHERE id=?", document);
+        assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
+            Boolean.class, attempt));
+        UUID operation = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + schema + ".patient_document_deletions"
+            + " (id,target_kind,patient_id,accepted_by,impact_fingerprint,state)"
+            + " VALUES (?,'PATIENT',?,?,?,'CLEANING')",
+            operation, parent, UUID.randomUUID(), new byte[]{1});
+        assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove(?,?)",
+            Boolean.class, document, operation));
+        jdbc.update("UPDATE " + attempts + " SET writer_state='UNCERTAIN' WHERE id=?", attempt);
+        assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
+            Boolean.class, attempt));
+        jdbc.update("UPDATE " + attempts + " SET writer_state='SETTLED' WHERE id=?", attempt);
+        assertTrue(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
+            Boolean.class, attempt));
+        assertTrue(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove(?,?)",
+            Boolean.class, document, operation));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + attempts, Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + documents, Integer.class));
+    }
+
+    @Test
+    void writerSettlementUpgradePreservesHistoryAndNeverInventsErasureEvidence()
+    {
+        String schema = tenant("20");
+        String attempts = schema + ".patient_document_upload_attempts";
+        UUID patient = patient(schema, "DOC-LEGACY");
+        UUID missing = document(schema, patient, null, "DELETING");
+        UUID old = document(schema, patient, null, "DELETING");
+        UUID orphan = document(schema, patient(schema, "DOC-LEGACY-ORPHAN"), null, "FAILED");
+        UUID operation = deletion(schema, patient, null, UUID.randomUUID());
+        String legacyInsert = "INSERT INTO " + attempts
+            + " (id,document_id,owner_id,instance_id,storage_provider,storage_key,writer_state,provider_phase)"
+            + " VALUES (?,?,?,?,'FILESYSTEM',?,'SETTLED','COMPLETED')";
+        UUID lost = UUID.randomUUID();
+        jdbc.update(legacyInsert, lost, missing, UUID.randomUUID(), UUID.randomUUID(), missing.toString());
+        // V20 allowed an accepted deletion to consume its settled primary before removing metadata.
+        assertTrue(guard(schema, "patient_document_remove_attempt", lost));
+        UUID legacy = UUID.randomUUID();
+        jdbc.update(legacyInsert, legacy, old, UUID.randomUUID(), UUID.randomUUID(), old.toString());
+        String history = "SELECT * FROM " + schema + ".flyway_schema_history_tenant ORDER BY installed_rank";
+        String documents = "SELECT * FROM " + schema + ".patient_documents ORDER BY id";
+        var before = jdbc.queryForList(history);
+        var metadata = jdbc.queryForList(documents);
+        var journal = jdbc.queryForMap("SELECT * FROM " + attempts + " WHERE id=?", legacy);
+
+        assertEquals(1, tenantFlyway(schema, "21").migrate().migrationsExecuted);
+        assertEquals(before, jdbc.queryForList(history).subList(0, before.size()));
+        assertEquals("21", history(schema).getLast());
+        assertEquals(metadata, jdbc.queryForList(documents));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + attempts, Integer.class));
+        var upgraded = jdbc.queryForMap("SELECT * FROM " + attempts + " WHERE id=?", legacy);
+        journal.forEach((key, value) -> assertEquals(value, upgraded.get(key), key));
+        assertEquals(false, upgraded.get("single_dispatch"));
+        assertEquals(false, upgraded.get("erased"));
+        assertEquals(false, upgraded.get("scratch_clean"));
+        // A still-running V20 binary does not gain the new writer protocol by omitting its declaration.
+        UUID late = UUID.randomUUID();
+        jdbc.update(legacyInsert, late, old, UUID.randomUUID(), UUID.randomUUID(), late.toString());
+        assertFalse(jdbc.queryForObject("SELECT single_dispatch FROM " + attempts + " WHERE id=?",
+            Boolean.class, late));
+        assertDatabaseError("23514", "patient_document_attempt_erased_check", () -> markErased(schema, legacy));
+        assertFalse(guard(schema, "patient_document_remove", missing, operation));
+        assertFalse(guard(schema, "patient_document_remove", old, operation));
+        assertFalse(guard(schema, "patient_document_discard_candidate", orphan));
+        assertFalse(guard(schema, "patient_document_remove_targets", operation, CABINET));
+        assertEquals(metadata, jdbc.queryForList(documents));
+    }
+
+    @Test
+    void guardedRemovalRequiresEveryReceiptAndRollsBackWithItsAudit() throws Exception
+    {
+        String schema = tenant("21");
+        UUID patient = patient(schema, "DOC-GUARD");
+        UUID visit = consult(schema, patient, "Fictional scoped visit.");
+        UUID outside = document(schema, patient, null, "DELETING");
+        UUID first = document(schema, patient, visit, "DELETING");
+        UUID second = document(schema, patient, visit, "DELETING");
+        UUID actor = UUID.randomUUID();
+        UUID operation = deletion(schema, patient, visit, actor);
+        UUID primary = attempt(schema, first, "FILESYSTEM", first);
+        UUID replay = attempt(schema, first, "FILESYSTEM", UUID.randomUUID());
+        // Right key, wrong provider: not the immutable primary, even if positively erased.
+        UUID wrongProvider = attempt(schema, second, "S3", second);
+        markErased(schema, primary);
+        markErased(schema, wrongProvider);
+        assertFalse(guard(schema, "patient_document_erasure_ready", first));
+        assertFalse(guard(schema, "patient_document_erasure_ready", second));
+        assertFalse(guard(schema, "patient_document_remove", first, operation));
+        assertFalse(guard(schema, "patient_document_remove", second, operation));
+        markErased(schema, replay);
+        assertTrue(guard(schema, "patient_document_erasure_ready", first));
+        assertFalse(guard(schema, "patient_document_remove_targets", operation, CABINET));
+        assertEquals(3, rowCount(schema, "patient_documents"));
+        assertEquals(3, rowCount(schema, "patient_document_upload_attempts"));
+        assertEquals(0, rowCount(schema, "audit_logs"));
+
+        UUID secondPrimary = attempt(schema, second, "FILESYSTEM", second);
+        markErased(schema, secondPrimary);
+        String operations = schema + ".patient_document_deletions";
+        jdbc.update("UPDATE " + operations + " SET state='PENDING' WHERE id=?", operation);
+        assertFalse(guard(schema, "patient_document_remove", first, operation));
+        assertFalse(guard(schema, "patient_document_remove_targets", operation, CABINET));
+        jdbc.update("UPDATE " + operations + " SET state='CLEANING' WHERE id=?", operation);
+        assertFalse(guard(schema, "patient_document_remove_targets", operation, UUID.randomUUID()));
+        UUID otherVisit = consult(schema, patient, "Fictional unrelated visit.");
+        UUID wrongTarget = deletion(schema, patient, otherVisit, actor);
+        assertFalse(guard(schema, "patient_document_remove", first, wrongTarget));
+        assertFalse(guard(schema, "patient_document_remove", outside, operation));
+        String audit = schema + ".audit_logs";
+        jdbc.execute("ALTER TABLE " + audit + " ADD CONSTRAINT fixture_reject_document_audit"
+            + " CHECK (entity_type <> 'document')");
+        try (var connection = OwnedTestDatabase.runtimeConnection(); var sql = connection.createStatement())
+        {
+            connection.setAutoCommit(false);
+            try
+            {
+                var failure = assertThrows(java.sql.SQLException.class,
+                    () -> runtimeGuard(sql, schema, "patient_document_remove_targets", operation, CABINET));
+                assertEquals("23514", failure.getSQLState());
+                connection.rollback();
+                assertEquals(3, rowCount(schema, "patient_documents"));
+                assertEquals(4, rowCount(schema, "patient_document_upload_attempts"));
+                assertEquals(0, rowCount(schema, "audit_logs"));
+                jdbc.execute("ALTER TABLE " + audit + " DROP CONSTRAINT fixture_reject_document_audit");
+                for (UUID id : List.of(primary, replay, secondPrimary, wrongProvider))
+                {
+                    assertFalse(runtimeGuard(sql, schema, "patient_document_remove_attempt", id));
+                }
+                assertTrue(runtimeGuard(sql, schema, "patient_document_remove", first, operation));
+                connection.rollback();
+                assertTrue(runtimeGuard(sql, schema, "patient_document_remove_targets", operation, CABINET));
+                // A later parent/audit failure must roll both the deletes and their document audits back.
+                connection.rollback();
+                assertEquals(3, rowCount(schema, "patient_documents"));
+                assertEquals(4, rowCount(schema, "patient_document_upload_attempts"));
+                assertEquals(0, rowCount(schema, "audit_logs"));
+                assertTrue(runtimeGuard(sql, schema, "patient_document_remove_targets", operation, CABINET));
+                connection.commit();
+            } finally
+            {
+                connection.rollback();
+            }
+        }
+        assertEquals(List.of(outside), jdbc.queryForList("SELECT id FROM " + schema + ".patient_documents",
+            UUID.class));
+        assertEquals(0, rowCount(schema, "patient_document_upload_attempts"));
+        assertEquals(2, rowCount(schema, "audit_logs"));
+        assertEquals(2, jdbc.queryForObject("SELECT count(DISTINCT entity_id) FROM " + schema + ".audit_logs"
+            + " WHERE cabinet_id=? AND user_id=? AND user_role='OWNER' AND entity_type='document'"
+            + " AND operation='DELETE' AND entity_id IN (?,?)", Integer.class, CABINET, actor, first, second));
+        UUID parentOperation = deletion(schema, patient, null, actor);
+        assertFalse(guard(schema, "patient_document_remove_targets", parentOperation, CABINET));
+        markErased(schema, attempt(schema, outside, "FILESYSTEM", outside));
+        assertTrue(guard(schema, "patient_document_remove_targets", parentOperation, CABINET));
+        assertEquals(0, rowCount(schema, "patient_documents"));
+        assertEquals(3, rowCount(schema, "audit_logs"));
+    }
+
+    @Test
+    void deletionDiscoveryRoutesOnlyTargetedWorkToItsOwnerAndHonorsRetryAndClaimClocks()
+    {
+        String schema = tenant("21");
+        String operations = schema + ".patient_document_deletions";
+        String attempts = schema + ".patient_document_upload_attempts";
+        UUID patient = patient(schema, "DOC-DISCOVERY");
+        UUID visit = consult(schema, patient, "Fictional scheduled visit.");
+        UUID linked = document(schema, patient, visit, "DELETING");
+        UUID general = document(schema, patient, null, "DELETING");
+        UUID local = UUID.randomUUID();
+        UUID remote = UUID.randomUUID();
+        UUID remoteAttempt = attempt(schema, linked, "FILESYSTEM", linked, remote);
+        attempt(schema, general, "FILESYSTEM", general, local);
+        UUID operation = deletion(schema, patient, visit, UUID.randomUUID());
+        jdbc.update("UPDATE " + operations + " SET state='PENDING' WHERE id=?", operation);
+
+        assertTrue(due(schema, remote, operation));
+        assertFalse(due(schema, local, operation));
+        jdbc.update("UPDATE " + operations + " SET retry_at=now()-interval '1 minute' WHERE id=?", operation);
+        assertFalse(due(schema, remote, operation)); // This attempt's next ordinary probe is still in the future.
+        jdbc.update("UPDATE " + attempts + " SET recover_after=now() WHERE id=?", remoteAttempt);
+        assertTrue(due(schema, remote, operation));
+        jdbc.update("UPDATE " + operations + " SET retry_at=now()+interval '1 day' WHERE id=?", operation);
+        assertFalse(due(schema, remote, operation));
+        jdbc.update("UPDATE " + attempts + " SET recover_after=now()+interval '1 day' WHERE id=?", remoteAttempt);
+        jdbc.update("UPDATE " + operations + " SET retry_at=NULL WHERE id=?", operation);
+        assertTrue(due(schema, remote, operation)); // Explicit retry does not wait for a previous probe's lease.
+        jdbc.update("UPDATE " + operations + " SET state='CLEANING',claim_id=?,claimed_until=now()+interval '1 day'"
+            + " WHERE id=?", UUID.randomUUID(), operation);
+        assertFalse(due(schema, remote, operation));
+        jdbc.update("UPDATE " + operations + " SET claimed_until=now()-interval '1 minute' WHERE id=?", operation);
+        assertTrue(due(schema, remote, operation));
+
+        markErased(schema, remoteAttempt);
+        assertTrue(due(schema, local, operation)); // No unfinished new-protocol work: any owner may finalize.
+        jdbc.update("INSERT INTO " + attempts
+            + " (id,document_id,owner_id,instance_id,storage_provider,storage_key,writer_state,provider_phase)"
+            + " VALUES (?,?,?,?,'FILESYSTEM',?,'UNCERTAIN','CREATING')", UUID.randomUUID(), linked, remote,
+            UUID.randomUUID(), UUID.randomUUID().toString());
+        assertTrue(due(schema, local, operation));
+        assertFalse(guard(schema, "patient_document_erasure_ready", linked)); // Legacy discovery is not proof.
+        UUID patientOperation = deletion(schema, patient, null, UUID.randomUUID());
+        assertTrue(due(schema, local, patientOperation));
+        assertFalse(due(schema, remote, patientOperation));
+    }
+
+    @Test
+    void reservationExpiryAndReceiptPrivilegesAreIndependentOfRecoveryProbes() throws Exception
+    {
+        String schema = tenant("21");
+        String table = schema + ".patient_document_upload_attempts";
+        UUID patient = patient(schema, "DOC-RESERVATION");
+        UUID orphan = document(schema, patient, null, "UPLOADING");
+        UUID primary = attempt(schema, orphan, "FILESYSTEM", orphan);
+        UUID replay = attempt(schema, orphan, "FILESYSTEM", UUID.randomUUID());
+        assertTrue(jdbc.queryForObject("SELECT reserve_until=created_at+interval '15 minutes' FROM " + table
+            + " WHERE id=?", Boolean.class, primary));
+        for (String column : List.of("reserved_by", "single_dispatch", "reserve_until", "storage_provider",
+            "storage_key", "owner_id", "document_id"))
+        {
+            assertFalse(jdbc.queryForObject("SELECT has_column_privilege('docukore_app', ?, ?, 'UPDATE')",
+                Boolean.class, table, column));
+        }
+        for (String column : List.of("reserve_until", "erased", "scratch_clean"))
+        {
+            assertFalse(jdbc.queryForObject("SELECT has_column_privilege('docukore_app', ?, ?, 'INSERT')",
+                Boolean.class, table, column));
+        }
+        assertFalse(jdbc.queryForObject("SELECT has_function_privilege('docukore_app', ?, 'EXECUTE')",
+            Boolean.class, schema + ".patient_document_finalize_erasure(uuid,uuid,uuid)"));
+        for (String function : List.of("patient_document_erasure_ready(uuid)", "patient_document_remove(uuid,uuid)",
+            "patient_document_deletions_due(uuid)", "patient_document_remove_targets(uuid,uuid)",
+            "patient_document_discard_candidate(uuid)",
+            "patient_document_remove_attempt(uuid)"))
+        {
+            String name = schema + "." + function;
+            assertTrue(jdbc.queryForObject("SELECT has_function_privilege('docukore_app', ?, 'EXECUTE')",
+                Boolean.class, name));
+            assertFalse(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p,"
+                + " LATERAL pg_catalog.aclexplode(COALESCE(p.proacl,pg_catalog.acldefault('f',p.proowner))) acl"
+                + " WHERE p.oid=?::regprocedure AND acl.grantee=0 AND acl.privilege_type='EXECUTE')",
+                Boolean.class, name));
+        }
+        try (var connection = OwnedTestDatabase.runtimeConnection(); var sql = connection.createStatement())
+        {
+            assertEquals(1, sql.executeUpdate("UPDATE " + table + " SET recover_after=now()-interval '1 day' WHERE id='"
+                + primary + "'"));
+            var denied = assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate("DELETE FROM " + table));
+            assertEquals("42501", denied.getSQLState());
+            assertFalse(runtimeGuard(sql, schema, "patient_document_remove_attempt", replay));
+            markErased(schema, primary);
+            assertFalse(runtimeGuard(sql, schema, "patient_document_remove_attempt", primary));
+            assertFalse(runtimeGuard(sql, schema, "patient_document_discard_candidate", orphan));
+            markErased(schema, replay);
+            assertTrue(runtimeGuard(sql, schema, "patient_document_remove_attempt", replay));
+            assertTrue(jdbc.queryForObject("SELECT reserve_until=created_at+interval '15 minutes' AND"
+                + " recover_after<created_at FROM " + table + " WHERE id=?", Boolean.class, primary));
+            assertTrue(runtimeGuard(sql, schema, "patient_document_discard_candidate", orphan));
+        }
+        assertEquals(0, rowCount(schema, "patient_documents"));
+        assertEquals(0, rowCount(schema, "patient_document_upload_attempts"));
+    }
+
+    private UUID document(String schema, UUID patient, UUID visit, String state)
+    {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + schema + ".patient_documents (id,patient_id,consultation_id,upload_request_id,"
+            + "original_filename,declared_media_type,uploaded_by,storage_provider,storage_key,storage_state)"
+            + " VALUES (?,?,?,?,'fictional.pdf','application/pdf',?,'FILESYSTEM',?,?)",
+            id, patient, visit, UUID.randomUUID(), UUID.randomUUID(), id.toString(), state);
+        return id;
+    }
+
+    private UUID deletion(String schema, UUID patient, UUID visit, UUID actor)
+    {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + schema + ".patient_document_deletions"
+            + " (id,target_kind,patient_id,consultation_id,accepted_by,impact_fingerprint,state)"
+            + " VALUES (?,?,?,?,?,?,'CLEANING')", id, visit == null ? "PATIENT" : "CONSULTATION", patient, visit,
+            actor, new byte[]{1});
+        return id;
+    }
+
+    private UUID attempt(String schema, UUID document, String provider, UUID key)
+    {
+        return attempt(schema, document, provider, key, UUID.randomUUID());
+    }
+
+    private UUID attempt(String schema, UUID document, String provider, UUID key, UUID owner)
+    {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + schema + ".patient_document_upload_attempts"
+            + " (id,document_id,owner_id,instance_id,storage_provider,storage_key,writer_state,provider_phase,"
+            + "reserved_by,single_dispatch) VALUES (?,?,?,?,?,?,'RESERVED','IDLE',?,true)", id, document,
+            owner, UUID.randomUUID(), provider, key.toString(), UUID.randomUUID());
+        return id;
+    }
+
+    private boolean due(String schema, UUID owner, UUID operation)
+    {
+        return jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM " + schema
+            + ".patient_document_deletions_due(?) WHERE operation_id=?)", Boolean.class, owner, operation);
+    }
+
+    private void markErased(String schema, UUID id)
+    {
+        assertEquals(1, jdbc.update("UPDATE " + schema + ".patient_document_upload_attempts SET cancelled=true,"
+            + "writer_state='SETTLED',provider_phase='IDLE',scratch_clean=true,erased=true WHERE id=?", id));
+    }
+
+    private boolean guard(String schema, String function, UUID... args)
+    {
+        return jdbc.queryForObject("SELECT " + schema + "." + function + (args.length == 1 ? "(?)" : "(?,?)"),
+            Boolean.class, (Object[]) args);
+    }
+
+    private static boolean runtimeGuard(Statement sql, String schema, String function, UUID... args) throws Exception
+    {
+        String literals = "'" + String.join("','", Arrays.stream(args).map(UUID::toString).toList()) + "'";
+        try (var result = sql.executeQuery("SELECT " + schema + "." + function + "(" + literals + ")"))
+        {
+            assertTrue(result.next());
+            return result.getBoolean(1);
+        }
+    }
+
+    private int rowCount(String schema, String table)
+    {
+        return jdbc.queryForObject("SELECT count(*) FROM " + schema + "." + table, Integer.class);
+    }
+
+    @Test
+    void freshSchemasHaveTwentyEightTablesAndIndependentTwentyOneVersionHistories()
     {
         String first = tenant("latest");
         String second = tenant("latest");
         assertEquals(List.of(
-            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18"),
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19",
+            "20", "21"),
             history(first));
         assertEquals(history(first), history(second));
-        assertEquals(25, jdbc.queryForObject(
+        assertEquals(28, jdbc.queryForObject(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = ? "
                 + "AND table_type = 'BASE TABLE' AND table_name <> 'flyway_schema_history_tenant'",
             Integer.class, first));
@@ -504,8 +1024,8 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         UUID id = patient(schema, "P001");
         contact(schema, id, "PHONE", PHONE, true);
         assertEquals(List.of("1", "2", "3", "4", "5", "6"), history(schema));
-        tenantFlyway(schema, "latest").migrate();
-        assertEquals(18, history(schema).size());
+        tenantFlyway(schema, "19").migrate();
+        assertEquals(19, history(schema).size());
         assertEquals(1, jdbc.queryForObject(
             "SELECT count(*) FROM " + schema + ".patients WHERE id = ?",
             Integer.class, id));
@@ -521,9 +1041,9 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         UUID id = patient(schema, "PAT-000042");
         patient(schema, "legacy-number");
         List<String> originalHistory = history(schema);
-        tenantFlyway(schema, "latest").migrate();
+        tenantFlyway(schema, "19").migrate();
         assertEquals(originalHistory, history(schema).subList(0, 8));
-        assertEquals("18", history(schema).getLast());
+        assertEquals("19", history(schema).getLast());
         assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".patients", Integer.class));
         assertEquals("PAT-000042", jdbc.queryForObject(
             "SELECT patient_number FROM " + schema + ".patients WHERE id = ?", String.class, id));

@@ -28,6 +28,9 @@ export interface PatientDeletionImpact {
   readonly allergies: number;
   readonly conditions: number;
   readonly medicalAlerts: number;
+  readonly documents: number;
+  readonly documentBytes: number;
+  readonly incompleteUploads: number;
   readonly confirmationToken: string;
 }
 

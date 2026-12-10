@@ -22,11 +22,37 @@ public class PatientRecordLock
     void beforeClinicalWrite(UUID patientId)
     {
         lock(patientId, "FOR KEY SHARE");
+        requireNoPendingDeletion(patientId, null);
     }
 
     void beforeDeletion(UUID patientId)
     {
         lock(patientId, "FOR UPDATE");
+    }
+
+    void requireNoPendingDeletion(UUID patientId, UUID consultationId)
+    {
+        var manager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
+        if (manager == null)
+        {
+            throw new IllegalStateException("Patient fence requires a tenant transaction");
+        }
+        String schema = '"' + TenantContext.getSchemaName() + '"';
+        // Older deliberately version-pinned fixtures may not have document support yet.
+        boolean exists = (Boolean) manager.createNativeQuery("SELECT pg_catalog.to_regclass(:table) IS NOT NULL")
+            .setParameter("table", schema + ".patient_document_deletions").getSingleResult();
+        if (!exists)
+        {
+            return;
+        }
+        boolean pending = (Boolean) manager.createNativeQuery("SELECT EXISTS (SELECT 1 FROM " + schema
+            + ".patient_document_deletions WHERE patient_id=:patient AND state<>'COMPLETED'"
+            + " AND (target_kind='PATIENT' OR consultation_id=:consultation))")
+            .setParameter("patient", patientId).setParameter("consultation", consultationId).getSingleResult();
+        if (pending)
+        {
+            throw new PatientDocumentFailure("DOCUMENT_DELETION_PENDING", 409);
+        }
     }
 
     private void lock(UUID patientId, String lockMode)

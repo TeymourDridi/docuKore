@@ -28,6 +28,14 @@ Normal local launcher verification on 2026-12-06 upgraded `cabinet00000` V13→V
 with both recorded `READY` at version 17 and HTTP health `UP`. No manual tenant migration was executed.
 See [Task 9.9.1 report](task-9-9-1-completion-report.md) for verification details and unrelated check failures.
 
+## Patient documents tenant V19 (Task 9.10.1)
+
+`V19__create_patient_documents.sql` adds tenant-only `patient_documents` and `patient_document_deletions`; no binary data or clinical metadata is placed in the platform schema. Patient/consultation associations use RESTRICT plus a composite consultation/patient FK. Storage receipts and upload state persist until cleanup is confirmed. No per-file/pixel/quota check or OCR fields are introduced.
+
+The migration explicitly removes broad default grants, restricts published source mutations and exposes narrow fixed candidate/accepted-intent lifecycle functions rather than unrestricted document DELETE. It composes V14's signed clinical impact with document IDs/receipts/state; historical scripts remain unchanged. The additional consultation unique key takes a table lock while built: operators must review size/maintenance windows before deployment. Existing startup/provisioning runs the forward migration using the established tenant history/readiness flow; this documentation does not authorize production migration.
+
+Initial focused verification on existing `docukore_test` observed a V18 upgrade preserving applied history and enforcing association/privilege checks (1 test passed). On 2026-12-07, three affected migration regressions also passed selectively: patient-creation upgrade, V6 original-input preservation, and denial of direct runtime document receipt mutation/deletion. The complete migration class was not rerun after correcting stale expectations; the initial integrated command was red, and an intermediate retry was blocked by existing PostgreSQL recovery mode without infrastructure changes. See [Task 9.10.1 report](task-9-10-1-completion-report.md) for exact evidence and limitations; none of these results is a blanket suite or deployment claim.
+
 The remainder of this document is the historical audit snapshot described above.
 
 ## Findings at a glance

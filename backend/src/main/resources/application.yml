@@ -8,6 +8,10 @@ spring:
     password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
 
+  servlet:
+    multipart:
+      enabled: false
+
   jpa:
     hibernate:
       ddl-auto: none
@@ -40,6 +44,11 @@ docukore:
     url: ${DOCUKORE_PROVISIONING_URL:}
     username: ${DOCUKORE_PROVISIONING_USERNAME:}
     password: ${DOCUKORE_PROVISIONING_PASSWORD:}
+
+server:
+  tomcat:
+    max-swallow-size: -1
+    max-http-form-post-size: -1
 
 management:
   endpoints:

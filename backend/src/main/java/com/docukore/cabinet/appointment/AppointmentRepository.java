@@ -196,7 +196,35 @@ class AppointmentRepository
                     {
                         throw new PatientNotFound();
                     }
-                    return rows.getBoolean(1);
+                    boolean archived = rows.getBoolean(1);
+                    // Preserve appointment support for pre-document schemas; V19 adds the erasure journal.
+                    try (var relation = connection.prepareStatement("SELECT pg_catalog.to_regclass(?) IS NOT NULL"))
+                    {
+                        relation.setString(1, schema() + ".patient_document_deletions");
+                        try (var catalog = relation.executeQuery())
+                        {
+                            catalog.next();
+                            if (!catalog.getBoolean(1))
+                            {
+                                return archived;
+                            }
+                        }
+                    }
+                    try (var pending = connection.prepareStatement("SELECT EXISTS (SELECT 1 FROM " + schema()
+                        + ".patient_document_deletions WHERE patient_id = ? AND target_kind = 'PATIENT'"
+                        + " AND state <> 'COMPLETED')"))
+                    {
+                        pending.setObject(1, patientId);
+                        try (var intents = pending.executeQuery())
+                        {
+                            intents.next();
+                            if (intents.getBoolean(1))
+                            {
+                                throw new Conflict();
+                            }
+                        }
+                    }
+                    return archived;
                 }
             }
         });

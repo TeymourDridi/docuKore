@@ -25,6 +25,7 @@ import {
 import { LanguageService } from '../../../i18n/language.service';
 import { CabinetDeletionAccess } from '../../deletion-permissions/cabinet-deletion-access';
 import { PatientApi } from '../patient-api';
+import { PatientDocuments } from '../patient-documents/patient-documents';
 import { patientDateFormatter } from '../patient-date';
 import { PatientConsultationHistory } from '../patient-consultation-history/patient-consultation-history';
 import { PatientEdit } from '../patient-edit/patient-edit';
@@ -56,6 +57,7 @@ const patientIdPattern = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
     PatientConsultationHistory,
     PatientMedicalAlerts,
     RecordDeletionDialog,
+    PatientDocuments,
   ],
   templateUrl: './patient-detail.html',
   styleUrl: './patient-detail.scss',

@@ -26,6 +26,16 @@
             "assets": [
               {
                 "glob": "**/*",
+                "input": "node_modules/ngx-extended-pdf-viewer/assets",
+                "output": "assets/pdf-viewer"
+              },
+              {
+                "glob": "LICENSE",
+                "input": "node_modules/ngx-extended-pdf-viewer",
+                "output": "assets/pdf-viewer"
+              },
+              {
+                "glob": "**/*",
                 "input": "public"
               },
               {

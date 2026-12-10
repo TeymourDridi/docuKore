@@ -135,6 +135,9 @@
         }
       </div>
     }
+    @if (editingPatient() === null && state().status === 'ready') {
+      <app-patient-documents [patientId]="patientId" />
+    }
     @let prescriptionDetail = state();
     <app-patient-consultation-history
       [patientId]="patientId"

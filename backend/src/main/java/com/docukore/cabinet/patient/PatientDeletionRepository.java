@@ -29,8 +29,9 @@ class PatientDeletionRepository
     Snapshot snapshot(UUID patientId)
     {
         String sql = """
-            SELECT consultations, allergies, conditions, medical_alerts, fingerprint
-            FROM %s.patient_deletion_impact(?, ?)
+            SELECT consultations, allergies, conditions, medical_alerts, documents, document_bytes,
+                incomplete_uploads, fingerprint
+            FROM %s.patient_document_deletion_impact(?, ?)
             """.formatted(schema());
         return inTransaction(connection ->
         {
@@ -45,7 +46,7 @@ class PatientDeletionRepository
                         throw new PatientDetailService.NotFound();
                     }
                     return new Snapshot(rows.getLong(1), rows.getLong(2), rows.getLong(3),
-                        rows.getLong(4), rows.getBytes(5));
+                        rows.getLong(4), rows.getLong(5), rows.getLong(6), rows.getLong(7), rows.getBytes(8));
                 }
             }
         });
@@ -229,9 +230,13 @@ class PatientDeletionRepository
      * @param allergies allergy count
      * @param conditions chronic condition count
      * @param medicalAlerts stored medical alert count
+     * @param documents completed original count, including inactive originals
+     * @param documentBytes total known original bytes
+     * @param incompleteUploads interrupted or pending uploads
      * @param fingerprint deterministic digest of the chart and all existing patient-owned tables
      */
-    record Snapshot(long consultations, long allergies, long conditions, long medicalAlerts, byte[] fingerprint)
+    record Snapshot(long consultations, long allergies, long conditions, long medicalAlerts,
+                    long documents, long documentBytes, long incompleteUploads, byte[] fingerprint)
     {
     }
 }

@@ -1,6 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
+import { RecordDeletionResult } from './patient-document.model';
 import {
   CreatePatientRequest,
   PatientDeletionImpact,
@@ -37,10 +38,13 @@ export class PatientApi {
     );
   }
 
-  deletePatient(patientId: PatientId, confirmationToken: string): Observable<void> {
-    return this.http.delete<void>(`/api/patients/${encodeURIComponent(patientId)}`, {
-      headers: { 'X-Deletion-Confirmation': confirmationToken },
-    });
+  deletePatient(patientId: PatientId, confirmationToken: string): Observable<RecordDeletionResult> {
+    return this.http.delete<RecordDeletionResult>(
+      `/api/patients/${encodeURIComponent(patientId)}`,
+      {
+        headers: { 'X-Deletion-Confirmation': confirmationToken },
+      }
+    );
   }
 
   createPatient(request: CreatePatientRequest): Observable<PatientDetail> {

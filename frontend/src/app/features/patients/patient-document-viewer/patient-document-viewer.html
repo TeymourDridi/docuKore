@@ -1,0 +1,72 @@
+<dialog #dialog aria-labelledby="document-viewer-title" (cancel)="close($event)">
+  <header>
+    <h2 id="document-viewer-title">
+      <bdi>{{ document().originalFilename }}</bdi>
+    </h2>
+    <button #closeButton type="button" (click)="close()">{{ i18n.text('documentClose') }}</button>
+  </header>
+  <dl>
+    <dt>{{ i18n.text('documentCategory') }}</dt>
+    <dd>{{ i18n.text(document().category) }}</dd>
+    <dt>{{ i18n.text('documentType') }}</dt>
+    <dd>{{ document().mediaType }}</dd>
+    <dt>{{ i18n.text('documentSize') }}</dt>
+    <dd>{{ document().fileSizeBytes }} {{ i18n.text('documentBytes') }}</dd>
+    <dt>{{ i18n.text('documentUploaded') }}</dt>
+    <dd>{{ date(document().uploadedAt) }}</dd>
+    <dt>{{ i18n.text('documentActor') }}</dt>
+    <dd>
+      <bdi>{{ document().uploadedBy }}</bdi>
+    </dd>
+    <dt>{{ i18n.text('documentAssociation') }}</dt>
+    <dd>
+      {{ i18n.text(document().consultationId ? 'documentConsultation' : 'documentGeneral') }}
+      <bdi>{{ document().consultationId || document().patientId }}</bdi>
+    </dd>
+  </dl>
+  <a [href]="download()">{{ i18n.text('documentDownload') }}</a>
+  @if (loading() && !failed()) {
+    <p role="status">{{ i18n.text('documentLoading') }}</p>
+  }
+  @if (failed()) {
+    <p role="alert">{{ i18n.text('documentPreviewError') }}</p>
+    <button type="button" (click)="retry()">{{ i18n.text('retry') }}</button>
+  }
+  @if (visible() && !failed()) {
+    @if (document().mediaType === 'application/pdf') {
+      @defer (on immediate) {
+        <app-patient-document-pdf
+          [source]="source()"
+          [language]="i18n.language()"
+          (loaded)="loading.set(false)"
+          (failed)="failed.set(true)"
+        />
+      } @error {
+        <p role="alert">{{ i18n.text('documentPreviewError') }}</p>
+      }
+    } @else {
+      <div class="image-controls">
+        <button type="button" (click)="zoom(0.25)">{{ i18n.text('documentZoomIn') }}</button>
+        <button type="button" (click)="zoom(-0.25)">{{ i18n.text('documentZoomOut') }}</button>
+        <button type="button" (click)="enlarged.set(true)">
+          {{ i18n.text('documentEnlarge') }}
+        </button>
+        <button type="button" (click)="reset()">{{ i18n.text('documentFit') }}</button>
+      </div>
+      <div
+        class="image-surface"
+        tabindex="0"
+        [attr.aria-label]="i18n.text('documentImage')"
+        [class.enlarged]="enlarged()"
+      >
+        <img
+          [src]="source()"
+          [alt]="document().originalFilename"
+          [style.width.px]="enlarged() && naturalWidth() ? naturalWidth()! * scale() : null"
+          (load)="imageLoaded($event)"
+          (error)="failed.set(true)"
+        />
+      </div>
+    }
+  }
+</dialog>

@@ -1,0 +1,52 @@
+:host {
+  display: block;
+}
+.documents {
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.75rem;
+  background: white;
+}
+header,
+nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+label {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-block: 0.5rem;
+  margin-inline-end: 1rem;
+}
+button,
+select,
+a {
+  font: inherit;
+  padding: 0.5rem;
+  max-width: 100%;
+}
+ul {
+  list-style: none;
+  padding: 0;
+}
+li {
+  border-block-start: 1px solid #e2e8f0;
+  padding-block: 1rem;
+  overflow-wrap: anywhere;
+}
+.filename {
+  text-align: start;
+  color: #1d4ed8;
+  background: transparent;
+  border: 0;
+  text-decoration: underline;
+}
+:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 3px;
+}

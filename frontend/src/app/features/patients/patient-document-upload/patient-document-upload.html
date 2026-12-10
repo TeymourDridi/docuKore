@@ -1,0 +1,45 @@
+<section>
+  <h3>{{ i18n.text('documentAdd') }}</h3>
+  <p>
+    {{ i18n.text(consultationId() ? 'documentConsultation' : 'documentGeneral') }}
+    <bdi>{{ consultationId() || patientId() }}</bdi>
+  </p>
+  <p>{{ i18n.text('documentUploadHelp') }}</p>
+  <label
+    >{{ i18n.text('documentCategory') }}
+    <select [formControl]="category" [disabled]="!canWrite()">
+      @for (value of categories; track value) {
+        <option [value]="value">{{ i18n.text(value) }}</option>
+      }
+    </select>
+  </label>
+  <label
+    >{{ i18n.text('documentChoose') }}
+    <input
+      type="file"
+      multiple
+      accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+      [disabled]="!canWrite()"
+      (change)="select($event)"
+    />
+  </label>
+  <ul aria-live="polite">
+    @for (item of items(); track item.requestId) {
+      <li>
+        <bdi>{{ item.file.name }}</bdi> — {{ item.file.size }} {{ i18n.text('documentBytes') }} —
+        {{ i18n.text(item.status) }}
+        @if (item.status === 'pending' || item.status === 'uploading') {
+          <button type="button" (click)="cancel(item)">{{ i18n.text('medicalCancel') }}</button>
+        }
+        @if (item.status === 'failure' || item.status === 'cancelled') {
+          <button type="button" [disabled]="!canWrite()" (click)="retry(item)">
+            {{ i18n.text('retry') }}
+          </button>
+        }
+      </li>
+    }
+  </ul>
+  @if (items().length) {
+    <p>{{ i18n.text('documentCancelHelp') }}</p>
+  }
+</section>

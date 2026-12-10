@@ -9,6 +9,33 @@
     <bdi>{{ request().recordLabel }}</bdi>
   </p>
   <p [id]="request().title + '-warning'">{{ i18n.text('deletionWarning') }}</p>
+  @if (
+    request().title === 'deletionPatientTitle' || request().title === 'deletionConsultationTitle'
+  ) {
+    <p>{{ i18n.text('deletionDocumentWarning') }}</p>
+  }
+  @if (request().title === 'deletionConsultationTitle') {
+    <p>{{ i18n.text('deletionConsultationDocuments') }}</p>
+  }
+  @if (operation(); as status) {
+    <section aria-live="polite">
+      <p>
+        {{ i18n.text(status.state === 'FAILED' ? 'deletionCleanupFailed' : 'deletionPending') }}
+      </p>
+      <p>{{ i18n.text('deletionRemaining') }} {{ formatCount(status.remainingDocuments) }}</p>
+      @if (statusError()) {
+        <p role="alert">{{ i18n.text('deletionStatusError') }}</p>
+      }
+      <button type="button" [disabled]="statusBusy()" (click)="checkStatus()">
+        {{ i18n.text('deletionCheckStatus') }}
+      </button>
+      @if (status.state === 'FAILED') {
+        <button type="button" [disabled]="statusBusy()" (click)="checkStatus(true)">
+          {{ i18n.text('retry') }}
+        </button>
+      }
+    </section>
+  }
 
   @if (request().preview) {
     <p>{{ i18n.text('deletionPatientScope') }}</p>
@@ -25,6 +52,12 @@
         <dd>{{ formatCount(counts.conditions) }}</dd>
         <dt>{{ i18n.text('deletionAlertCount') }}</dt>
         <dd>{{ formatCount(counts.medicalAlerts) }}</dd>
+        <dt>{{ i18n.text('deletionDocumentCount') }}</dt>
+        <dd>{{ formatCount(counts.documents) }}</dd>
+        <dt>{{ i18n.text('deletionDocumentBytes') }}</dt>
+        <dd>{{ formatCount(counts.documentBytes) }}</dd>
+        <dt>{{ i18n.text('deletionIncompleteUploads') }}</dt>
+        <dd>{{ formatCount(counts.incompleteUploads) }}</dd>
       </dl>
     } @else if (previewError(); as error) {
       <p class="feedback" role="alert">{{ i18n.text(error) }}</p>
@@ -48,7 +81,7 @@
       class="deletion-secondary"
       type="button"
       autofocus
-      [attr.aria-disabled]="submitting()"
+      [attr.aria-disabled]="submitting() || operation() !== null"
       (click)="cancel()"
     >
       {{ i18n.text('medicalCancel') }}

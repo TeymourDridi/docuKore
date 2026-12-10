@@ -1,5 +1,6 @@
 package com.docukore.infrastructure.configuration;
 
+import com.docukore.cabinet.patient.document.DocumentStorageProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 
@@ -11,6 +12,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Literal parsing, mode selection and early binding behavior on synthetic configuration only. */
 class ApplicationEnvironmentTest
@@ -33,6 +35,32 @@ class ApplicationEnvironmentTest
         {
             assertThrows(IllegalArgumentException.class, () -> EnvFile.parse(input));
         }
+    }
+
+    @Test
+    void bindsDocumentStorageLiterallyAndOnlySelectsEditionAppropriateProperties()
+    {
+        Map<String, String> values = Map.of("DOCUKORE_DOCUMENTS_LOCAL_ROOT", "C:\\fictional\\${root}",
+            "DOCUKORE_DOCUMENTS_SCRATCH_ROOT", "C:\\fictional\\scratch",
+            "DOCUKORE_DOCUMENTS_S3_BUCKET", "fictional-private-bucket",
+            "DOCUKORE_DOCUMENTS_S3_ENDPOINT", "https://objects.example.invalid",
+            "DOCUKORE_DOCUMENTS_S3_REGION", "eu-west-3", "DOCUKORE_DOCUMENTS_S3_PREFIX", "originals",
+            "DOCUKORE_DOCUMENTS_S3_access_key", "fictional-access",
+            "DOCUKORE_DOCUMENTS_S3_secret_key", "fictional-secret${docukore.documents.s3.region}");
+        var local = ApplicationEnvironment.resolve(values, new String[0], "local", null).environment();
+        assertEquals("C:\\fictional\\${root}", local.getProperty("docukore.documents.local.root"));
+        assertNull(local.getProperty("docukore.documents.s3.bucket"));
+        assertNull(local.getProperty("docukore.documents.s3.endpoint"));
+        assertNull(local.getProperty("docukore.documents.s3.access-key"));
+        assertNull(local.getProperty("docukore.documents.s3.secret-key"));
+        var hosted = ApplicationEnvironment.resolve(values, new String[0], "hosted", null).environment();
+        assertEquals("fictional-private-bucket", hosted.getProperty("docukore.documents.s3.bucket"));
+        assertEquals("eu-west-3", hosted.getProperty("docukore.documents.s3.region"));
+        assertEquals("originals", hosted.getProperty("docukore.documents.s3.prefix"));
+        var s3 = Binder.get(hosted).bind("docukore.documents.s3", DocumentStorageProperties.S3.class).get();
+        assertTrue("fictional-access".equals(s3.accessKey()));
+        assertTrue("fictional-secret${docukore.documents.s3.region}".equals(s3.secretKey()));
+        assertNull(hosted.getProperty("docukore.documents.local.root"));
     }
 
     @Test

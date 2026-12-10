@@ -54,11 +54,12 @@ public class PatientController
     }
 
     @DeleteMapping("/{patientId}")
-    ResponseEntity<Void> delete(@PathVariable UUID patientId,
-                               @RequestHeader(value = "X-Deletion-Confirmation", required = false) String confirmation)
+    ResponseEntity<?> delete(@PathVariable UUID patientId,
+                             @RequestHeader(value = "X-Deletion-Confirmation", required = false) String confirmation)
     {
-        deletion.deletePatient(patientId, confirmation);
-        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+        var pending = deletion.deletePatient(patientId, confirmation);
+        return pending == null ? ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build()
+            : ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(pending);
     }
 
     @GetMapping

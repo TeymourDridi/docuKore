@@ -152,8 +152,20 @@ public final class ApplicationEnvironment
         bind(properties, values, "SERVER_PORT", "server.port");
         bind(properties, values, "SERVER_ADDRESS", "server.address");
         bind(properties, values, "SPRING_SESSION_TIMEOUT", "spring.session.timeout");
+        bind(properties, values, "DOCUKORE_DOCUMENTS_SCRATCH_ROOT", "docukore.documents.scratch-root");
+        if (selected.equals("local"))
+        {
+            bind(properties, values, "DOCUKORE_DOCUMENTS_LOCAL_ROOT", "docukore.documents.local.root");
+        }
         if (selected.equals("hosted"))
         {
+            for (String suffix : Set.of("bucket", "region", "prefix", "endpoint"))
+            {
+                bind(properties, values, "DOCUKORE_DOCUMENTS_S3_" + suffix.toUpperCase(java.util.Locale.ROOT),
+                    "docukore.documents.s3." + suffix);
+            }
+            bind(properties, values, "DOCUKORE_DOCUMENTS_S3_access_key", "docukore.documents.s3.access-key");
+            bind(properties, values, "DOCUKORE_DOCUMENTS_S3_secret_key", "docukore.documents.s3.secret-key");
             bind(properties, values, "DOCUKORE_MAIL_PROVIDER", "docukore.mail.provider");
             for (String suffix : Set.of("client-id", "client-secret", "refresh-token", "sender", "timeout"))
             {

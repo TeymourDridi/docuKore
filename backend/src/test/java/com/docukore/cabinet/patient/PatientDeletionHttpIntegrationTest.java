@@ -147,7 +147,10 @@ class PatientDeletionHttpIntegrationTest extends SharedSpringBootTest
         {
             assertEquals(1, impact.get(key).asInt());
         }
-        assertEquals(5, impact.size());
+        assertEquals(0, impact.get("documents").asInt());
+        assertEquals(0, impact.get("documentBytes").asLong());
+        assertEquals(0, impact.get("incompleteUploads").asInt());
+        assertEquals(8, impact.size());
         assertFalse(impact.toString().contains("Fictional"));
         deleted(browser.delete(path(patient), token(impact), true));
         assertEquals(0, count(first, "patients", "id", patient));

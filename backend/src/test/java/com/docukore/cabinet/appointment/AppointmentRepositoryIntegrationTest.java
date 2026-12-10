@@ -90,6 +90,21 @@ class AppointmentRepositoryIntegrationTest extends SharedSpringBootTest
     }
 
     @Test
+    void pendingPatientErasureRejectsAppointmentAdmissionUntilCompleted()
+    {
+        UUID patient = patient();
+        UUID operation = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + table("patient_document_deletions")
+            + " (id, target_kind, patient_id, accepted_by, impact_fingerprint)"
+            + " VALUES (?, 'PATIENT', ?, ?, decode('00', 'hex'))", operation, patient, owner);
+        assertThrows(AppointmentRepository.Conflict.class,
+            () -> inTransaction(owner, () -> repository.lockPatient(patient)));
+        jdbc.update("UPDATE " + table("patient_document_deletions")
+            + " SET state = 'COMPLETED', completed_at = now() WHERE id = ?", operation);
+        assertFalse(inTransaction(owner, () -> repository.lockPatient(patient)));
+    }
+
+    @Test
     void repositoryRejectsMissingTrustedTenantAndMissingJoinedTenantTransaction()
     {
         assertMissingTenantContext(() ->

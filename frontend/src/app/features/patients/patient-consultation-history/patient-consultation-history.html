@@ -130,6 +130,17 @@
                 <p class="note note-unavailable">{{ i18n.text('consultationNoteUnavailable') }}</p>
               }
             }
+            <details>
+              <summary>{{ i18n.text('documentTitle') }}</summary>
+              @defer (on interaction) {
+                <app-patient-documents
+                  [patientId]="patientId()"
+                  [consultationId]="consultation.id"
+                />
+              } @placeholder {
+                <button type="button">{{ i18n.text('documentTitle') }}</button>
+              }
+            </details>
           </li>
         }
       </ol>

@@ -35,10 +35,11 @@ public class ConsultationController
     }
 
     @DeleteMapping("/{consultationId}")
-    ResponseEntity<Void> delete(@PathVariable UUID patientId, @PathVariable UUID consultationId)
+    ResponseEntity<?> delete(@PathVariable UUID patientId, @PathVariable UUID consultationId)
     {
-        deletion.deleteClinicalRecord(patientId, ClinicalRecord.CONSULTATION, consultationId);
-        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+        var pending = deletion.deleteClinicalRecord(patientId, ClinicalRecord.CONSULTATION, consultationId);
+        return pending == null ? ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build()
+            : ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(pending);
     }
 
     @PostMapping

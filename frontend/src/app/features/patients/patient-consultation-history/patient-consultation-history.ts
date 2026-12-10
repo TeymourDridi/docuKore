@@ -14,6 +14,7 @@ import { EMPTY, Observable, Subject, catchError, map, of, startWith, switchMap }
 import { LanguageService } from '../../../i18n/language.service';
 import { TranslationKey } from '../../../i18n/translations';
 import { ConsultationApi } from '../consultation-api';
+import { PatientDocuments } from '../patient-documents/patient-documents';
 import { WorkspaceTeamAccess } from '../../../layout/workspace-shell/workspace-team-access';
 import { PrescriptionEncounter, PrescriptionJob } from '../../prescriptions/prescription-job';
 import { Consultation, ConsultationPage } from '../consultation.model';
@@ -54,6 +55,7 @@ const countKeys: Record<Intl.LDMLPluralRule, TranslationKey> = {
     PatientConsultationEdit,
     RecordDeletionDialog,
     PrescriptionJob,
+    PatientDocuments,
   ],
   templateUrl: './patient-consultation-history.html',
   styleUrl: './patient-consultation-history.scss',

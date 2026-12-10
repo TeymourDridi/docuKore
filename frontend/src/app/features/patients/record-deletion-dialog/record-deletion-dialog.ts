@@ -18,13 +18,15 @@ import { Observable } from 'rxjs';
 import { LanguageService } from '../../../i18n/language.service';
 import { TranslationKey } from '../../../i18n/translations';
 import { PatientDeletionImpact } from '../patient.model';
+import { PatientDocumentApi } from '../patient-document-api';
+import { DocumentDeletionStatus, RecordDeletionResult } from '../patient-document.model';
 
 export interface RecordDeletion {
   readonly title: TranslationKey;
   readonly recordLabel: string;
   readonly trigger: HTMLElement;
   readonly preview?: () => Observable<PatientDeletionImpact>;
-  readonly delete: (confirmationToken: string | null) => Observable<void>;
+  readonly delete: (confirmationToken: string | null) => Observable<RecordDeletionResult>;
 }
 
 @Component({
@@ -38,6 +40,41 @@ export class RecordDeletionDialog implements OnInit {
   readonly deleted = output<void>();
   protected readonly i18n = inject(LanguageService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly documents = inject(PatientDocumentApi);
+  protected readonly operation = signal<DocumentDeletionStatus | null>(null);
+  protected readonly statusBusy = signal(false);
+  protected readonly statusError = signal(false);
+
+  protected checkStatus(retry = false): void {
+    const operation = this.operation();
+    if (!operation || this.statusBusy() || this.closed) return;
+    this.statusBusy.set(true);
+    this.statusError.set(false);
+    const request = retry
+      ? this.documents.retryDeletion(operation.patientId, operation.id)
+      : this.documents.deletionStatus(operation.patientId, operation.id);
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (status) => {
+        this.receiveDeletion(status);
+        this.statusBusy.set(false);
+      },
+      error: () => {
+        this.statusError.set(true);
+        this.statusBusy.set(false);
+      },
+      complete: () => this.statusBusy.set(false),
+    });
+  }
+
+  private receiveDeletion(result: RecordDeletionResult): void {
+    if (!result || result.state === 'COMPLETED') {
+      this.close();
+      this.deleted.emit();
+      return;
+    }
+    this.operation.set(result);
+    this.submitting.set(false);
+  }
   private readonly injector = inject(Injector);
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
   private readonly cancelButton = viewChild.required<ElementRef<HTMLButtonElement>>('cancelButton');
@@ -50,7 +87,9 @@ export class RecordDeletionDialog implements OnInit {
   protected readonly submitting = signal(false);
   protected readonly canConfirm = computed(
     () =>
-      !this.submitting() && (!this.request().preview || Boolean(this.impact()?.confirmationToken))
+      !this.submitting() &&
+      !this.operation() &&
+      (!this.request().preview || Boolean(this.impact()?.confirmationToken))
   );
   private readonly numberFormatter = computed(() => new Intl.NumberFormat(this.i18n.language()));
   private closed = false;
@@ -82,7 +121,7 @@ export class RecordDeletionDialog implements OnInit {
   }
 
   protected cancel(): void {
-    if (this.closed || this.submitting()) return;
+    if (this.closed || this.submitting() || this.operation()) return;
     const trigger = this.request().trigger;
     this.close();
     if (trigger.isConnected) trigger.focus();
@@ -133,10 +172,7 @@ export class RecordDeletionDialog implements OnInit {
       .delete(this.impact()?.confirmationToken ?? null)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: () => {
-          this.close();
-          this.deleted.emit();
-        },
+        next: (result) => this.receiveDeletion(result),
         complete: () => {
           if (!this.closed) this.submitting.set(false);
         },

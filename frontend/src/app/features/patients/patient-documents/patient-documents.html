@@ -1,0 +1,116 @@
+<section class="documents">
+  <header>
+    <h2>{{ i18n.text('documentTitle') }}</h2>
+    @if (writable()) {
+      <button
+        type="button"
+        (click)="uploading.set(!uploading())"
+        [attr.aria-expanded]="uploading()"
+      >
+        {{ i18n.text('documentAdd') }}
+      </button>
+    }
+  </header>
+  @if (!consultationId()) {
+    <label
+      >{{ i18n.text('documentScope') }}
+      <select [formControl]="scope">
+        <option value="all">{{ i18n.text('documentAll') }}</option>
+        <option value="general">{{ i18n.text('documentGeneral') }}</option>
+        <option value="consultation">{{ i18n.text('documentConsultation') }}</option>
+      </select>
+    </label>
+  }
+  <label
+    ><input type="checkbox" [formControl]="inactive" />
+    {{ i18n.text('documentInactiveHistory') }}</label
+  >
+  @if (uploading() && writable()) {
+    <app-patient-document-upload
+      [patientId]="patientId()"
+      [consultationId]="filters().consultation"
+      [canWrite]="writable()"
+      (changed)="refresh()"
+    />
+  }
+  @if (mutationError()) {
+    <p role="alert">{{ i18n.text('documentWriteError') }}</p>
+  }
+  @let result = state();
+  @if (result.status === 'loading') {
+    <p role="status">{{ i18n.text('documentLoading') }}</p>
+  }
+  @if (result.status === 'error') {
+    <p role="alert">{{ i18n.text('documentError') }}</p>
+    <button type="button" (click)="refresh()">{{ i18n.text('retry') }}</button>
+  }
+  @if (result.status === 'ready') {
+    <p>{{ i18n.text('documentCount') }} {{ result.result.totalElements }}</p>
+    @if (!result.result.items.length) {
+      <p>{{ i18n.text('documentEmpty') }}</p>
+    }
+    <ul>
+      @for (document of result.result.items; track document.id) {
+        <li>
+          <button #trigger type="button" class="filename" (click)="open(document, trigger)">
+            <bdi>{{ document.originalFilename }}</bdi>
+          </button>
+          <p>
+            {{ i18n.text(document.consultationId ? 'documentConsultation' : 'documentGeneral') }}
+            <bdi>{{ document.consultationId }}</bdi>
+          </p>
+          <p>
+            {{ date(document.uploadedAt) }} · {{ document.fileSizeBytes }}
+            {{ i18n.text('documentBytes') }} · {{ i18n.text(document.category) }}
+          </p>
+          <a [href]="download(document)">{{ i18n.text('documentDownload') }}</a>
+          @if (writable()) {
+            <label
+              >{{ i18n.text('documentCategory') }}
+              <select
+                [value]="document.category"
+                [disabled]="mutation()"
+                (change)="categoryChanged(document, $event)"
+              >
+                @for (category of categories; track category) {
+                  <option [value]="category">{{ i18n.text(category) }}</option>
+                }
+              </select>
+            </label>
+            <button
+              type="button"
+              [disabled]="mutation()"
+              (click)="patch(document, { active: !document.active })"
+            >
+              {{ i18n.text(document.active ? 'documentDeactivate' : 'documentReactivate') }}
+            </button>
+          }
+        </li>
+      }
+    </ul>
+    <nav [attr.aria-label]="i18n.text('documentTitle')">
+      <button
+        type="button"
+        [disabled]="result.result.page <= 0"
+        (click)="refresh(result.result.page - 1)"
+      >
+        {{ i18n.text('patientPreviousPage') }}
+      </button>
+      <span>{{ result.result.page + 1 }} / {{ result.result.totalPages }}</span>
+      <button
+        type="button"
+        [disabled]="result.result.page + 1 >= result.result.totalPages"
+        (click)="refresh(result.result.page + 1)"
+      >
+        {{ i18n.text('patientNextPage') }}
+      </button>
+    </nav>
+  }
+</section>
+@if (selected(); as selection) {
+  <app-patient-document-viewer
+    [document]="selection.document"
+    [trigger]="selection.trigger"
+    (closed)="selected.set(null)"
+  />
+}
