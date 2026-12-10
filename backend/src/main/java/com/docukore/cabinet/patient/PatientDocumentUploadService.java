@@ -212,7 +212,8 @@ class PatientDocumentUploadService
             {
                 var current = active(patient, attempt);
                 current.requireAvailable();
-                if (!Objects.equals(current.sha256(), staged.sha256()) || !Objects.equals(current.size(), staged.size()))
+                if (!Objects.equals(current.sha256(), staged.sha256())
+                    || !Objects.equals(current.size(), staged.size()))
                 {
                     throw new PatientDocumentFailure("DOCUMENT_REPLAY_CONFLICT", 409);
                 }

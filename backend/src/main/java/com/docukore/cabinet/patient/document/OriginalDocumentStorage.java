@@ -11,7 +11,12 @@ import java.util.function.Supplier;
  */
 public interface OriginalDocumentStorage
 {
-    /** Builds the physical namespace for this cabinet and immutable upload attempt; does not create artifacts. */
+    /**
+     * Builds the physical namespace for this cabinet and immutable upload attempt; does not create artifacts.
+     * @param cabinetId identifier of the cabinet that owns the document
+     * @param attemptId identifier of the immutable upload attempt
+     * @return candidate identifying the storage key, installation owner and writer instance for this attempt
+     */
     Candidate prepare(UUID cabinetId, UUID attemptId);
 
     StagedOriginal stage(InputStream input, Candidate candidate, Long expectedLength);
@@ -30,6 +35,9 @@ public interface OriginalDocumentStorage
     /**
      * Erases only the fenced candidate. Under the guard, establish that no writer or dispatched call can still write,
      * then record settlement before removing the evidence. Settlement alone is not an erasure receipt.
+     * @param candidate upload attempt to erase
+     * @param fence checks that erasure is authorized and returns the outstanding provider call, or null if none
+     * @param acknowledgeProviderCall callback that acknowledges settlement only when a provider call was dispatched
      */
     default void cleanAttempt(Candidate candidate, Supplier<ProviderCall> fence, Runnable acknowledgeProviderCall)
     {
@@ -42,32 +50,51 @@ public interface OriginalDocumentStorage
         });
     }
 
-    /** Calls recordSettlement under the verified guard, with the proved provider call or null if none was dispatched. */
+    /**
+     * Records settlement under the verified guard before erasing the candidate.
+     * @param candidate upload attempt to erase
+     * @param fence checks that erasure is authorized and returns the outstanding provider call, or null if none
+     * @param recordSettlement callback that receives the verified provider call, or null if none was dispatched
+     */
     default void eraseAfterSettlement(Candidate candidate, Supplier<ProviderCall> fence,
         Consumer<ProviderCall> recordSettlement)
     {
         throw ProtectedDocumentFiles.unavailable();
     }
 
-    /** Removes only scratch after rechecking publication under the guard; never destroys the original. */
+    /**
+     * Removes only scratch after rechecking publication under the guard; never destroys the original.
+     * @param candidate upload attempt whose scratch files may be removed
+     * @param verifyPublished callback that confirms publication or throws to prevent cleanup
+     */
     default void cleanScratch(Candidate candidate, Runnable verifyPublished)
     {
         throw ProtectedDocumentFiles.unavailable();
     }
 
-    /** Old callers lack a durable erasure fence. Fail closed rather than dispatching destructive cleanup. */
+    /**
+     * Old callers lack a durable erasure fence. Fail closed rather than dispatching destructive cleanup.
+     * @param candidate upload attempt identified by the legacy abort request
+     */
     default void abort(Candidate candidate)
     {
         throw ProtectedDocumentFiles.unavailable();
     }
 
-    /** An old settlement check cannot authorize fenced erasure. */
+    /**
+     * An old settlement check cannot authorize fenced erasure.
+     * @param candidate upload attempt identified by the legacy abort request
+     * @param verifyProviderSettled legacy callback that checks settlement but does not authorize erasure
+     */
     default void abort(Candidate candidate, Runnable verifyProviderSettled)
     {
         throw ProtectedDocumentFiles.unavailable();
     }
 
-    /** A receipt remains sufficient to locate readable bytes, never to authorize erasure. */
+    /**
+     * A receipt remains sufficient to locate readable bytes, never to authorize erasure.
+     * @param receipt read receipt identifying the original named in the deletion request
+     */
     default void delete(Receipt receipt)
     {
         throw ProtectedDocumentFiles.unavailable();

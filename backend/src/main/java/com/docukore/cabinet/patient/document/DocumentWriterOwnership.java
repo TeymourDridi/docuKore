@@ -105,7 +105,11 @@ public final class DocumentWriterOwnership
         return instanceId;
     }
 
-    /** Acquires only the stable guard. Admission or cleanup verification must precede any attempt artifacts. */
+    /**
+     * Acquires only the stable guard. Admission or cleanup verification must precede any attempt artifacts.
+     * @param candidate upload attempt owned by this installation
+     * @return the exclusive guard, which the caller must close
+     */
     public Guard acquire(OriginalDocumentStorage.Candidate candidate)
     {
         if (candidate == null || candidate.attemptId() == null || !ownerId.equals(candidate.ownerId())
@@ -157,7 +161,11 @@ public final class DocumentWriterOwnership
         }
     }
 
-    /** Only an exclusively created directory can receive a marker; never adopt an existing partial tree. */
+    /**
+     * Only an exclusively created directory can receive a marker; never adopt an existing partial tree.
+     * @param candidate upload attempt to identify in the new ownership marker
+     * @param guard exclusive guard held for that candidate
+     */
     void createAttempt(OriginalDocumentStorage.Candidate candidate, Guard guard)
     {
         Path directory = checkedDirectory(candidate, guard);
@@ -183,7 +191,11 @@ public final class DocumentWriterOwnership
         }
     }
 
-    /** Validates any existing attempt before provider mutation. Absence alone is never a writer/settlement proof. */
+    /**
+     * Validates any existing attempt before provider mutation. Absence alone is never a writer/settlement proof.
+     * @param candidate upload attempt whose ownership marker must match if present
+     * @param guard exclusive guard held for that candidate
+     */
     public void verifyAttempt(OriginalDocumentStorage.Candidate candidate, Guard guard)
     {
         Path directory = checkedDirectory(candidate, guard);

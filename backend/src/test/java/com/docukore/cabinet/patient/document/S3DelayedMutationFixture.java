@@ -243,12 +243,12 @@ public final class S3DelayedMutationFixture implements AutoCloseable
                 .contains("part-etag"));
             mutate(exchange, "COMPLETE", "<CompleteMultipartUploadResult><ETag>object-etag</ETag>"
                 + "</CompleteMultipartUploadResult>", () ->
-            {
-                assertTrue(session.compareAndSet(true, false));
-                byte[] bytes = part.getAndSet(null);
-                assertNotNull(bytes);
-                assertTrue(object.compareAndSet(null, bytes));
-            });
+                {
+                    assertTrue(session.compareAndSet(true, false));
+                    byte[] bytes = part.getAndSet(null);
+                    assertNotNull(bytes);
+                    assertTrue(object.compareAndSet(null, bytes));
+                });
         } else if ("GET".equals(method) && query.containsKey("uploadId"))
         {
             assertTrue(session.get());

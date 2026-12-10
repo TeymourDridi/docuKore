@@ -320,7 +320,9 @@ class S3OriginalDocumentStorageTest
             throw denied;
         })));
         assertTrue(Files.exists(payload));
-        storage.cleanScratch(candidate, () -> { });
+        storage.cleanScratch(candidate, () ->
+        {
+        });
         assertTrue(Files.notExists(payload));
         verify(client, never()).abortMultipartUpload(any(AbortMultipartUploadRequest.class));
         verify(client, never()).deleteObject(any(DeleteObjectRequest.class));
@@ -398,12 +400,16 @@ class S3OriginalDocumentStorageTest
         {
             payload = stage.path();
             var busy = assertThrows(DocumentStorageException.class, () -> restarted.cleanAttempt(candidate,
-                () -> org.junit.jupiter.api.Assertions.fail("Fence entered under another writer"), () -> { }));
+                () -> org.junit.jupiter.api.Assertions.fail("Fence entered under another writer"), () ->
+                {
+                }));
             assertEquals(DocumentStorageException.Code.WRITER_BUSY, busy.code());
             assertTrue(Files.exists(payload));
         }
         assertTrue(Files.exists(payload));
-        restarted.cleanAttempt(candidate, () -> null, () -> { });
+        restarted.cleanAttempt(candidate, () -> null, () ->
+        {
+        });
         assertTrue(Files.notExists(payload));
         assertEquals(List.of("unfinished", "staged-session"), aborted);
         assertEquals(List.of("old", "new", "marker"), deleted);
@@ -458,7 +464,9 @@ class S3OriginalDocumentStorageTest
             return software.amazon.awssdk.services.s3.model.DeleteObjectResponse.builder().build();
         });
         var failure = assertThrows(DocumentStorageException.class,
-            () -> storage.cleanAttempt(candidate, () -> null, () -> { }));
+            () -> storage.cleanAttempt(candidate, () -> null, () ->
+            {
+            }));
         assertEquals(DocumentStorageException.Code.UNAVAILABLE, failure.code());
         org.mockito.Mockito.verify(client).listMultipartUploads(org.mockito.ArgumentMatchers.argThat(
             (ListMultipartUploadsRequest request) -> "next-session".equals(request.uploadIdMarker())));
@@ -532,7 +540,9 @@ class S3OriginalDocumentStorageTest
                 : "versions-no-status".equals(listing) ? ListObjectVersionsResponse.builder().build() : noVersions,
             noVersions);
         when(client.headObject(any(HeadObjectRequest.class))).thenThrow(missingObject());
-        assertThrows(DocumentStorageException.class, () -> storage.cleanAttempt(candidate, () -> null, () -> { }));
+        assertThrows(DocumentStorageException.class, () -> storage.cleanAttempt(candidate, () -> null, () ->
+        {
+        }));
         verify(client, never()).abortMultipartUpload(any(AbortMultipartUploadRequest.class));
         verify(client, never()).deleteObject(any(DeleteObjectRequest.class));
     }
@@ -769,8 +779,12 @@ class S3OriginalDocumentStorageTest
             exists.set(false);
             return software.amazon.awssdk.services.s3.model.DeleteObjectResponse.builder().build();
         });
-        storage.cleanAttempt(candidate, () -> null, () -> { });
-        storage.cleanAttempt(candidate, () -> null, () -> { });
+        storage.cleanAttempt(candidate, () -> null, () ->
+        {
+        });
+        storage.cleanAttempt(candidate, () -> null, () ->
+        {
+        });
         assertFalse(exists.get());
         verify(client).deleteObject(org.mockito.ArgumentMatchers.argThat((DeleteObjectRequest request) ->
             candidate.key().equals(request.key()) && "null".equals(request.versionId())));

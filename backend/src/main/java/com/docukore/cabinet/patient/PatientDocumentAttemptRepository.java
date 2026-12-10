@@ -72,7 +72,13 @@ class PatientDocumentAttemptRepository
             + " AND provider_phase IN ('IDLE','COMPLETED')");
     }
 
-    /** The guard and exact provider acknowledgement also settle an UNCERTAIN writer after a failed request. */
+    /**
+     * Records settlement of a cancelled writer under its guard once no provider call is outstanding.
+     * This includes an UNCERTAIN writer whose exact provider call has since been acknowledged.
+     *
+     * @param id upload attempt identifier
+     * @return true if the attempt met the settlement conditions and its row was updated
+     */
     boolean settleCancelled(UUID id)
     {
         return update(id, "writer_state='SETTLED'", "cancelled AND NOT erased AND single_dispatch"
@@ -258,7 +264,13 @@ class PatientDocumentAttemptRepository
             r.getBoolean("scratch_clean"), r.getBoolean("erased"), r.getBoolean("single_dispatch"));
     }
 
-    /** A failed erase is retryable only when every writer in the accepted target is accounted for. */
+    /**
+     * Checks whether a writer could still modify a document targeted for deletion.
+     * A failed erase is retryable only when every writer in the target is accounted for.
+     *
+     * @param operation deletion operation identifying the patient or consultation to check
+     * @return true if a primary journal entry is missing or an unerased attempt cannot be confirmed settled
+     */
     boolean hasUnsettledWriter(PatientDocumentDeletionStatus operation)
     {
         UUID consultation = operation.consultationId();

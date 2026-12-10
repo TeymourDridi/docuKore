@@ -455,8 +455,9 @@ class PatientDocumentHttpIntegrationTest extends SharedSpringBootTest
             assertArrayEquals(bytes, Files.readAllBytes(storage.original(activeKey)));
             assertArrayEquals(bytes, Files.readAllBytes(storage.scratch(activeKey).resolve("payload.stage")));
             assertEquals("PENDING", json(browser.get(location), 200).get("state").asString());
-            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + table(first, "patient_document_upload_attempts")
-                + " WHERE id=? AND erased AND scratch_clean", Integer.class, erased.uploadId()));
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM "
+                + table(first, "patient_document_upload_attempts") + " WHERE id=? AND erased AND scratch_clean",
+                Integer.class, erased.uploadId()));
             assertEquals(3, count(patient, "patient_documents"));
             for (var target : targets)
             {
@@ -467,7 +468,8 @@ class PatientDocumentHttpIntegrationTest extends SharedSpringBootTest
             storage.crashAfterErase = erasedKey;
             published.close();
             error(upload.get(10, TimeUnit.SECONDS), 409, "DOCUMENT_DELETION_PENDING");
-            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + table(first, "patient_document_upload_attempts")
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM "
+                + table(first, "patient_document_upload_attempts")
                 + " WHERE id=? AND writer_state='UNCERTAIN' AND cancelled AND NOT erased", Integer.class,
                 active.uploadId()));
             json(browser.post(location + "/retry"), 200);

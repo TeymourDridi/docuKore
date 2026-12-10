@@ -130,7 +130,10 @@ class PatientDocumentAttemptCleanup
             {
                 case "UPLOADING", "FAILED" -> documents.discard(snapshot.documentId());
                 case "AVAILABLE" -> attempts.forget(snapshot.id()); // Only a replay can reach here.
-                case "DELETING" -> { } // Finalization consumes the receipts and their clinical records together.
+                case "DELETING" ->
+                    {
+                        // Finalization consumes the receipts and their clinical records together.
+                    }
                 default -> throw busy();
             }
         });
