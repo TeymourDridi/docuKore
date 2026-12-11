@@ -36,6 +36,18 @@ The migration explicitly removes broad default grants, restricts published sourc
 
 Initial focused verification on existing `docukore_test` observed a V18 upgrade preserving applied history and enforcing association/privilege checks (1 test passed). On 2026-12-07, three affected migration regressions also passed selectively: patient-creation upgrade, V6 original-input preservation, and denial of direct runtime document receipt mutation/deletion. The complete migration class was not rerun after correcting stale expectations; the initial integrated command was red, and an intermediate retry was blocked by existing PostgreSQL recovery mode without infrastructure changes. See [Task 9.10.1 report](task-9-10-1-completion-report.md) for exact evidence and limitations; none of these results is a blanket suite or deployment claim.
 
+## Patient Document recovery — tenant V22 (2026-12-11)
+
+`V22__bound_document_settlement_recovery.sql` adds a per-attempt recovery step and rebuilds the due-work index with the storage provider as well as the scratch owner. Existing V21 attempts start at `UNTRIED`: their phase, multipart evidence, timestamps, existing receipts and clinical records are not rewritten. V22 does not mark any historical request as never sent. Older non-single-dispatch attempts still cannot qualify for guarded erasure.
+
+The runtime can update the new step, but cannot supply it on insert. The two-argument `patient_document_deletions_due(uuid,text)` replaces the one-argument function. It runs with invoker privileges, has no public execute grant and does not confer erasure authority. Unfinished guarded work on another provider still blocks finalization. No platform migration is required.
+
+**If `DOCUMENT_RECOVERY_REVIEW_REQUIRED` appears:** HOSTED could not prove the outcome of one particular S3 write. The automatic checks stop after the one-minute, 15-minute and next-day 02:00 UTC checks; none resends the upload. Preserve the journal and original scratch volume, and investigate the exact multipart call in the authorized storage account. Deleting a visible object does not prove that the call settled. Do not clear the row, create an erasure receipt, or force a pending clinical deletion to complete.
+
+**Rollout:** Drain document writers and stop old backends/workers **on every installation sharing the database** before applying V22 through the normal tenant migration path. The old binaries use the removed function and do not honor the new retry schedule. Budget a maintenance window for the tenant table lock, constraint validation and index rebuild on large journals. Preserve the original scratch volumes; restart only V22-capable backends after the affected tenants are ready. The local implementation report (`docs/task-9-10-1-completion-report.md`, “Operator handling of unresolved S3 writes”) contains the detailed investigation checklist.
+
+**Verification:** Six focused PostgreSQL migration cases passed on the existing `docukore_test`, including a fresh tenant and a V21→V22 upgrade with an outstanding S3 part and an already-erased filesystem attempt. The test checked preserved evidence, grants and the refusal to finalize without all receipts. These are test-database results, not a production migration or live erasure certification.
+
 The remainder of this document is the historical audit snapshot described above.
 
 ## Findings at a glance

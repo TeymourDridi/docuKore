@@ -136,6 +136,24 @@ public final class ApplicationEnvironment
             }
         }
         Map<String, Object> properties = new LinkedHashMap<>();
+        String fictional = argument(args, "docukore.diagnostics.fictional-data");
+        if (fictional != null)
+        {
+            if (!"local".equals(selected) || !"true".equals(fictional))
+            {
+                throw EnvFile.failure("Fictional-data HTTP diagnostics require a local development launch.");
+            }
+            properties.put("docukore.diagnostics.fictional-data", "true");
+        }
+        String diagnosticDirectory = values.get("DOCUKORE_DIAGNOSTICS_DIRECTORY");
+        if (diagnosticDirectory != null && !diagnosticDirectory.isBlank())
+        {
+            if (!Path.of(diagnosticDirectory).isAbsolute())
+            {
+                throw EnvFile.failure("DOCUKORE_DIAGNOSTICS_DIRECTORY must be an absolute path.");
+            }
+            bind(properties, values, "DOCUKORE_DIAGNOSTICS_DIRECTORY", "docukore.diagnostics.directory");
+        }
         bind(properties, values, "DB_URL", "spring.datasource.url");
         bind(properties, values, "DB_USERNAME", "spring.datasource.username");
         bind(properties, values, "DB_PASSWORD", "spring.datasource.password");

@@ -325,6 +325,54 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
+    void boundedRecoveryUpgradePreservesOutstandingCallsAndDoesNotGrantErasure()
+    {
+        String schema = tenant("21");
+        String attempts = schema + ".patient_document_upload_attempts";
+        UUID patient = patient(schema, "DOC-REVIEW");
+        UUID document = document(schema, patient, null, "DELETING");
+        UUID volume = UUID.randomUUID();
+        UUID local = attempt(schema, document, "FILESYSTEM", document, volume);
+        UUID remote = attempt(schema, document, "S3", UUID.randomUUID(), volume);
+        markErased(schema, local);
+        jdbc.update("UPDATE " + attempts + " SET writer_state='UNCERTAIN',provider_phase='TRANSFERRING',"
+            + "part_number=2,multipart_upload_id='fictional-session',cancelled=true WHERE id=?", remote);
+        UUID operation = deletion(schema, patient, null, UUID.randomUUID());
+        var previousHistory = history(schema);
+        var before = jdbc.queryForMap("SELECT * FROM " + attempts + " WHERE id=?", remote);
+
+        assertEquals(1, tenantFlyway(schema, "22").migrate().migrationsExecuted);
+        assertEquals(previousHistory, history(schema).subList(0, previousHistory.size()));
+        var current = jdbc.queryForMap("SELECT * FROM " + attempts + " WHERE id=?", remote);
+        before.forEach((key, value) -> assertEquals(value, current.get(key), key));
+        assertEquals("UNTRIED", current.get("settlement_recovery"));
+        assertTrue(jdbc.queryForObject("SELECT erased FROM " + attempts + " WHERE id=?", Boolean.class, local));
+        assertDatabaseError("23514", "patient_document_settlement_recovery_check", () -> jdbc.update(
+            "UPDATE " + attempts + " SET settlement_recovery='NEEDS_MANUAL_REVIEW' WHERE id=?", local));
+        String function = schema + ".patient_document_deletions_due(uuid,text)";
+        assertTrue(jdbc.queryForObject("SELECT has_function_privilege('docukore_app',?,'EXECUTE')",
+            Boolean.class, function));
+        assertFalse(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p,"
+            + " LATERAL pg_catalog.aclexplode(p.proacl) acl WHERE p.oid=?::regprocedure AND acl.grantee=0"
+            + " AND acl.privilege_type='EXECUTE')", Boolean.class, function));
+        assertTrue(jdbc.queryForObject("SELECT has_column_privilege('docukore_app',?,'settlement_recovery','UPDATE')",
+            Boolean.class, attempts));
+        assertFalse(jdbc.queryForObject("SELECT has_column_privilege('docukore_app',?,'settlement_recovery','INSERT')",
+            Boolean.class, attempts));
+        String due = "SELECT EXISTS (SELECT 1 FROM " + schema + ".patient_document_deletions_due(?,?)"
+            + " WHERE operation_id=?)";
+        assertFalse(jdbc.queryForObject(due, Boolean.class, volume, "FILESYSTEM", operation));
+        assertTrue(jdbc.queryForObject(due, Boolean.class, volume, "S3", operation));
+        jdbc.update("UPDATE " + attempts + " SET settlement_recovery='NEEDS_MANUAL_REVIEW',recover_after=now()"
+            + " WHERE id=?", remote);
+        assertFalse(jdbc.queryForObject(due, Boolean.class, volume, "S3", operation));
+        assertFalse(guard(schema, "patient_document_erasure_ready", document));
+        assertFalse(guard(schema, "patient_document_remove_targets", operation, CABINET));
+        assertEquals(2, rowCount(schema, "patient_document_upload_attempts"));
+        assertEquals(0, rowCount(schema, "audit_logs"));
+    }
+
+    @Test
     void guardedRemovalRequiresEveryReceiptAndRollsBackWithItsAudit() throws Exception
     {
         String schema = tenant("21");
@@ -587,13 +635,13 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void freshSchemasHaveTwentyEightTablesAndIndependentTwentyOneVersionHistories()
+    void freshSchemasHaveTwentyEightTablesAndIndependentTwentyTwoVersionHistories()
     {
         String first = tenant("latest");
         String second = tenant("latest");
         assertEquals(List.of(
             "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19",
-            "20", "21"),
+            "20", "21", "22"),
             history(first));
         assertEquals(history(first), history(second));
         assertEquals(28, jdbc.queryForObject(

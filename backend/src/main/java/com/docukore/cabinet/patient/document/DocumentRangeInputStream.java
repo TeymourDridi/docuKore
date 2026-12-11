@@ -3,17 +3,28 @@ package com.docukore.cabinet.patient.document;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.function.BiFunction;
 
 /** Bounded range body with sanitized late read failures and owned underlying transport. */
 final class DocumentRangeInputStream extends FilterInputStream
 {
     /** Remaining bytes in the authorized range. */
     private long remaining;
+    /** The adapter owns the diagnostic boundary; file and multipart streams need only a safe exception. */
+    private final BiFunction<String, Exception, DocumentStorageException> failure;
 
     DocumentRangeInputStream(InputStream input, long length)
     {
+        this(input, length, (phase, original) ->
+            new DocumentStorageException(DocumentStorageException.Code.UNAVAILABLE, original));
+    }
+
+    DocumentRangeInputStream(InputStream input, long length,
+        BiFunction<String, Exception, DocumentStorageException> failure)
+    {
         super(input);
         remaining = length;
+        this.failure = failure;
     }
 
     @Override
@@ -35,19 +46,20 @@ final class DocumentRangeInputStream extends FilterInputStream
         {
             return -1;
         }
+        int count;
         try
         {
-            int count = in.read(bytes, offset, (int) Math.min(length, remaining));
-            if (count == -1)
-            {
-                throw ProtectedDocumentFiles.unavailable();
-            }
-            remaining -= count;
-            return count;
-        } catch (IOException exception)
+            count = in.read(bytes, offset, (int) Math.min(length, remaining));
+        } catch (IOException | RuntimeException original)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw failure.apply("READ_BODY", original);
         }
+        if (count == -1)
+        {
+            throw failure.apply("READ_BODY", ProtectedDocumentFiles.unavailable());
+        }
+        remaining -= count;
+        return count;
     }
 
     @Override
@@ -68,6 +80,28 @@ final class DocumentRangeInputStream extends FilterInputStream
     }
 
     @Override
+    public int available()
+    {
+        if (remaining == 0)
+        {
+            return 0;
+        }
+        try
+        {
+            return (int) Math.min(remaining, in.available());
+        } catch (IOException | RuntimeException original)
+        {
+            throw failure.apply("AVAILABLE_BODY", original);
+        }
+    }
+
+    @Override
+    public void mark(int readLimit)
+    {
+        // This range never supports mark/reset; do not call an untrusted transport method.
+    }
+
+    @Override
     public boolean markSupported()
     {
         return false;
@@ -85,9 +119,9 @@ final class DocumentRangeInputStream extends FilterInputStream
         try
         {
             in.close();
-        } catch (IOException exception)
+        } catch (IOException | RuntimeException original)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw failure.apply("CLOSE_BODY", original);
         }
     }
 }

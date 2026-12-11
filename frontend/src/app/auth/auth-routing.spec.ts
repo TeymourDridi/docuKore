@@ -47,6 +47,51 @@ describe('Account routing and session expiry', () => {
     await Promise.resolve();
   }
 
+  it('reports only server-provided debug details and IDs, without replacing the HTTP error', () => {
+    const report = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const requestId = '92028670-c1c7-4ba1-9869-a8af013f03db';
+    const stackTrace = 'Fictional persistence failure\n  at FictionalRepository.save';
+    const payload = {
+      code: 'WRITE_FAILED',
+      message: 'Write failed',
+      correlationId: requestId,
+      diagnostics: { exceptionType: 'java.sql.SQLException', message: 'Fictional write conflict', stackTrace,
+        ignored: 'not a diagnostic field' },
+    };
+    const failed = vi.fn();
+    try {
+      TestBed.inject(HttpClient).get('/api/example').subscribe({ error: failed });
+      http.expectOne('/api/example').flush(payload, {
+        status: 500,
+        statusText: 'Server Error',
+        headers: { 'X-Request-ID': requestId },
+      });
+      expect(failed.mock.calls[0][0].error).toBe(payload);
+      expect(report.mock.calls).toEqual([
+        ['HTTP request failed', { requestId, correlationId: requestId, status: 500, code: 'WRITE_FAILED',
+          diagnostics: { exceptionType: 'java.sql.SQLException', message: 'Fictional write conflict', stackTrace } }],
+      ]);
+      report.mockClear();
+      TestBed.inject(HttpClient).get('/api/example').subscribe({ error: failed });
+      http.expectOne('/api/example').flush({ requestId, diagnostics: { message: 'Fictional cleanup failed' } }, {
+        status: 503, statusText: 'Unavailable',
+      });
+      expect(report.mock.calls).toEqual([
+        ['HTTP request failed', { requestId, correlationId: requestId, status: 503, code: null,
+          diagnostics: { message: 'Fictional cleanup failed' } }],
+      ]);
+      report.mockClear();
+      TestBed.inject(HttpClient).get('/api/example').subscribe({ error: failed });
+      http.expectOne('/api/example').flush({ code: 'DENIED', requestId, correlationId: requestId }, {
+        status: 404,
+        statusText: 'Not Found',
+      });
+      expect(report).not.toHaveBeenCalled();
+    } finally {
+      report.mockRestore();
+    }
+  });
+
   it('redirects first-run login to setup and authenticated setup to the shell', async () => {
     const login = router.navigateByUrl('/login');
     await respond(null, true);

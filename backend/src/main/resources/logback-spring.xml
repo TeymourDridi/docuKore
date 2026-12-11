@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+    <condition class="ch.qos.logback.core.boolex.IsPropertyDefinedCondition"><key>LOG_FILE</key></condition>
+    <if>
+        <then>
+            <include resource="org/springframework/boot/logging/logback/file-appender.xml"/>
+            <root level="INFO"><appender-ref ref="CONSOLE"/><appender-ref ref="FILE"/></root>
+        </then>
+        <else><root level="INFO"><appender-ref ref="CONSOLE"/></root></else>
+    </if>
+
+    <property name="defaultDiagnosticDir" value="logs/diagnostics"/>
+    <springProfile name="hosted">
+        <property name="defaultDiagnosticDir" value="${ProgramData:-/var/log}/docukore/diagnostics"/>
+    </springProfile>
+    <springProperty name="diagnosticDir" source="docukore.diagnostics.directory"/>
+    <property name="detailPattern" value="%d{ISO8601} %-5level %logger requestId=%X{requestId:-none} %msg%n%ex{full}"/>
+    <appender name="DIAGNOSTIC_FILE" class="com.docukore.infrastructure.diagnostics.DiagnosticFileAppender">
+        <file>${diagnosticDir:-${defaultDiagnosticDir}}/diagnostics.log</file>
+        <encoder class="com.docukore.infrastructure.diagnostics.DiagnosticEncoder">
+            <charset>UTF-8</charset><pattern>${detailPattern}</pattern>
+        </encoder>
+    </appender>
+    <appender name="DIAGNOSTIC_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="com.docukore.infrastructure.diagnostics.DiagnosticEncoder">
+            <charset>UTF-8</charset><pattern>${detailPattern}</pattern>
+        </encoder>
+    </appender>
+    <!-- Backend stdout is a restricted diagnostic destination; the ordinary application file is not. -->
+    <logger name="com.docukore.diagnostics.internal" level="DEBUG" additivity="false">
+        <appender-ref ref="DIAGNOSTIC_FILE"/><appender-ref ref="DIAGNOSTIC_CONSOLE"/>
+    </logger>
+
+    <!-- Hibernate can independently print unclassified rejected rows (including credential/document columns).
+         Keep the existing fictional-only raw ORM probe separate from the classified feature events above. -->
+    <property name="fictional" value="false"/>
+    <springProfile name="test &amp; !hosted"><property name="fictional" value="true"/></springProfile>
+    <springProfile name="local &amp; !test &amp; !hosted">
+        <springProperty name="fictional" source="docukore.diagnostics.fictional-data" defaultValue="false"/>
+    </springProfile>
+    <condition class="ch.qos.logback.core.boolex.PropertyEqualityCondition"><key>fictional</key><value>true</value></condition>
+    <if>
+        <then>
+            <logger name="org.hibernate.orm.jdbc.error" additivity="false">
+                <appender-ref ref="DIAGNOSTIC_FILE"/><appender-ref ref="DIAGNOSTIC_CONSOLE"/>
+            </logger>
+        </then>
+        <else>
+            <appender name="JDBC_NOTICE" class="ch.qos.logback.core.ConsoleAppender">
+                <encoder><pattern>%d{ISO8601} %level requestId=%X{requestId:-none} event=HIBERNATE_JDBC_NOTICE%n%nopex</pattern></encoder>
+            </appender>
+            <logger name="org.hibernate.orm.jdbc.error" additivity="false"><appender-ref ref="JDBC_NOTICE"/></logger>
+        </else>
+    </if>
+</configuration>

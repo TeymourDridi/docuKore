@@ -1,5 +1,6 @@
 package com.docukore.cabinet.patient;
 
+import com.docukore.cabinet.patient.document.OriginalDocumentStorage.Provider;
 import com.docukore.tenant.TenantContext;
 import org.springframework.stereotype.Repository;
 
@@ -28,7 +29,7 @@ class PatientDocumentDeletionRepository
         {
             try (var s = c.prepareStatement("SELECT id FROM " + db.schema() + ".patient_document_deletions"
                 + " WHERE patient_id=? AND state<>'COMPLETED' AND (target_kind='PATIENT'"
-                + " OR consultation_id=?) ORDER BY target_kind DESC LIMIT 1"))
+                + " OR consultation_id=?) ORDER BY target_kind DESC LIMIT 1", patient, consultation))
             {
                 s.setObject(1, patient);
                 s.setObject(2, consultation);
@@ -45,7 +46,8 @@ class PatientDocumentDeletionRepository
         return db.execute(c ->
         {
             try (var s = c.prepareStatement("SELECT count(*) FROM " + db.schema()
-                + ".patient_documents WHERE patient_id=?" + (consultation == null ? "" : " AND consultation_id=?")))
+                + ".patient_documents WHERE patient_id=?" + (consultation == null ? "" : " AND consultation_id=?"),
+                patient, consultation))
             {
                 s.setObject(1, patient);
                 if (consultation != null)
@@ -68,7 +70,7 @@ class PatientDocumentDeletionRepository
         {
             try (var s = c.prepareStatement("INSERT INTO " + db.schema() + ".patient_document_deletions"
                 + " (id,target_kind,patient_id,consultation_id,accepted_by,accepted_role,impact_fingerprint)"
-                + " VALUES (?,?,?,?,?,?,?)"))
+                + " VALUES (?,?,?,?,?,?,?)", id, patient, consultation, actor))
             {
                 Object[] values = {id, consultation == null ? "PATIENT" : "CONSULTATION", patient, consultation,
                     actor, role, fingerprint};
@@ -78,7 +80,7 @@ class PatientDocumentDeletionRepository
                 }
                 s.executeUpdate();
             }
-            try (var s = c.prepareStatement("SELECT " + db.schema() + ".patient_document_mark_deleting(?)"))
+            try (var s = c.prepareStatement("SELECT " + db.schema() + ".patient_document_mark_deleting(?)", id))
             {
                 s.setObject(1, id);
                 s.execute();
@@ -94,7 +96,7 @@ class PatientDocumentDeletionRepository
         return db.execute(c ->
         {
             try (var s = c.prepareStatement("SELECT target_kind,consultation_id,state,failure_category FROM "
-                + db.schema() + ".patient_document_deletions WHERE id=? AND patient_id=?"))
+                + db.schema() + ".patient_document_deletions WHERE id=? AND patient_id=?", id, patient))
             {
                 s.setObject(1, id);
                 s.setObject(2, patient);
@@ -113,7 +115,7 @@ class PatientDocumentDeletionRepository
         });
     }
 
-    UUID claim(UUID operation)
+    UUID claim(UUID operation, UUID owner, Provider provider)
     {
         UUID claim = UUID.randomUUID();
         return db.execute(c ->
@@ -121,10 +123,13 @@ class PatientDocumentDeletionRepository
             try (var s = c.prepareStatement("UPDATE " + db.schema() + ".patient_document_deletions"
                 + " SET state='CLEANING',claim_id=?,claimed_until=now()+interval '2 minutes',failure_category=NULL"
                 + " WHERE id=? AND state<>'COMPLETED' AND (claim_id IS NULL OR claimed_until<now())"
-                + " AND (retry_at IS NULL OR retry_at<=now())"))
+                + " AND (retry_at IS NULL OR retry_at<=now()) AND id IN (SELECT operation_id FROM "
+                + db.schema() + ".patient_document_deletions_due(?,?))", operation, owner))
             {
                 s.setObject(1, claim);
                 s.setObject(2, operation);
+                s.setObject(3, owner);
+                s.setString(4, provider.name());
                 return s.executeUpdate() == 1 ? claim : null;
             }
         });
@@ -135,7 +140,7 @@ class PatientDocumentDeletionRepository
         return db.execute(c ->
         {
             try (var s = c.prepareStatement("SELECT id FROM " + db.schema() + ".patient_document_deletions"
-                + " WHERE id=? AND claim_id=? AND state='CLEANING' FOR UPDATE"))
+                + " WHERE id=? AND claim_id=? AND state='CLEANING' FOR UPDATE", operation))
             {
                 s.setObject(1, operation);
                 s.setObject(2, claim);
@@ -158,7 +163,7 @@ class PatientDocumentDeletionRepository
                 + schema + ".patient_documents d WHERE d.patient_id=x.patient_id"
                 + " AND (x.target_kind='PATIENT' OR d.consultation_id=x.consultation_id)"
                 + " AND (d.storage_state<>'DELETING' OR NOT " + schema + ".patient_document_erasure_ready(d.id))))";
-            try (var s = c.prepareStatement(sql))
+            try (var s = c.prepareStatement(sql, operation.id(), operation.patientId(), operation.consultationId()))
             {
                 s.setObject(1, operation.id());
                 s.setObject(2, operation.patientId());
@@ -176,7 +181,8 @@ class PatientDocumentDeletionRepository
     {
         db.execute(c ->
         {
-            try (var s = c.prepareStatement("SELECT " + db.schema() + ".patient_document_remove_targets(?,?)"))
+            try (var s = c.prepareStatement("SELECT " + db.schema() + ".patient_document_remove_targets(?,?)",
+                operation.id(), operation.patientId()))
             {
                 s.setObject(1, operation.id());
                 s.setObject(2, TenantContext.requireCabinetId());
@@ -197,7 +203,8 @@ class PatientDocumentDeletionRepository
     {
         db.execute(c ->
         {
-            try (var s = c.prepareStatement("SELECT " + db.schema() + ".patient_document_remove(?,?)"))
+            try (var s = c.prepareStatement("SELECT " + db.schema() + ".patient_document_remove(?,?)",
+                document, operation))
             {
                 s.setObject(1, document);
                 s.setObject(2, operation);
@@ -220,7 +227,7 @@ class PatientDocumentDeletionRepository
         {
             try (var s = c.prepareStatement("UPDATE " + db.schema() + ".patient_document_deletions"
                 + " SET state='PENDING',claim_id=NULL,claimed_until=NULL,failure_category=NULL,"
-                + "retry_at=now()+interval '30 seconds' WHERE id=? AND claim_id=? AND state='CLEANING'"))
+                + "retry_at=now()+interval '30 seconds' WHERE id=? AND claim_id=? AND state='CLEANING'", operation))
             {
                 s.setObject(1, operation);
                 s.setObject(2, claim);
@@ -229,31 +236,30 @@ class PatientDocumentDeletionRepository
         });
     }
 
-    void failed(UUID operation, UUID claim)
+    boolean failed(UUID operation, UUID claim)
     {
-        updateState(operation, claim, false);
+        return updateState(operation, claim, false);
     }
 
-    void complete(UUID operation, UUID claim)
+    boolean complete(UUID operation, UUID claim)
     {
-        updateState(operation, claim, true);
+        return updateState(operation, claim, true);
     }
 
-    private void updateState(UUID operation, UUID claim, boolean completed)
+    private boolean updateState(UUID operation, UUID claim, boolean completed)
     {
-        db.execute(c ->
+        return db.execute(c ->
         {
             String set = completed
                 ? "state='COMPLETED',completed_at=now(),failure_category=NULL,retry_at=NULL"
                 : "state='FAILED',failure_category='CLEANUP_UNAVAILABLE',retry_at=now()+interval '30 seconds'";
             try (var s = c.prepareStatement("UPDATE " + db.schema() + ".patient_document_deletions SET " + set
-                + ",claim_id=NULL,claimed_until=NULL WHERE id=? AND claim_id=? AND state='CLEANING'"))
+                + ",claim_id=NULL,claimed_until=NULL WHERE id=? AND claim_id=? AND state='CLEANING'", operation))
             {
                 s.setObject(1, operation);
                 s.setObject(2, claim);
-                s.executeUpdate();
+                return s.executeUpdate() == 1;
             }
-            return null;
         });
     }
 
@@ -264,7 +270,7 @@ class PatientDocumentDeletionRepository
             try (var s = c.prepareStatement("UPDATE " + db.schema() + ".patient_document_deletions"
                 + " SET state='COMPLETED',completed_at=now(),claim_id=NULL,claimed_until=NULL,"
                 + "failure_category=NULL,retry_at=NULL WHERE patient_id=? AND target_kind='CONSULTATION'"
-                + " AND state<>'COMPLETED'"))
+                + " AND state<>'COMPLETED'", patient))
             {
                 s.setObject(1, patient);
                 s.executeUpdate();
@@ -278,7 +284,7 @@ class PatientDocumentDeletionRepository
         db.execute(c ->
         {
             try (var s = c.prepareStatement("UPDATE " + db.schema() + ".patient_document_deletions"
-                + " SET retry_at=NULL WHERE id=? AND claim_id IS NULL AND state IN ('PENDING','FAILED')"))
+                + " SET retry_at=NULL WHERE id=? AND claim_id IS NULL AND state IN ('PENDING','FAILED')", operation))
             {
                 s.setObject(1, operation);
                 s.executeUpdate();
@@ -287,15 +293,16 @@ class PatientDocumentDeletionRepository
         });
     }
 
-    List<PatientDocumentDeletionStatus> due(UUID owner)
+    List<PatientDocumentDeletionStatus> due(UUID owner, Provider provider)
     {
         return db.execute(c ->
         {
-            String sql = "SELECT operation_id,patient_id FROM " + db.schema() + ".patient_document_deletions_due(?)";
+            String sql = "SELECT operation_id,patient_id FROM " + db.schema() + ".patient_document_deletions_due(?,?)";
             List<PatientDocumentDeletionStatus> result = new ArrayList<>();
-            try (var s = c.prepareStatement(sql))
+            try (var s = c.prepareStatement(sql, owner))
             {
                 s.setObject(1, owner);
+                s.setString(2, provider.name());
                 try (var r = s.executeQuery())
                 {
                     while (r.next())
@@ -315,7 +322,7 @@ class PatientDocumentDeletionRepository
             try (var s = c.prepareStatement("INSERT INTO " + db.schema() + ".audit_logs"
                 + " (id,cabinet_id,entity_type,entity_id,operation,user_id,user_role,timestamp)"
                 + " SELECT ?,?, ?,?, ?,accepted_by,accepted_role,now() FROM " + db.schema()
-                + ".patient_document_deletions WHERE id=?"))
+                + ".patient_document_deletions WHERE id=?", entity, operation))
             {
                 s.setObject(1, UUID.randomUUID());
                 s.setObject(2, com.docukore.tenant.TenantContext.requireCabinetId());

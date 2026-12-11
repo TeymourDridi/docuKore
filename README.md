@@ -83,10 +83,10 @@ No `-Bootstrap` is required. Direct Maven from `backend` discovers the root file
 
 Shared IntelliJ configurations **Docukore Local** and **Docukore Hosted** in `.run/` select the profile and file, not credentials. They use the same application main. LOCAL binds to loopback by default. Health: `http://localhost:8080/actuator/health`.
 
-HOSTED configuration uses optional nonblank `DOCUKORE_HOSTED_<base key>` overrides in the same file. Host-side HOSTED launches use host-reachable URLs. The backend container selects `--docukore.env.context=compose` and four URL-only `DOCUKORE_COMPOSE_<base key>` settings using service hostname `postgres`, while inheriting the same credentials. For an actual hosted deployment (not this project's no-new-containers verification workflow):
+HOSTED configuration uses optional nonblank `DOCUKORE_HOSTED_<base key>` overrides in the same file. Host-side HOSTED launches use host-reachable URLs. The backend container selects `--docukore.env.context=compose` and four URL-only `DOCUKORE_COMPOSE_<base key>` settings using service hostname `postgres`, while inheriting the same credentials. Before an installed Linux deployment, configure the private B2 bucket and an explicit `DOCUKORE_DOCUMENTS_SCRATCH_ROOT` outside the application. Use the Linux override to mount that directory read-write across container replacements; see [Compose and packaged deployment](docs/environment-configuration.md#6-compose-and-packaged-deployment) for ownership and permissions. For an actual Linux hosted deployment only (not this project's no-new-containers verification workflow):
 
-```powershell
-docker compose --env-file .env -f infrastructure/docker/docker-compose.yml up -d --build
+```sh
+docker compose --env-file .env -f infrastructure/docker/docker-compose.yml -f infrastructure/docker/docker-compose.linux-hosted.yml up -d --build
 ```
 
 Compose mounts the same `.env` read-only in both services. The PostgreSQL entrypoint adapter reads bootstrap credentials literally (including quotes, `$`, `#` and backslashes), applies nonblank HOSTED overrides, and delegates to the official image entrypoint with maintenance database `postgres`. Only a fresh volume receives that initial administrator; existing volume `docukore-postgres-data` remains authoritative and passwords are never rotated. Backend waits for PostgreSQL health before its Java initialization. Do not render configuration containing secrets.
@@ -164,6 +164,29 @@ Test settings live in the same root `.env`. Ordinary startup never creates or re
 ```
 
 The test launcher sends only the five `DOCUKORE_TEST_*` aliases to Maven; administrator/mail/application credentials are excluded. Missing/blank/placeholder keys, malformed syntax, duplicate keys and non-test targets fail before the child starts. The runner uses `docukore_test_runner`; runtime uses `docukore_app`. No Testcontainers or new containers. Defaults select the full suite; use focused selectors for incremental changes. Output is redacted and saved under `backend/target/`. `-Bootstrap` is deprecated; it performs no test database initialization.
+
+### Failure diagnostics and HTTP correlation
+
+In LOCAL, test and HOSTED, backend stdout and the owner-only `diagnostics.log` receive the same classified
+application diagnostic events. **Restrict access to stdout, container logs and any retained copies as strictly as to
+the file**: both may contain clinical data, SQL and original exception traces. The ordinary application log is not
+a third diagnostic destination. Patient Document events retain the operation, bounded provider/driver evidence and
+original code locations without logging filenames, bytes, storage paths, provider handles or raw provider messages.
+
+Set `DOCUKORE_DIAGNOSTICS_DIRECTORY` to a dedicated, absolute directory owned by the service account in the
+installation `.env` (Spring property `docukore.diagnostics.directory` in tests). LOCAL/test default to
+`logs/diagnostics`; HOSTED defaults to `/var/log/docukore/diagnostics` or `%ProgramData%\Docukore\diagnostics` on
+Windows. Pre-provision a writable directory for a native service. The supplied Compose layout persists the Linux
+default in a dedicated volume outside the replaceable `/app` directory. An override in Compose needs a matching
+persistent mount. The appender restricts the directory and file to the service identity and appends, not truncates.
+
+Correlate an API failure using `X-Request-ID`: the JSON `requestId` and `correlationId` are the same server-generated
+UUID. HOSTED returns the public error contract, not the backend trace. In a dedicated **fictional-data-only** LOCAL
+launch, the Java argument `--docukore.diagnostics.fictional-data=true` enables a `diagnostics` object on failures
+with an original exception: exception type, stack trace, and a message when safe for that operation. Tests must
+opt in explicitly as well. The Angular interceptor prints those fields, the status, public code and identifiers;
+it does not print the request or the whole response. The option is not
+a PowerShell launcher switch and is rejected at HOSTED startup. Business audit history is unchanged.
 
 ### Hosted verification email
 

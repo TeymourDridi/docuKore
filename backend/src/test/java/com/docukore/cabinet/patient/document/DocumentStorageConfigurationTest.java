@@ -12,21 +12,32 @@ import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
+import software.amazon.awssdk.services.s3.S3Client;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
-/** Keeps HOSTED fail-closed while preserving unrelated application startup. */
+/** Verifies deployment-selected document storage and fail-closed HOSTED configuration. */
 class DocumentStorageConfigurationTest
 {
     /** Isolated configuration fixture directories. */
@@ -48,6 +59,62 @@ class DocumentStorageConfigurationTest
     }
 
     @Test
+    void localPdfSurvivesAdapterRecreationWithoutS3() throws IOException
+    {
+        Path originals = temporary.resolve("documents");
+        Path scratch = temporary.resolve("document-scratch");
+        var properties = new DocumentStorageProperties(new DocumentStorageProperties.Local(originals),
+            new DocumentStorageProperties.S3("fictional-private", "us-west-004", "", null, null, null), scratch);
+        var local = new DeploymentProperties(DeploymentProperties.Mode.LOCAL);
+        var configuration = new DocumentStorageConfiguration();
+        byte[] pdf = DocumentTestFiles.pdf(false);
+        try (var s3 = mockStatic(S3Client.class))
+        {
+            var storage = configuration.originalDocumentStorage(properties, local,
+                configuration.documentWriterOwnership(properties));
+            assertInstanceOf(FilesystemOriginalDocumentStorage.class, storage);
+            assertPrivateDirectory(originals);
+            assertPrivateDirectory(scratch);
+            var candidate = storage.prepare(UUID.randomUUID(), UUID.randomUUID());
+            OriginalDocumentStorage.Receipt receipt;
+            Path stagedFile;
+            try (var staged = storage.stage(new ByteArrayInputStream(pdf), candidate, null))
+            {
+                assertEquals("application/pdf", staged.mediaType());
+                stagedFile = staged.path();
+                receipt = storage.publish(candidate, staged);
+                assertTrue(Files.isSameFile(stagedFile, originals.resolve(receipt.key())));
+            }
+            assertFalse(Files.exists(stagedFile));
+            var reopenedOwnership = configuration.documentWriterOwnership(properties);
+            assertEquals(candidate.ownerId(), reopenedOwnership.ownerId());
+            var reopened = configuration.originalDocumentStorage(properties, local, reopenedOwnership);
+            try (var download = reopened.open(receipt, 0, pdf.length))
+            {
+                assertArrayEquals(pdf, download.readAllBytes());
+            }
+            s3.verifyNoInteractions();
+        }
+    }
+
+    private static void assertPrivateDirectory(Path directory) throws IOException
+    {
+        assertTrue(Files.isDirectory(directory));
+        var posix = Files.getFileAttributeView(directory, PosixFileAttributeView.class);
+        if (posix != null)
+        {
+            assertEquals(PosixFilePermissions.fromString("rwx------"), posix.readAttributes().permissions());
+            return;
+        }
+        var acl = Files.getFileAttributeView(directory, AclFileAttributeView.class);
+        assertNotNull(acl);
+        var owner = acl.getOwner();
+        var grants = acl.getAcl().stream().filter(entry -> entry.type() == AclEntryType.ALLOW).toList();
+        assertFalse(grants.isEmpty());
+        assertTrue(grants.stream().allMatch(entry -> entry.principal().equals(owner)));
+    }
+
+    @Test
     void hostedNeverFallsBackToLocalWhenS3OrExplicitScratchMissing()
     {
         var configuration = new DocumentStorageConfiguration();
@@ -60,6 +127,7 @@ class DocumentStorageConfigurationTest
         {
             var ownership = configuration.documentWriterOwnership(properties);
             var storage = configuration.originalDocumentStorage(properties, mode, ownership);
+            assertEquals(OriginalDocumentStorage.Provider.S3, storage.provider());
             var failure = assertThrows(DocumentStorageException.class,
                 () -> storage.prepare(UUID.randomUUID(), UUID.randomUUID()));
             assertEquals(DocumentStorageException.Code.UNAVAILABLE, failure.code());
@@ -109,6 +177,19 @@ class DocumentStorageConfigurationTest
             assertAll(
                 () -> assertEquals(Optional.of(Duration.ofMinutes(20)), overrides.apiCallTimeout()),
                 () -> assertEquals(Optional.of(Duration.ofMinutes(5)), overrides.apiCallAttemptTimeout()));
+        }
+    }
+
+    @Test
+    void preDispatchFaultFixtureKeepsTheProductionClientOverrides() throws IOException
+    {
+        try (var fixture = new S3DelayedMutationFixture("CREATE");
+             var client = fixture.failBeforeSigning("CreateMultipartUploadRequest"))
+        {
+            var overrides = client.serviceClientConfiguration().overrideConfiguration();
+            assertEquals(Optional.of(Duration.ofMinutes(20)), overrides.apiCallTimeout());
+            assertTrue(overrides.executionInterceptors().stream()
+                .anyMatch(S3DispatchWitness.Interceptor.class::isInstance));
         }
     }
 

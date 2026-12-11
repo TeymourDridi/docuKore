@@ -29,9 +29,9 @@ public final class OwnedTestDatabase
     /** Scope authorized for each pending physical schema allocation; never reassigned between scopes. */
     private static final Map<String, Scope> ALLOCATION_OWNERS = new LinkedHashMap<>();
     /** Shared HikariDataSource pool for test database connections. */
-    private static HikariDataSource POOL;
+    private static HikariDataSource pool;
     /** Current number of active leases on the shared pool. */
-    private static int LEASES;
+    private static int leases;
 
     private OwnedTestDatabase()
     {
@@ -250,7 +250,7 @@ public final class OwnedTestDatabase
 
     static synchronized HikariDataSource acquirePool()
     {
-        if (POOL == null)
+        if (pool == null)
         {
             // Validate server identity before constructing a pool or executing any DDL/Flyway.
             try (Connection ignored = connection())
@@ -263,22 +263,22 @@ public final class OwnedTestDatabase
                 config.setMinimumIdle(1);
                 config.setSchema("pg_catalog");
                 config.setPoolName("DocukoreOwnedTestPool");
-                POOL = new HikariDataSource(config);
+                pool = new HikariDataSource(config);
             } catch (SQLException failure)
             {
                 throw new IllegalStateException("Test PostgreSQL is unavailable; reuse the existing service", failure);
             }
         }
-        LEASES++;
-        return POOL;
+        leases++;
+        return pool;
     }
 
     static synchronized void releasePool()
     {
-        if (--LEASES == 0 && POOL != null)
+        if (--leases == 0 && pool != null)
         {
-            POOL.close();
-            POOL = null;
+            pool.close();
+            pool = null;
         }
     }
 

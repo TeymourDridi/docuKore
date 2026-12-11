@@ -1,9 +1,12 @@
 package com.docukore.cabinet.access;
 
+import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
 import com.docukore.platform.PlatformProperties;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
 import org.hibernate.Session;
+import org.slf4j.Logger;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -15,6 +18,9 @@ import java.sql.SQLException;
 @Component
 public class PermissionManagementReadiness
 {
+    /** Permission-view diagnostics contain only server-selected platform metadata. */
+    private static final Logger INTERNAL = PrivateDiagnostics.logger("access");
+
     /** Restricted platform view for ordinary write grants. */
     private static final String WRITE_VIEW = "read_write_permissions";
     /** Restricted platform view for deletion grants. */
@@ -72,7 +78,15 @@ public class PermissionManagementReadiness
 
     private boolean isReady(String view)
     {
-        return Boolean.TRUE.equals(jdbc.queryForObject(READY, Boolean.class, schema, view));
+        try
+        {
+            return Boolean.TRUE.equals(jdbc.queryForObject(READY, Boolean.class, schema, view));
+        } catch (DataAccessException failure)
+        {
+            reportFailure(view, "CATALOG_QUERY", failure.getMostSpecificCause(),
+                failure instanceof org.springframework.jdbc.CannotGetJdbcConnectionException);
+            throw failure;
+        }
     }
 
     private boolean isReady(EntityManager entityManager, String view)
@@ -88,9 +102,24 @@ public class PermissionManagementReadiness
                 return isReady(connection, view);
             } catch (SQLException failure)
             {
-                throw new PersistenceException("Permission readiness check failed");
+                reportFailure(view, "TRANSACTION_CATALOG_QUERY", failure, false);
+                throw new PersistenceException("Permission readiness check failed", failure);
             }
         });
+    }
+
+    private void reportFailure(String view, String stage, Throwable original, boolean acquiringConnection)
+    {
+        SQLException driver = original instanceof SQLException jdbcFailure ? jdbcFailure : null;
+        var event = INTERNAL.atError();
+        if (!acquiringConnection)
+        {
+            event.setCause(original);
+        }
+        event.log("event=PERMISSION_MANAGEMENT_READINESS_FAILED stage={} reason=DATABASE schema={} view={} "
+            + "sqlState={} vendorCode={} exceptionClass={} sql={}", stage, schema, view,
+            driver == null ? null : driver.getSQLState(), driver == null ? null : driver.getErrorCode(),
+            original.getClass().getName(), READY);
     }
 
     private boolean isReady(Connection connection, String view) throws SQLException

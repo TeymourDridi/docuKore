@@ -81,6 +81,19 @@ class ApplicationEnvironmentTest
     }
 
     @Test
+    void fictionalDataConsoleRequiresAnExplicitLocalDevelopmentLaunch()
+    {
+        String option = "--docukore.diagnostics.fictional-data=true";
+        String key = "docukore.diagnostics.fictional-data";
+        assertNull(ApplicationEnvironment.resolve(Map.of(), new String[0], "local", null).environment()
+            .getProperty(key));
+        assertEquals("true", ApplicationEnvironment.resolve(Map.of(), new String[]{option}, "local", null)
+            .environment().getProperty(key));
+        assertThrows(IllegalArgumentException.class,
+            () -> ApplicationEnvironment.resolve(Map.of(), new String[]{option}, "hosted", null));
+    }
+
+    @Test
     void composeTransportOverridesHostedUrlsWithoutDuplicatingCredentials()
     {
         Map<String, String> values = Map.of("DB_URL", "host-url", "DB_PASSWORD", "fictional",

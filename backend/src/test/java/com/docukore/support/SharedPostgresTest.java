@@ -30,7 +30,7 @@ public abstract class SharedPostgresTest
     public static final String SHARED_PASSWORD = OwnedTestDatabase.password();
 
     /** Shared HikariDataSource pool. */
-    private static HikariDataSource SHARED_DATA_SOURCE;
+    private static HikariDataSource sharedDataSource;
     /** Per-test OwnedTestDatabase scope. */
     private OwnedTestDatabase.Scope resources;
 
@@ -46,13 +46,13 @@ public abstract class SharedPostgresTest
     @BeforeAll
     static void validateSharedPostgres()
     {
-        SHARED_DATA_SOURCE = OwnedTestDatabase.acquirePool();
+        sharedDataSource = OwnedTestDatabase.acquirePool();
     }
 
     @BeforeEach
     void openDatabase()
     {
-        dataSource = SHARED_DATA_SOURCE;
+        dataSource = sharedDataSource;
         jdbc = new JdbcTemplate(dataSource);
         transactions = new TransactionTemplate(new JdbcTransactionManager(dataSource));
         resources = OwnedTestDatabase.scope(dataSource);

@@ -48,8 +48,12 @@ public final class S3DelayedMutationFixture implements AutoCloseable
     private final CountDownLatch apply = new CountDownLatch(1);
     /** The original handler has applied its retained bytes or reported a fixture error. */
     private final CountDownLatch applied = new CountDownLatch(1);
+    /** Set only when the fault injector actually rejects the selected SDK request locally. */
+    private final AtomicBoolean rejectedBeforeTransport = new AtomicBoolean();
     /** Counts dispatches of the selected operation at the wire. */
     private final AtomicInteger dispatches = new AtomicInteger();
+    /** Read-only multipart listings; CREATE settlement probes issue one each in this single-page fixture. */
+    private final AtomicInteger listings = new AtomicInteger();
     /** Exact upload aborts. */
     private final AtomicInteger aborts = new AtomicInteger();
     /** Explicit null-version deletes. */
@@ -81,6 +85,37 @@ public final class S3DelayedMutationFixture implements AutoCloseable
         return client(server);
     }
 
+    public S3Client failBeforeSigning(String operation)
+    {
+        var builder = DocumentStorageConfiguration.s3ClientBuilder(Region.US_EAST_1)
+            .endpointOverride(URI.create("http://127.0.0.1:" + server.getAddress().getPort()))
+            .forcePathStyle(true).credentialsProvider(StaticCredentialsProvider.create(
+                AwsBasicCredentials.create("fictional", "fictional")));
+        // Append the fault without replacing the real dispatch witness, timeouts or single-dispatch policy.
+        var overrides = builder.overrideConfiguration().toBuilder();
+        var fault = new BeforeSigningFailure(operation, rejectedBeforeTransport);
+        return builder.overrideConfiguration(overrides.addExecutionInterceptor(fault).build()).build();
+    }
+
+    /** Rejects only the named fictional mutation, after the production observer saw execution begin.
+     * @param operation SDK request class name
+     * @param rejected records the injection for the loopback server independently of any application journal
+     */
+    private record BeforeSigningFailure(String operation, AtomicBoolean rejected) implements
+        software.amazon.awssdk.core.interceptor.ExecutionInterceptor
+    {
+        @Override
+        public void beforeMarshalling(software.amazon.awssdk.core.interceptor.Context.BeforeMarshalling context,
+            software.amazon.awssdk.core.interceptor.ExecutionAttributes attributes)
+        {
+            if (operation.equals(context.request().getClass().getSimpleName()))
+            {
+                rejected.set(true);
+                throw new IllegalStateException("Fictional local request validation failure");
+            }
+        }
+    }
+
     static S3Client client(HttpServer server)
     {
         return DocumentStorageConfiguration.s3ClientBuilder(Region.US_EAST_1)
@@ -110,6 +145,17 @@ public final class S3DelayedMutationFixture implements AutoCloseable
     public int dispatches()
     {
         return dispatches.get();
+    }
+
+    public int listings()
+    {
+        return listings.get();
+    }
+
+    public void expectKey(String expected)
+    {
+        assertNull(key);
+        key = expected;
     }
 
     public int aborts()
@@ -195,6 +241,7 @@ public final class S3DelayedMutationFixture implements AutoCloseable
                 assertEquals(key, query.get("prefix"));
                 if (query.containsKey("uploads"))
                 {
+                    listings.incrementAndGet();
                     send(exchange, "<ListMultipartUploadsResult><IsTruncated>false</IsTruncated>"
                         + (session.get() ? "<Upload><Key>" + key + "</Key><UploadId>session</UploadId></Upload>" : "")
                         + "</ListMultipartUploadsResult>");
@@ -275,7 +322,13 @@ public final class S3DelayedMutationFixture implements AutoCloseable
             }
         } else if ("DELETE".equals(method))
         {
-            assertEquals(0L, applied.getCount(), "Erasure before the original wire call settled");
+            if (rejectedBeforeTransport.get())
+            {
+                assertEquals(0, dispatches.get(), "A locally rejected mutation must never reach the wire");
+            } else
+            {
+                assertEquals(0L, applied.getCount(), "Erasure before the original wire call settled");
+            }
             if (query.containsKey("uploadId"))
             {
                 assertTrue(session.compareAndSet(true, false));

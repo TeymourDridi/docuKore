@@ -145,8 +145,14 @@ public class PatientErrors
     }
 
     @ExceptionHandler(PatientDocumentFailure.class)
-    ResponseEntity<ApiError> documentFailure(PatientDocumentFailure failure)
+    ResponseEntity<ApiError> documentFailure(PatientDocumentFailure failure,
+        jakarta.servlet.http.HttpServletResponse transport)
     {
+        if (transport.isCommitted())
+        {
+            // Let the container abort the short fixed-length body instead of leaving a keep-alive client waiting.
+            throw failure;
+        }
         var response = ResponseEntity.status(failure.status()).header("Cache-Control", "no-store");
         if (failure.status() == 416 && failure.length() != null)
         {
@@ -169,7 +175,7 @@ public class PatientErrors
                 "DOCUMENT_CONTENT_UNAVAILABLE", "Document content is unavailable.");
             case INVALID_RANGE -> error(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
                 "DOCUMENT_RANGE_INVALID", "Document range is invalid.");
-            case WRITER_BUSY -> error(HttpStatus.CONFLICT,
+            case WRITER_BUSY, SETTLEMENT_UNKNOWN -> error(HttpStatus.CONFLICT,
                 "DOCUMENT_UPLOAD_PENDING", "Document transfer has not settled.");
             case UNAVAILABLE -> error(HttpStatus.SERVICE_UNAVAILABLE,
                 "DOCUMENT_STORAGE_UNAVAILABLE", "Document storage is unavailable.");

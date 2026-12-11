@@ -261,7 +261,7 @@ class S3DocumentSdkTransportTest
             assertEquals(call, pending.get());
             var busy = assertThrows(DocumentStorageException.class,
                 () -> storage.cleanAttempt(candidate, pending::get, () -> pending.set(null)));
-            assertEquals(DocumentStorageException.Code.WRITER_BUSY, busy.code());
+            assertEquals(DocumentStorageException.Code.SETTLEMENT_UNKNOWN, busy.code());
             assertEquals(call, pending.get());
             assertEquals(1, fixture.dispatches(), "The SDK/HTTP transport repeated a mutation");
             assertEquals(0, fixture.aborts());

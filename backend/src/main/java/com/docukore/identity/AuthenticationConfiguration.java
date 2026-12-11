@@ -1,5 +1,8 @@
 package com.docukore.identity;
 
+import com.docukore.ApiErrorResponses;
+import io.micrometer.observation.ObservationRegistry;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,6 +19,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.firewall.CompositeRequestRejectedHandler;
+import org.springframework.security.web.firewall.ObservationMarkingRequestRejectedHandler;
+import org.springframework.security.web.firewall.RequestRejectedHandler;
 import org.springframework.session.web.http.DefaultCookieSerializer;
 
 import java.io.Serial;
@@ -73,8 +79,17 @@ public class AuthenticationConfiguration
     }
 
     @Bean
+    RequestRejectedHandler apiFirewallRejections(ApiErrorResponses responses,
+        ObjectProvider<ObservationRegistry> registries)
+    {
+        var registry = registries.getIfUnique(() -> ObservationRegistry.NOOP);
+        return new CompositeRequestRejectedHandler(new ObservationMarkingRequestRejectedHandler(registry),
+            responses.firewallRejections());
+    }
+
+    @Bean
     SecurityFilterChain authenticationSecurity(HttpSecurity http, AccountRepository accounts,
-            DeploymentProperties deployment) throws Exception
+            DeploymentProperties deployment, AuthenticationErrors publicErrors) throws Exception
     {
         var csrf = CookieCsrfTokenRepository.withHttpOnlyFalse();
         csrf.setCookieCustomizer(cookie -> cookie.path("/").sameSite("Lax").secure(!deployment.local()));
@@ -96,9 +111,9 @@ public class AuthenticationConfiguration
             .sessionManagement(session -> session.sessionFixation(fixation -> fixation.changeSessionId()))
             .exceptionHandling(errors -> errors
                 .authenticationEntryPoint((request, response, error) ->
-                    AuthenticationErrors.unauthenticated(response))
+                    publicErrors.unauthenticated(request, response, error))
                 .accessDeniedHandler((request, response, error) ->
-                    AuthenticationErrors.forbidden(response)))
+                    publicErrors.forbidden(request, response, error)))
             .formLogin(login -> login.loginProcessingUrl("/api/auth/login")
                 .successHandler((request, response, authentication) ->
                 {
@@ -111,10 +126,10 @@ public class AuthenticationConfiguration
                 {
                     if (error instanceof EmailNotVerifiedException)
                     {
-                        AuthenticationErrors.emailNotVerified(response);
+                        publicErrors.emailNotVerified(request, response, error);
                     } else
                     {
-                        AuthenticationErrors.unauthenticated(response);
+                        publicErrors.unauthenticated(request, response, error);
                     }
                 }))
             .logout(logout -> logout.logoutUrl("/api/auth/logout")
@@ -122,7 +137,7 @@ public class AuthenticationConfiguration
                 .clearAuthentication(true)
                 .logoutSuccessHandler((request, response, authentication) ->
                     response.setStatus(204)))
-            .addFilterBefore(new AccountSessionFilter(accounts, deployment), AuthorizationFilter.class);
+            .addFilterBefore(new AccountSessionFilter(accounts, deployment, publicErrors), AuthorizationFilter.class);
         return http.build();
     }
 

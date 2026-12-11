@@ -33,6 +33,7 @@ services:
       SPRING_PROFILES_ACTIVE: hosted
     volumes:
       - ../../.env:/app/config/.env:ro
+      - docukore-diagnostics:/var/log/docukore/diagnostics
     depends_on:
       postgres:
         condition: service_healthy
@@ -42,6 +43,7 @@ services:
       - docukore-network
 
 volumes:
+  docukore-diagnostics:
   docukore-postgres-data:
     name: docukore-postgres-data
 

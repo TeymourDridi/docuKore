@@ -52,7 +52,7 @@ public final class DocumentWriterOwnership
             this.locks = ProtectedDocumentFiles.root(root.resolve("writer-locks")).toRealPath();
         } catch (IOException exception)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw ProtectedDocumentFiles.unavailable(exception);
         }
     }
 
@@ -76,7 +76,7 @@ public final class DocumentWriterOwnership
             }
         } catch (IOException | RuntimeException exception)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw ProtectedDocumentFiles.unavailable(exception);
         }
     }
 
@@ -138,7 +138,7 @@ public final class DocumentWriterOwnership
                 lock = channel.tryLock();
             } catch (OverlappingFileLockException exception)
             {
-                throw busy();
+                throw new DocumentStorageException(DocumentStorageException.Code.WRITER_BUSY, exception);
             }
             if (lock == null)
             {
@@ -151,7 +151,7 @@ public final class DocumentWriterOwnership
             return guard;
         } catch (IOException | SecurityException exception)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw ProtectedDocumentFiles.unavailable(exception);
         } finally
         {
             if (!acquired)
@@ -187,7 +187,7 @@ public final class DocumentWriterOwnership
         } catch (IOException | SecurityException exception)
         {
             // A crash or failure during creation can leave a partial tree. It must not silently become ours.
-            throw ProtectedDocumentFiles.unavailable();
+            throw ProtectedDocumentFiles.unavailable(exception);
         }
     }
 
@@ -204,7 +204,7 @@ public final class DocumentWriterOwnership
             hasOwnedTree(candidate, directory);
         } catch (IOException | SecurityException exception)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw ProtectedDocumentFiles.unavailable(exception);
         }
     }
 
@@ -241,7 +241,7 @@ public final class DocumentWriterOwnership
             removeIfEmpty(instance.getParent());
         } catch (IOException | java.io.UncheckedIOException | SecurityException exception)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw ProtectedDocumentFiles.unavailable(exception);
         }
     }
 

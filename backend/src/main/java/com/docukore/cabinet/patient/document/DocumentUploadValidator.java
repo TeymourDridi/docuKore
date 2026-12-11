@@ -35,7 +35,7 @@ public final class DocumentUploadValidator
             ProtectedDocumentFiles.checkPath(scratchDirectory, file);
         } catch (IOException exception)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw ProtectedDocumentFiles.unavailable(exception);
         }
         try (var input = new RandomAccessFile(file.toFile(), "r"))
         {
@@ -65,7 +65,7 @@ public final class DocumentUploadValidator
             throw exception;
         } catch (IOException | RuntimeException exception)
         {
-            throw invalid();
+            throw new DocumentStorageException(DocumentStorageException.Code.INVALID_DOCUMENT, exception);
         }
     }
 
@@ -136,7 +136,7 @@ public final class DocumentUploadValidator
             return new ScratchFile(MemoryUsageSetting.setupTempFileOnly().setTempDir(directory.toFile()));
         } catch (IOException | SecurityException exception)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw ProtectedDocumentFiles.unavailable(exception);
         }
     }
 

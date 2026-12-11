@@ -1,5 +1,6 @@
 package com.docukore.cabinet.appointment;
 
+import com.docukore.support.AuditFailureLogCapture;
 import com.docukore.support.SharedSpringBootTest;
 import com.docukore.support.TestFixtures;
 import com.zaxxer.hikari.HikariDataSource;
@@ -29,6 +30,8 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** PostgreSQL lock ordering and atomic appointment lifecycle behavior through real HTTP requests. */
@@ -383,10 +386,24 @@ class AppointmentConcurrencyIntegrationTest extends SharedSpringBootTest
         String checkName = "test_unrelated_appointment_check";
         jdbc.execute("ALTER TABLE " + appointments + " ADD CONSTRAINT " + checkName
             + " CHECK (reason IS DISTINCT FROM 'unrelated_check_marker') NOT VALID");
-        try
+        try (var logs = AuditFailureLogCapture.open())
         {
-            error(owner.post("/api/appointments", createBody(checkPatient, "2034-07-08T09:00", 30,
-                "unrelated_check_marker")), 503, "APPOINTMENTS_UNAVAILABLE");
+            var response = owner.post("/api/appointments", createBody(checkPatient, "2034-07-08T09:00", 30,
+                "unrelated_check_marker"));
+            error(response, 503, "APPOINTMENTS_UNAVAILABLE");
+            assertFalse(response.body().contains(checkName) || response.body().contains("unrelated_check_marker"));
+            String requestId = response.headers().firstValue("X-Request-ID").orElseThrow();
+            var jdbcError = logs.event(requestId, "APPOINTMENT_JDBC_FAILED", "stage=APPOINTMENT_INSERT",
+                "sqlState=23514", "constraint=" + checkName, "schema=" + cabinet.schemaName(), "INSERT INTO");
+            var original = jdbcError.getThrowableProxy();
+            assertNotNull(original);
+            assertEquals("org.postgresql.util.PSQLException", original.getClassName());
+            assertTrue(original.getMessage().contains("unrelated_check_marker"));
+            assertTrue(original.getStackTraceElementProxyArray().length > 0);
+            var context = logs.event(requestId, "APPOINTMENT_WRITE_FAILED", "stage=APPOINTMENT_INSERT",
+                "cabinetId=" + cabinet.cabinetId(), "actorId=" + freshOwner, "patientId=" + checkPatient,
+                "reason=unrelated_check_marker");
+            assertNull(context.getThrowableProxy(), "The JDBC event owns the stack");
             assertEquals(0, count(cabinet, "appointments"));
         } finally
         {

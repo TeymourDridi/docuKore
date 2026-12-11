@@ -1,5 +1,6 @@
 package com.docukore.cabinet.patient;
 
+import com.docukore.support.HttpErrorContract;
 import com.docukore.support.OwnedTestDatabase;
 import com.docukore.support.SharedSpringBootTest;
 import com.docukore.support.TestFixtures;
@@ -538,7 +539,7 @@ class PatientDetailHttpIntegrationTest extends SharedSpringBootTest
     {
         assertEquals(status, response.statusCode(), "Expected safe patient detail failure");
         assertNoStore(response);
-        JsonNode body = JSON.readTree(response.body());
+        JsonNode body = HttpErrorContract.businessFields(response, JSON.readTree(response.body()));
         assertTrue(body.isObject());
         assertEquals(code, body.get("code").asString());
         assertTrue(body.get("message").isString());

@@ -1,6 +1,8 @@
 package com.docukore.cabinet.appointment;
 
+import com.docukore.support.HttpErrorContract;
 import com.docukore.support.AuditFailureLogCapture;
+import com.docukore.support.DiagnosticRouteAssertions;
 import com.docukore.support.SharedSpringBootTest;
 import com.docukore.support.TestFixtures;
 import com.zaxxer.hikari.HikariDataSource;
@@ -11,7 +13,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.context.TestConstructor;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -28,9 +34,12 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Real HTTP appointment contracts through sessions, tenant routing and the restricted runtime role. */
+@ActiveProfiles("test")
+@org.springframework.test.context.TestPropertySource(properties = "docukore.diagnostics.directory=target/wp2-http")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
@@ -507,9 +516,11 @@ class AppointmentHttpIntegrationTest extends SharedSpringBootTest
 
     @Test
     @Order(17)
-    void auditFailureRollsBackAppointmentAndEventAndMapsToUnavailable() throws Exception
+    @ExtendWith(OutputCaptureExtension.class)
+    void auditFailureRollsBackAppointmentAndEventAndMapsToUnavailable(CapturedOutput console) throws Exception
     {
         AppointmentHttpFixture.Browser browser = fixture.login(fixture.owner());
+        json(browser.put("/api/appointments/time-zone", JSON.writeValueAsString(Map.of("timeZone", NEW_YORK))), 200);
         UUID patient = fixture.insertPatient(fixture.firstCabinet());
         String audit = fixture.tenantTable(fixture.firstCabinet(), "audit_logs");
         String constraint = "test_appointment_http_audit_failure";
@@ -530,12 +541,20 @@ class AppointmentHttpIntegrationTest extends SharedSpringBootTest
                 assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(""));
                 String requestId = response.headers().firstValue("X-Request-ID").orElseThrow();
                 assertEquals(requestId, UUID.fromString(requestId).toString());
-                capture.assertSafe("CONSTRAINT", requestId,
-                    patient.toString(), fixture.firstCabinet().cabinetId().toString(), fixture.owner().toString(),
-                    schema, constraint, "appointment", reason, "Fictional confidential appointment notes");
+                UUID rejected = capture.assertRolledBack(requestId, "23514", "operation=CREATE",
+                    "cabinetId=" + fixture.firstCabinet().cabinetId(), "schema=" + schema,
+                    "actorId=" + fixture.owner(), "actorRole=OWNER", "entityType=appointment",
+                    "constraint=" + constraint, "table=audit_logs", "exceptionClass=org.postgresql.util.PSQLException");
+                var context = capture.event(requestId, "APPOINTMENT_WRITE_FAILED", "stage=AUDIT_INSERT",
+                    "entityId=" + rejected, "patientId=" + patient, reason, "Fictional confidential appointment notes");
+                assertNull(context.getThrowableProxy(), "The JDBC boundary owns the failure stack");
                 assertEquals(appointmentsBefore, count(fixture.firstCabinet(), "appointments"));
                 assertEquals(eventsBefore, count(fixture.firstCabinet(), "appointment_events"));
                 assertEquals(auditsBefore, count(fixture.firstCabinet(), "audit_logs"));
+                DiagnosticRouteAssertions.assertPostgresFailure(console.getOut(),
+                    java.nio.file.Path.of("target", "wp2-http", "diagnostics.log"), requestId,
+                    capture.event(requestId, "AUDIT_INSERT_FAILED", "stage=EXECUTE"), context,
+                    capture.event(requestId, "AUDIT_TRANSACTION_COMPLETED", "outcome=ROLLED_BACK"));
             }
         } finally
         {
@@ -771,7 +790,7 @@ class AppointmentHttpIntegrationTest extends SharedSpringBootTest
 
     private static JsonNode error(HttpResponse<String> response, int status, String code)
     {
-        JsonNode body = json(response, status);
+        JsonNode body = HttpErrorContract.businessFields(response, json(response, status));
         assertEquals(code, body.get("code").asText());
         assertFalse(response.body().contains("Fictional confidential"));
         assertFalse(response.body().contains("private first"));

@@ -3,12 +3,15 @@ package com.docukore.tenant;
 import java.util.UUID;
 import java.util.function.Supplier;
 
+import org.slf4j.Logger;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 
 import com.docukore.cabinet.access.AccessDeniedException;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.cabinet.access.Permission;
 import com.docukore.identity.CurrentAccount;
+import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
 
 /**
  * Cabinet access with granular permission enforcement.
@@ -30,6 +33,9 @@ import com.docukore.identity.CurrentAccount;
 @Component
 public class AuthorizedCabinetAccessWithPermissions
 {
+
+    /** Private access decisions carry the authenticated actor, never a client-selected schema. */
+    private static final Logger INTERNAL = PrivateDiagnostics.logger("access");
 
     /** Opens the authorized cabinet's isolated tenant context. */
     private final AuthorizedCabinetAccess baseAccess;
@@ -74,12 +80,23 @@ public class AuthorizedCabinetAccessWithPermissions
     {
         UUID userId = currentAccount.requireId();
 
-        // Verify permission
-        if (!authorizationService.hasPermission(cabinetId, userId, requiredPermission))
+        String stage = "PERMISSION_CHECK";
+        try
         {
-            Permission actual = authorizationService.resolvePermission(cabinetId, userId);
-            throw new AccessDeniedException("User has " + actual + " but requires "
+            if (!authorizationService.hasPermission(cabinetId, userId, requiredPermission))
+            {
+                stage = "DENIAL_DETAIL";
+                Permission actual = authorizationService.resolvePermission(cabinetId, userId);
+                INTERNAL.warn("event=CABINET_PERMISSION_DENIED stage=PERMISSION actorId={} required={} actual={}",
+                    userId, requiredPermission, actual);
+                throw new AccessDeniedException("User has " + actual + " but requires "
                     + requiredPermission + " in cabinet");
+            }
+        } catch (DataAccessException failure)
+        {
+            INTERNAL.error("event=CABINET_PERMISSION_FAILED stage={} reason=DATABASE actorId={} required={}",
+                stage, userId, requiredPermission, failure);
+            throw failure;
         }
 
         // Execute within tenant context (baseAccess handles cabinet association + isolation)
@@ -137,7 +154,16 @@ public class AuthorizedCabinetAccessWithPermissions
      */
     public void requireDelete(UUID cabinetId)
     {
-        TenantContext.requireMatches(cabinetId);
+        try
+        {
+            TenantContext.requireMatches(cabinetId);
+        } catch (IllegalStateException failure)
+        {
+            boolean bound = TenantContext.isPresent();
+            INTERNAL.warn("event=CABINET_PERMISSION_FAILED stage=DELETE_BINDING cabinetId={} schema={}",
+                bound ? TenantContext.requireCabinetId() : null, bound ? TenantContext.getSchemaName() : null);
+            throw failure;
+        }
         requireDeletionAuthority(cabinetId);
         deletionReadiness.requireReady();
     }
@@ -145,9 +171,17 @@ public class AuthorizedCabinetAccessWithPermissions
     private void requireDeletionAuthority(UUID cabinetId)
     {
         UUID actor = currentAccount.requireId();
-        if (!authorizationService.requireSoleAvailableCabinet(actor).equals(cabinetId)
-                || !authorizationService.deletionCapabilities(cabinetId, actor).canDeleteRecords())
+        UUID selected = authorizationService.requireSoleAvailableCabinet(actor);
+        if (!selected.equals(cabinetId))
         {
+            INTERNAL.warn("event=CABINET_PERMISSION_DENIED stage=DELETE_SELECTION reason=CABINET_MISMATCH "
+                + "actorId={} cabinetId={}", actor, selected);
+            throw new AccessDeniedException("Record deletion is denied");
+        }
+        if (!authorizationService.deletionCapabilities(cabinetId, actor).canDeleteRecords())
+        {
+            INTERNAL.warn("event=CABINET_PERMISSION_DENIED stage=DELETE_CAPABILITY actorId={} cabinetId={}",
+                actor, selected);
             throw new AccessDeniedException("Record deletion is denied");
         }
     }

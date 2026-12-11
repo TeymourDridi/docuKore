@@ -1,5 +1,6 @@
 package com.docukore.cabinet.patient;
 
+import com.docukore.cabinet.patient.document.DocumentStorageException;
 import com.docukore.tenant.DocumentRecoveryTenantAccess;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -7,6 +8,9 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.List;
+import java.util.UUID;
 
 /** Restart recovery selects a bounded owner-specific batch. Only a guarded re-read can authorize cleanup. */
 @Component
@@ -41,39 +45,75 @@ class PatientDocumentRecoveryWorker
     @Scheduled(fixedDelay = 30000, initialDelay = 30000)
     void recover()
     {
-        for (var cabinet : tenants.readyCabinets())
+        List<UUID> cabinets;
+        try
         {
+            cabinets = tenants.readyCabinets();
+        } catch (RuntimeException failure)
+        {
+            // The next scheduled scan still runs; never hand raw driver text to Spring's scheduler logger.
+            new PatientDocumentDiagnostics("DISCOVERY", null, null, null)
+                .failed("DOCUMENT_RECOVERY_SCAN_FAILED", "RETRY_ELIGIBLE", failure);
+            return;
+        }
+        for (var cabinet : cabinets)
+        {
+            var trace = new PatientDocumentDiagnostics("TENANT_ACCESS", cabinet, null, null);
             try
             {
                 tenants.execute(cabinet, () ->
                 {
-                    recoverTenant();
+                    recoverTenant(trace);
                     return null;
                 });
-            } catch (RuntimeException ignored)
+            } catch (RuntimeException failure)
             {
-                // A failed tenant remains eligible for a later bounded retry.
+                trace.failed("DOCUMENT_RECOVERY_TENANT_FAILED", "RETRY_ELIGIBLE", failure);
             }
         }
     }
 
     void recoverTenant()
     {
+        recoverTenant(new PatientDocumentDiagnostics("TENANT_ACCESS", null, null, null));
+    }
+
+    private void recoverTenant(PatientDocumentDiagnostics scan)
+    {
+        scan.at("SELECT_DELETIONS");
         var owner = physical.owner();
-        var due = transactions.execute(tx -> deletions.due(owner));
+        var provider = physical.provider();
+        var due = transactions.execute(tx -> deletions.due(owner, provider));
         for (var operation : due)
         {
+            scan.at("CLEAN_DELETION");
+            scan.operation = operation.id();
+            scan.patient = operation.patientId();
+            scan.consultation = operation.consultationId();
             cleanup.clean(operation);
         }
-        var pending = transactions.execute(tx -> attempts.due(owner));
+        scan.operation = null;
+        scan.patient = null;
+        scan.consultation = null;
+        scan.at("SELECT_ATTEMPTS");
+        var pending = transactions.execute(tx -> attempts.due(owner, provider));
         for (var attempt : pending)
         {
+            var trace = new PatientDocumentDiagnostics("PROBE_ATTEMPT", scan.cabinet, null, null);
+            trace.attempt(attempt);
             try
             {
-                physical.recover(attempt);
-            } catch (RuntimeException ignored)
+                physical.recover(attempt, trace);
+            } catch (RuntimeException failure)
             {
-                // The scan moved the next probe, not the reservation deadline or erasure receipt.
+                if (failure instanceof DocumentStorageException storage
+                    && storage.code() == DocumentStorageException.Code.SETTLEMENT_UNKNOWN)
+                {
+                    physical.deferUnproven(attempt, trace, storage);
+                } else
+                {
+                    trace.failed("DOCUMENT_RECOVERY_ATTEMPT_FAILED", "RETRY_ELIGIBLE", failure);
+                }
             }
         }
     }

@@ -5,7 +5,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -15,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -412,6 +416,88 @@ class FilesystemOriginalDocumentStorageTest
         {
             assertTrue(files.noneMatch(path -> path.toString().endsWith(".stage")));
         }
+    }
+
+    @Test
+    void absentLocalOriginalRetainsTheOsFailureWithoutDisclosingItsPath()
+    {
+        var storage = storage();
+        var candidate = storage.prepare(UUID.randomUUID(), UUID.randomUUID());
+        var failure = assertThrows(DocumentStorageException.class, () -> storage.open(candidate.receipt(), 0, 1));
+        assertEquals(DocumentStorageException.Code.NOT_FOUND, failure.code());
+        var missing = assertInstanceOf(NoSuchFileException.class, failure.originalFailure());
+        assertTrue(missing.getFile().contains(candidate.attemptId().toString()));
+        assertEquals(null, failure.getCause());
+        assertFalse(DocumentFailureProjection.render(failure).contains(candidate.attemptId().toString()));
+    }
+
+    @Test
+    void interruptedPublicationSetupKeepsItsOriginAndReleasesTheGuardForRecovery() throws Exception
+    {
+        var validated = new java.util.concurrent.atomic.AtomicBoolean();
+        var validator = org.mockito.Mockito.spy(new DocumentUploadValidator());
+        org.mockito.Mockito.doAnswer(call ->
+        {
+            Object result = call.callRealMethod();
+            validated.set(true);
+            return result;
+        }).when(validator).validate(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        var storage = new FilesystemOriginalDocumentStorage(temporary.resolve("originals"),
+            temporary.resolve("scratch"), validator);
+        var candidate = storage.prepare(UUID.randomUUID(), UUID.randomUUID());
+        var observer = new DocumentTransferObserver()
+        {
+            @Override
+            public void checkpoint()
+            {
+                if (validated.get())
+                {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        try (var logs = com.docukore.support.AuditFailureLogCapture.open())
+        {
+            var failure = assertThrows(DocumentStorageException.class, () -> storage.stage(
+                new ByteArrayInputStream(DocumentTestFiles.png()), candidate, null, observer));
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertTrue(DocumentFailureProjection.render(failure).contains("StagedOriginal.publication:"),
+                "Expected the interrupted setup, not just the later close");
+            logs.event(null, "DOCUMENT_STAGE_CLEANUP_FAILED", "stage=CLOSE_STAGED",
+                "attemptId=" + candidate.attemptId(), "StagedOriginal.close:");
+        } finally
+        {
+            Thread.interrupted();
+        }
+        storage.eraseAfterSettlement(candidate, () -> null, call -> assertEquals(null, call));
+        assertFalse(Files.exists(temporary.resolve("scratch").resolve(candidate.ownerId().toString())));
+    }
+
+    @Test
+    void localPublicationAndErasureRetainOsFailuresWithoutOverwritingOrRemovingForeignContent() throws Exception
+    {
+        var storage = storage();
+        var candidate = storage.prepare(UUID.randomUUID(), UUID.randomUUID());
+        Path occupied = temporary.resolve("originals").resolve(candidate.key());
+        Files.createDirectories(occupied.getParent());
+        Files.writeString(occupied, "fictional-existing-content");
+        try (var staged = storage.stage(new ByteArrayInputStream(DocumentTestFiles.png()), candidate, null))
+        {
+            var refused = assertThrows(DocumentStorageException.class, () -> storage.publish(candidate, staged));
+            assertInstanceOf(FileAlreadyExistsException.class, refused.originalFailure());
+            assertEquals(DocumentStorageException.Code.UNAVAILABLE, refused.code());
+            assertEquals(null, refused.getCause());
+            assertEquals("fictional-existing-content", Files.readString(occupied));
+        }
+        Files.delete(occupied);
+        Files.createDirectory(occupied);
+        Path child = Files.createFile(occupied.resolve("fictional-document.pdf"));
+        var refused = assertThrows(DocumentStorageException.class, () -> storage.eraseAfterSettlement(candidate,
+            () -> null, call -> assertEquals(null, call)));
+        assertInstanceOf(DirectoryNotEmptyException.class, refused.originalFailure());
+        assertEquals(DocumentStorageException.Code.UNAVAILABLE, refused.code());
+        assertFalse(DocumentFailureProjection.render(refused).contains(candidate.attemptId().toString()));
+        assertTrue(Files.exists(child));
     }
 
     @Test

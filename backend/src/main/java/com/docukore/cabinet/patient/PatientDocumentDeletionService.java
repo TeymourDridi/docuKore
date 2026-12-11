@@ -57,36 +57,61 @@ class PatientDocumentDeletionService
 
     PatientDocumentDeletionStatus status(UUID patient, UUID operation)
     {
-        UUID cabinet = authorization.requireSoleAvailableCabinet(account.requireId());
-        return access.executeDelete(cabinet, () -> transactions.execute(tx -> deletions.status(patient, operation)));
+        UUID actor = account.requireId();
+        UUID cabinet = authorization.requireSoleAvailableCabinet(actor);
+        var trace = new PatientDocumentDiagnostics("READ_STATUS", cabinet, actor, patient);
+        trace.operation = operation;
+        return trace.observe("DOCUMENT_DELETION_REQUEST_FAILED", () -> access.executeDelete(cabinet, () ->
+        {
+            trace.captureTenant();
+            return transactions.execute(tx -> deletions.status(patient, operation));
+        }));
     }
 
     PatientDocumentDeletionStatus retry(UUID patient, UUID operation)
     {
-        UUID cabinet = authorization.requireSoleAvailableCabinet(account.requireId());
-        return access.executeDelete(cabinet, () -> transactions.execute(tx ->
+        UUID actor = account.requireId();
+        UUID cabinet = authorization.requireSoleAvailableCabinet(actor);
+        var trace = new PatientDocumentDiagnostics("READ_RETRY_STATUS", cabinet, actor, patient);
+        trace.operation = operation;
+        return trace.observe("DOCUMENT_DELETION_REQUEST_FAILED", () -> access.executeDelete(cabinet, () ->
         {
-            var current = deletions.status(patient, operation);
-            if (!"COMPLETED".equals(current.state()))
+            trace.captureTenant();
+            return transactions.execute(tx ->
             {
-                lock.beforeDeletion(patient);
-                access.requireDelete(cabinet);
-                deletions.retry(operation);
-                deletions.audit(operation, "document", operation, "UPDATE");
-            }
-            return deletions.status(patient, operation);
+                var current = deletions.status(patient, operation);
+                trace.consultation = current.consultationId();
+                if (!"COMPLETED".equals(current.state()))
+                {
+                    trace.at("REQUEST_RETRY");
+                    lock.beforeDeletion(patient);
+                    access.requireDelete(cabinet);
+                    deletions.retry(operation);
+                    trace.at("AUDIT_RETRY");
+                    deletions.audit(operation, "document", operation, "UPDATE");
+                }
+                trace.at("READ_RETRY_STATUS");
+                return deletions.status(patient, operation);
+            });
         }));
     }
 
     void clean(PatientDocumentDeletionStatus operation)
     {
-        UUID claim = transactions.execute(tx -> deletions.claim(operation.id()));
+        var trace = new PatientDocumentDiagnostics("CLAIM", null, null, operation.patientId());
+        trace.operation = operation.id();
+        trace.consultation = operation.consultationId();
+        var owner = physical.owner();
+        var provider = physical.provider();
+        UUID claim = trace.observe("DOCUMENT_DELETION_FAILED", () -> transactions.execute(tx ->
+            deletions.claim(operation.id(), owner, provider)));
         if (claim == null)
         {
             return;
         }
         try
         {
+            trace.at("SELECT_TARGETS");
             var batch = transactions.execute(tx ->
             {
                 lock.beforeDeletion(operation.patientId());
@@ -95,23 +120,35 @@ class PatientDocumentDeletionService
                     return null;
                 }
                 requireNoAppointments(operation);
-                return attempts.target(operation, physical.owner());
+                return attempts.target(operation, owner, provider);
             });
             if (batch == null)
             {
+                trace.observed("DOCUMENT_DELETION_CLEANUP", "CLAIM_LOST");
                 return;
             }
             boolean waitingForWriter = false;
+            boolean waitingForSettlement = false;
             boolean eraseFailed = false;
             for (var attempt : batch)
             {
+                trace.attempt(attempt);
+                trace.at("CANCEL_TRANSFERS");
                 transfers.cancel(attempt.id());
                 transfers.closeReaders(attempt.documentId());
+                trace.at("ERASE_ATTEMPT");
                 try
                 {
                     physical.erase(attempt, operation, claim);
                 } catch (DocumentStorageException failure)
                 {
+                    if (failure.code() == DocumentStorageException.Code.SETTLEMENT_UNKNOWN)
+                    {
+                        physical.deferUnproven(attempt, trace, failure);
+                        waitingForSettlement = true;
+                        continue;
+                    }
+                    trace.failed("DOCUMENT_ERASE_ATTEMPT_FAILED", "ERASURE_NOT_CONFIRMED", failure);
                     if (failure.code() == DocumentStorageException.Code.WRITER_BUSY)
                     {
                         waitingForWriter = true;
@@ -119,23 +156,35 @@ class PatientDocumentDeletionService
                     {
                         eraseFailed = true;
                     }
+                    trace.at("RECORD_INSPECTION");
                     transactions.executeWithoutResult(tx -> attempts.inspected(attempt.id()));
                 }
             }
-            // An erase failure on a sibling must not hide a writer whose operation could still produce bytes.
-            if (waitingForWriter)
+            // The final decision concerns the target, not the last attempt in the batch.
+            trace.attempt = null;
+            trace.document = null;
+            trace.actor = null;
+            trace.at("SETTLE_CLEANUP");
+            String outcome;
+            if (waitingForWriter || waitingForSettlement)
             {
-                transactions.executeWithoutResult(tx -> deletions.defer(operation.id(), claim));
+                String reason = waitingForWriter ? "DEFERRED_WRITER_BUSY" : "DEFERRED_SETTLEMENT_UNKNOWN";
+                outcome = transactions.execute(tx -> deletions.defer(operation.id(), claim))
+                    ? reason : "NO_ROW_CHANGED";
             } else if (eraseFailed)
             {
-                recordFailure(operation, claim);
+                outcome = recordFailure(operation, claim);
             } else
             {
-                transactions.executeWithoutResult(tx -> finish(operation, claim));
+                outcome = transactions.execute(tx -> finish(operation, claim));
             }
+            trace.observed("DOCUMENT_DELETION_CLEANUP", outcome);
         } catch (RuntimeException failure)
         {
-            recordFailure(operation, claim);
+            trace.failed("DOCUMENT_DELETION_FAILED", "CLEANUP_NOT_CONFIRMED", failure);
+            trace.at("RECORD_CLEANUP_FAILURE");
+            String outcome = trace.observe("DOCUMENT_DELETION_RECORD_FAILED", () -> recordFailure(operation, claim));
+            trace.observed("DOCUMENT_DELETION_CLEANUP", outcome);
         }
     }
 
@@ -147,19 +196,18 @@ class PatientDocumentDeletionService
         }
     }
 
-    private void finish(PatientDocumentDeletionStatus operation, UUID claim)
+    private String finish(PatientDocumentDeletionStatus operation, UUID claim)
     {
         lock.beforeDeletion(operation.patientId());
         if (!deletions.owns(operation.id(), claim))
         {
-            return;
+            return "CLAIM_LOST";
         }
         requireNoAppointments(operation);
         if (!deletions.ready(operation))
         {
             // A bounded batch, another volume, or a legacy writer can all leave work unproved.
-            deletions.defer(operation.id(), claim);
-            return;
+            return deletions.defer(operation.id(), claim) ? "DEFERRED_NOT_READY" : "NO_ROW_CHANGED";
         }
         // The restricted helper consumes all target receipts and writes each document DELETE audit atomically.
         deletions.removeTargets(operation);
@@ -184,25 +232,25 @@ class PatientDocumentDeletionService
                 deletions.audit(operation.id(), "consultation", operation.consultationId(), "DELETE");
             }
         }
-        deletions.complete(operation.id(), claim);
+        return deletions.complete(operation.id(), claim) ? "COMPLETED" : "NO_ROW_CHANGED";
     }
 
-    private void recordFailure(PatientDocumentDeletionStatus operation, UUID claim)
+    private String recordFailure(PatientDocumentDeletionStatus operation, UUID claim)
     {
-        transactions.executeWithoutResult(tx ->
+        return transactions.execute(tx ->
         {
             if (!deletions.owns(operation.id(), claim))
             {
-                return;
+                return "CLAIM_LOST";
             }
             // Acceptance already fenced admission. Check every target, not just this volume's bounded batch.
             if (attempts.hasUnsettledWriter(operation))
             {
-                deletions.defer(operation.id(), claim);
-                return;
+                return deletions.defer(operation.id(), claim) ? "DEFERRED_UNSETTLED_WRITER" : "NO_ROW_CHANGED";
             }
-            deletions.failed(operation.id(), claim);
+            boolean changed = deletions.failed(operation.id(), claim);
             deletions.audit(operation.id(), "document", operation.id(), "UPDATE");
+            return changed ? "FAILED_RETRYABLE" : "NO_ROW_CHANGED";
         });
     }
 }

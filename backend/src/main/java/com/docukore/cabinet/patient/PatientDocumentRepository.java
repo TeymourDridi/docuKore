@@ -30,7 +30,7 @@ class PatientDocumentRepository
         db.execute(c ->
         {
             try (var s = c.prepareStatement("SELECT archived_at FROM " + db.schema()
-                + ".patients WHERE id = ? AND cabinet_id = ?"))
+                + ".patients WHERE id = ? AND cabinet_id = ?", patientId))
             {
                 s.setObject(1, patientId);
                 s.setObject(2, TenantContext.requireCabinetId());
@@ -60,7 +60,7 @@ class PatientDocumentRepository
                 : "SELECT EXISTS (SELECT 1 FROM " + db.schema()
                     + ".consultations c JOIN " + db.schema() + ".patients p ON p.id=c.patient_id"
                     + " WHERE p.id=? AND p.cabinet_id=? AND c.id=?)";
-            try (var s = c.prepareStatement(sql))
+            try (var s = c.prepareStatement(sql, patientId, consultationId))
             {
                 s.setObject(1, patientId);
                 s.setObject(2, TenantContext.requireCabinetId());
@@ -96,7 +96,7 @@ class PatientDocumentRepository
         return db.execute(c ->
         {
             try (var s = c.prepareStatement("SELECT patient_id FROM " + db.schema()
-                + ".patient_documents WHERE id=?"))
+                + ".patient_documents WHERE id=?", documentId))
             {
                 s.setObject(1, documentId);
                 try (var r = s.executeQuery())
@@ -120,7 +120,7 @@ class PatientDocumentRepository
     {
         return db.execute(c ->
         {
-            try (var s = c.prepareStatement("SELECT * FROM " + db.schema() + ".patient_documents WHERE " + filter))
+            try (var s = c.prepareStatement("SELECT * FROM " + db.schema() + ".patient_documents WHERE " + filter, ids))
             {
                 for (int i = 0; i < ids.length; i++)
                 {
@@ -142,7 +142,8 @@ class PatientDocumentRepository
             try (var s = c.prepareStatement("INSERT INTO " + db.schema() + ".patient_documents"
                 + " (id,patient_id,consultation_id,upload_request_id,original_filename,declared_media_type,"
                 + "declared_size_bytes,category,uploaded_by,storage_provider,storage_key,storage_state)"
-                + " VALUES (?,?,?,?,?,?,?,?,?,?,?,'UPLOADING') ON CONFLICT (upload_request_id) DO NOTHING"))
+                + " VALUES (?,?,?,?,?,?,?,?,?,?,?,'UPLOADING') ON CONFLICT (upload_request_id) DO NOTHING",
+                id, patientId, consultationId, request, actor))
             {
                 Object[] values = {id, patientId, consultationId, request, filename, mime, declaredSize, category,
                     actor, candidate.provider().name(), candidate.key()};
@@ -168,7 +169,7 @@ class PatientDocumentRepository
         return db.execute(c ->
         {
             try (var s = c.prepareStatement("SELECT " + db.schema()
-                + ".patient_document_candidate(?,?,?,?,?,?,NULL,?)"))
+                + ".patient_document_candidate(?,?,?,?,?,?,NULL,?)", id))
             {
                 Object[] values = {id, state, type, size, digest, receipt == null ? null : receipt.version(), failure};
                 for (int i = 0; i < values.length; i++)
@@ -188,7 +189,7 @@ class PatientDocumentRepository
     {
         db.execute(c ->
         {
-            try (var s = c.prepareStatement("SELECT " + db.schema() + ".patient_document_discard_candidate(?)"))
+            try (var s = c.prepareStatement("SELECT " + db.schema() + ".patient_document_discard_candidate(?)", id))
             {
                 s.setObject(1, id);
                 s.execute();
@@ -208,7 +209,8 @@ class PatientDocumentRepository
         return db.execute(c ->
         {
             long total;
-            try (var s = c.prepareStatement("SELECT count(*) FROM " + db.schema() + ".patient_documents" + filter))
+            try (var s = c.prepareStatement("SELECT count(*) FROM " + db.schema() + ".patient_documents" + filter,
+                patientId, consultationId))
             {
                 s.setObject(1, patientId);
                 if (consultationId != null)
@@ -223,7 +225,7 @@ class PatientDocumentRepository
             }
             List<PatientDocumentResponse> items = new ArrayList<>();
             try (var s = c.prepareStatement("SELECT * FROM " + db.schema() + ".patient_documents" + filter
-                + " ORDER BY uploaded_at DESC,id DESC LIMIT ? OFFSET ?"))
+                + " ORDER BY uploaded_at DESC,id DESC LIMIT ? OFFSET ?", patientId, consultationId))
             {
                 int index = 1;
                 s.setObject(index++, patientId);
@@ -254,7 +256,7 @@ class PatientDocumentRepository
                 + " THEN deactivated_at WHEN ? THEN NULL ELSE COALESCE(deactivated_at,now()) END,"
                 + "deactivated_by=CASE WHEN CAST(? AS boolean) IS NULL THEN deactivated_by"
                 + " WHEN ? THEN NULL ELSE ? END,"
-                + "updated_at=now(),updated_by=? WHERE id=? AND storage_state='AVAILABLE'"))
+                + "updated_at=now(),updated_by=? WHERE id=? AND storage_state='AVAILABLE'", actor, id))
             {
                 Object[] values = {category, active, active, active, active, actor, actor, id};
                 for (int i = 0; i < values.length; i++)

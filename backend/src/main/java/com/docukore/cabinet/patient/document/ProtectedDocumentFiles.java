@@ -57,7 +57,7 @@ final class ProtectedDocumentFiles
             return normalized;
         } catch (IOException | SecurityException exception)
         {
-            throw unavailable();
+            throw unavailable(exception);
         }
     }
 
@@ -70,7 +70,7 @@ final class ProtectedDocumentFiles
         {
             if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || unsafeLink(directory))
             {
-                throw unavailable();
+                throw unavailable(exists);
             }
         }
         restrict(directory, true);
@@ -168,7 +168,7 @@ final class ProtectedDocumentFiles
             return staged;
         } catch (IOException exception)
         {
-            throw unavailable();
+            throw unavailable(exception);
         } finally
         {
             if (!transferred)
@@ -202,8 +202,8 @@ final class ProtectedDocumentFiles
             return count;
         } catch (RuntimeException failure)
         {
-            // Untrusted transport failures may contain source details; durable callbacks are not caught here.
-            throw unavailable();
+            // Protect untrusted transport details without translating durable callbacks outside this read.
+            throw unavailable(failure);
         }
     }
 
@@ -214,7 +214,7 @@ final class ProtectedDocumentFiles
             return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException exception)
         {
-            throw unavailable();
+            throw unavailable(exception);
         }
     }
 
@@ -239,5 +239,15 @@ final class ProtectedDocumentFiles
     static DocumentStorageException unavailable()
     {
         return new DocumentStorageException(DocumentStorageException.Code.UNAVAILABLE);
+    }
+
+    static DocumentStorageException unavailable(Throwable original)
+    {
+        if (original instanceof DocumentStorageException safe
+            && safe.code() == DocumentStorageException.Code.UNAVAILABLE)
+        {
+            return safe;
+        }
+        return new DocumentStorageException(DocumentStorageException.Code.UNAVAILABLE, original);
     }
 }

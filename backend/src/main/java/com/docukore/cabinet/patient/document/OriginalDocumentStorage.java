@@ -11,6 +11,9 @@ import java.util.function.Supplier;
  */
 public interface OriginalDocumentStorage
 {
+    /** @return the installation-selected provider for recovery routing, independent of storage health */
+    Provider provider();
+
     /**
      * Builds the physical namespace for this cabinet and immutable upload attempt; does not create artifacts.
      * @param cabinetId identifier of the cabinet that owns the document

@@ -64,7 +64,7 @@ class AppointmentRepository
 
     void requireReady()
     {
-        inTransaction(connection ->
+        inTransaction("READINESS", READY, connection ->
         {
             try (var statement = connection.prepareStatement(READY))
             {
@@ -84,7 +84,7 @@ class AppointmentRepository
 
     String timeZone()
     {
-        return inTransaction(connection -> readTimeZone(connection, false));
+        return inTransaction("TIME_ZONE_READ", null, connection -> readTimeZone(connection, false));
     }
 
     /**
@@ -381,7 +381,7 @@ class AppointmentRepository
             + " duration_minutes, status, reason, notes, cancellation_reason, version, created_at, updated_at,"
             + " created_by, updated_by) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM "
             + schema() + ".patients p WHERE p.id = ? AND p.cabinet_id = ?";
-        inTransaction(connection ->
+        inTransaction("APPOINTMENT_INSERT", sql, connection ->
         {
             try (var statement = connection.prepareStatement(sql))
             {
@@ -410,7 +410,7 @@ class AppointmentRepository
             + " duration_minutes = ?, status = ?, reason = ?, notes = ?, cancellation_reason = ?, version = ?,"
             + " updated_at = ?, updated_by = ? FROM " + schema() + ".patients AS p"
             + " WHERE p.id = a.patient_id AND p.cabinet_id = ? AND a.id = ? AND a.version = ?";
-        inTransaction(connection ->
+        inTransaction("APPOINTMENT_UPDATE", sql, connection ->
         {
             try (var statement = connection.prepareStatement(sql))
             {
@@ -449,7 +449,7 @@ class AppointmentRepository
             + " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM " + schema()
             + ".appointments a JOIN " + schema() + ".patients p ON p.id = a.patient_id"
             + " WHERE a.id = ? AND p.cabinet_id = ?";
-        inTransaction(connection ->
+        inTransaction("HISTORY_INSERT", sql, connection ->
         {
             var changedFields = connection.createArrayOf("text", event.changedFields().toArray(String[]::new));
             try
@@ -838,6 +838,11 @@ class AppointmentRepository
 
     private <T> T inTransaction(ReturningWork<T> work)
     {
+        return inTransaction("APPOINTMENT_QUERY", null, work);
+    }
+
+    private <T> T inTransaction(String stage, String sql, ReturningWork<T> work)
+    {
         TenantContext.requireCabinetId();
         var manager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
         if (manager == null || !manager.isJoinedToTransaction())
@@ -851,12 +856,14 @@ class AppointmentRepository
                 return work.execute(connection);
             } catch (SQLException failure)
             {
-                // Discard server details before Hibernate's SQL logger can expose scheduling or patient values.
-                if (isOverlapConflict(failure))
+                // Keep the driver failure out of Hibernate's SQLException conversion and ordinary warning logger.
+                boolean overlap = isOverlapConflict(failure);
+                AppointmentWriteDiagnostics.jdbcFailed(stage, sql, failure, overlap);
+                if (overlap)
                 {
-                    throw new Conflict();
+                    throw new Conflict(failure);
                 }
-                throw new Unavailable();
+                throw new Unavailable(failure);
             }
         });
     }
@@ -929,6 +936,14 @@ class AppointmentRepository
     /** A write violated the trusted appointment interval exclusion constraint. */
     static final class Conflict extends RuntimeException
     {
+        Conflict()
+        {
+        }
+
+        Conflict(SQLException failure)
+        {
+            super("Appointment interval conflict", failure);
+        }
     }
 
     /** The appointment version no longer matches the caller's expected version. */
@@ -939,6 +954,14 @@ class AppointmentRepository
     /** The tenant has not been upgraded or appointment persistence is unavailable. */
     static final class Unavailable extends RuntimeException
     {
+        Unavailable()
+        {
+        }
+
+        Unavailable(SQLException failure)
+        {
+            super("Appointment persistence is unavailable", failure);
+        }
     }
 
     /** A persisted appointment permanently locks the selected timezone, including cancelled appointments. */

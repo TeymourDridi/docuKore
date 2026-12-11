@@ -1,6 +1,10 @@
 package com.docukore.cabinet.patient;
 
-/** Fixed, public-safe clinical document failure; never wraps source/provider diagnostics. */
+import com.docukore.cabinet.patient.document.DocumentStorageException;
+
+import java.io.IOException;
+
+/** Fixed, public-safe clinical document failure; never attaches a raw source/provider throwable. */
 final class PatientDocumentFailure extends RuntimeException
 {
     /** Fixed public failure category. */
@@ -21,6 +25,20 @@ final class PatientDocumentFailure extends RuntimeException
         this.code = code;
         this.status = status;
         this.length = length;
+    }
+
+    static PatientDocumentFailure storageUnavailable(IOException failure)
+    {
+        var unavailable = new PatientDocumentFailure("DOCUMENT_STORAGE_UNAVAILABLE", 503);
+        unavailable.initCause(DocumentStorageException.unavailable(failure));
+        return unavailable;
+    }
+
+    static PatientDocumentFailure interrupted(RuntimeException storage)
+    {
+        var interrupted = new PatientDocumentFailure("DOCUMENT_TRANSFER_INTERRUPTED", 503);
+        interrupted.initCause(storage);
+        return interrupted;
     }
 
     String code()

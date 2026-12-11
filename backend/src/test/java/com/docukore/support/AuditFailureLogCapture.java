@@ -7,27 +7,29 @@ import ch.qos.logback.core.read.ListAppender;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
-import java.util.Locale;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Scoped diagnostic capture which never includes captured content in assertion failure output. */
+/** Request-thread snapshots from the internal diagnostic sink; assertion output never dumps captured rows. */
 public final class AuditFailureLogCapture implements AutoCloseable
 {
-    /** Class-local production diagnostic owner. */
-    private static final String REPOSITORY = "com.docukore.audit.AuditEventRepository";
-    /** Root capture includes provider and propagated application paths without changing logger levels. */
-    private final Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+    /** Includes audit, tenant and business events without relying on propagation to the root console. */
+    private final Logger internal = (Logger) LoggerFactory.getLogger("com.docukore.diagnostics.internal");
     /** Thread-safe snapshots retain request correlation before the request thread restores MDC. */
     private final SnapshotAppender appender = new SnapshotAppender();
+    /** Failure entity is allocated by the server even when its row subsequently rolls back. */
+    private static final Pattern ENTITY = Pattern.compile("\\bentityId=([0-9a-f-]{36})\\b");
 
     private AuditFailureLogCapture()
     {
-        appender.setContext(root.getLoggerContext());
+        appender.setContext(internal.getLoggerContext());
         appender.start();
-        root.addAppender(appender);
+        internal.addAppender(appender);
     }
 
     /** @return a capture which must be closed with try-with-resources */
@@ -37,59 +39,71 @@ public final class AuditFailureLogCapture implements AutoCloseable
     }
 
     /**
-     * Verify fixed audit diagnostics and absence of confidential values without printing captured data.
-     *
-     * @param category expected allowlisted failure category
-     * @param requestId expected opaque server correlation, or null when absent
-     * @param forbidden synthetic values which must not occur anywhere in diagnostics
+     * Find one correlated event, checking useful fields without printing the entire message on mismatch.
+     * @param requestId server-generated request correlation, null for non-request work
+     * @param name fixed event name
+     * @param fields required diagnostic information
+     * @return captured event including its throwable and MDC
      */
-    public void assertSafe(String category, String requestId, String... forbidden)
+    public ILoggingEvent event(String requestId, String name, String... fields)
     {
-        List<ILoggingEvent> events = appender.snapshot();
-        List<ILoggingEvent> failures = events.stream()
-            .filter(event -> REPOSITORY.equals(event.getLoggerName())).toList();
-        assertEquals(1, failures.size(), "Exactly one audit failure diagnostic is required");
-        ILoggingEvent failure = failures.getFirst();
-        assertTrue(failure.getLevel() == Level.ERROR, "Audit failure must be actionable ERROR");
-        assertTrue(("event=AUDIT_INSERT_FAILED failure=" + category).equals(failure.getFormattedMessage()),
-            "Audit failure must contain only a fixed event and allowlisted category");
-        assertTrue(java.util.Objects.equals(requestId, failure.getMDCPropertyMap().get("requestId")),
-            "Audit diagnostic must retain the current request correlation");
-        for (ILoggingEvent event : events)
+        var matches = appender.snapshot().stream()
+            .filter(e -> Objects.equals(requestId, e.getMDCPropertyMap().get("requestId")))
+            .filter(e -> e.getFormattedMessage().startsWith("event=" + name + " ")).toList();
+        assertEquals(1, matches.size(), "Expected exactly one correlated " + name);
+        var result = matches.getFirst();
+        for (String field : fields)
         {
-            assertTrue(event.getThrowableProxy() == null, "Captured diagnostics must not attach a throwable");
-            String message = event.getFormattedMessage();
-            String lower = message.toLowerCase(Locale.ROOT);
-            for (String marker : List.of("failing row contains", "sqlstate", "insert into", "select ",
-                "constraint \"", "org.postgresql", "synthetic-secret", "bind parameter"))
-            {
-                assertFalse(lower.contains(marker), "Captured diagnostics contain a forbidden database marker");
-            }
-            for (String value : forbidden)
-            {
-                if (value != null && !value.isEmpty())
-                {
-                    assertFalse(message.contains(value), "Captured diagnostics contain a forbidden synthetic value");
-                    Object[] arguments = event.getArgumentArray();
-                    if (arguments != null)
-                    {
-                        for (Object argument : arguments)
-                        {
-                            assertFalse(String.valueOf(argument).contains(value),
-                                "Captured diagnostic arguments contain a forbidden synthetic value");
-                        }
-                    }
-                }
-            }
-            assertFalse(event.getLoggerName().startsWith("org.hibernate.orm.jdbc.error"),
-                "Audit rejection must be intercepted before Hibernate JDBC error logging");
+            assertTrue(result.getFormattedMessage().contains(field), () -> "Missing " + name
+                + " diagnostic field: " + field.split("=", 2)[0]);
         }
+        return result;
+    }
+
+    /** Counts warnings about one fictional attempt without exposing diagnostic payloads on assertion failure.
+     * @param attempt journal identity
+     * @return warnings or errors identifying this attempt
+     */
+    public long warningsForAttempt(UUID attempt)
+    {
+        return appender.snapshot().stream().filter(e -> e.getLevel().isGreaterOrEqual(Level.WARN))
+            .filter(e -> e.getFormattedMessage().contains("attemptId=" + attempt)).count();
+    }
+
+    /**
+     * Assert a real PostgreSQL rejection, its full original throwable and the subsequent completion callback.
+     * @param requestId server correlation
+     * @param state PostgreSQL SQLSTATE
+     * @param fields expected context for this particular failure
+     * @return server-allocated ID of the rejected subject, for correlation with other stages
+     */
+    public UUID assertRolledBack(String requestId, String state, String... fields)
+    {
+        var failure = event(requestId, "AUDIT_INSERT_FAILED", fields);
+        assertEquals(Level.ERROR, failure.getLevel());
+        String message = failure.getFormattedMessage();
+        assertTrue(message.contains("sqlState=" + state) && message.contains("vendorCode=0"));
+        assertTrue(message.contains("rollbackOnly=true") && message.contains("transactionActive=true"));
+        assertTrue(message.contains("INSERT INTO") && message.contains("audit_logs"));
+        var original = failure.getThrowableProxy();
+        while (original != null && !"org.postgresql.util.PSQLException".equals(original.getClassName()))
+        {
+            original = original.getCause();
+        }
+        assertNotNull(original, "Expected the original PostgreSQL exception on the diagnostic");
+        assertTrue(original.getStackTraceElementProxyArray().length > 0);
+        assertTrue(original.getMessage() != null && !original.getMessage().isBlank());
+        var entity = ENTITY.matcher(message);
+        assertTrue(entity.find(), "Audit failure must identify the uncommitted entity");
+        UUID entityId = UUID.fromString(entity.group(1));
+        event(requestId, "AUDIT_TRANSACTION_COMPLETED", "outcome=ROLLED_BACK", "entityId=" + entityId);
+        return entityId;
     }
 
     @Override
     public void close()
     {
-        root.detachAppender(appender);
+        internal.detachAppender(appender);
         appender.stop();
     }
 

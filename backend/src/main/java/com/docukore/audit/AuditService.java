@@ -82,7 +82,19 @@ public class AuditService
                     public void afterCommit()
                     {
                         requireTenant(snapshot.cabinetId(), schema);
-                        views.executeWithoutResult(viewStatus -> auditRepository.save(snapshot));
+                        try
+                        {
+                            views.executeWithoutResult(viewStatus -> auditRepository.save(snapshot));
+                        } catch (AuditInsertFailure failure)
+                        {
+                            // The insert diagnostic describes the NEW transaction, not the completed read.
+                            AuditInsertDiagnostics.LOG.warn("event=VIEW_AUDIT_AFTER_COMMIT_FAILED readOutcome=COMMITTED"
+                                + " auditId={} "
+                                + "cabinetId={} schema={} actorId={} entityType={} entityId={}", snapshot.id(),
+                                snapshot.cabinetId(), schema, snapshot.userId(), snapshot.entityType(),
+                                snapshot.entityId());
+                            throw failure;
+                        }
                     }
                 });
             } else

@@ -8,6 +8,7 @@ import com.docukore.cabinet.patient.document.OriginalDocumentStorage.Candidate;
 import com.docukore.cabinet.patient.document.OriginalDocumentStorage.Provider;
 import com.docukore.cabinet.patient.document.S3DelayedMutationFixture;
 import com.docukore.cabinet.patient.document.S3OriginalDocumentStorage;
+import com.docukore.support.AuditFailureLogCapture;
 import com.docukore.support.OwnedTestDatabase;
 import com.docukore.support.SharedSpringBootTest;
 import com.docukore.support.TestFixtures;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -317,6 +319,53 @@ class PatientDocumentHttpIntegrationTest extends SharedSpringBootTest
     }
 
     @Test
+    void interruptedReadsReturnJsonOnlyBeforeTheResponseCommits() throws Exception
+    {
+        var browser = login(writer);
+        UUID patient = patient(first);
+        var image = new BufferedImage(160, 160, BufferedImage.TYPE_INT_RGB);
+        var pixels = new java.util.Random(17).ints(image.getWidth() * image.getHeight()).toArray();
+        image.setRGB(0, 0, image.getWidth(), image.getHeight(), pixels, 0, image.getWidth());
+        var encoded = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", encoded);
+        byte[] bytes = encoded.toByteArray();
+        assertTrue(bytes.length > 65536);
+        UUID document = UUID.fromString(json(browser.upload(patient, null, UUID.randomUUID(), bytes, true), 201)
+            .get("id").asString());
+        String path = docPath(patient, document) + "/download";
+        storage.interruptRead = primary(document).receipt();
+        try
+        {
+            var before = browser.send(browser.request(path).header("Range", "bytes=2-9").GET());
+            error(before, 503, "DOCUMENT_STORAGE_UNAVAILABLE");
+            assertEquals("Document operation could not be completed.", JSON.readTree(before.body()).get("message")
+                .asString());
+            assertTrue(before.headers().firstValue("Content-Type").orElseThrow().startsWith("application/json"));
+            for (String header : List.of("Content-Disposition", "Content-Range", "Accept-Ranges"))
+            {
+                assertTrue(before.headers().firstValue(header).isEmpty(), header);
+            }
+
+            var after = browser.client.send(browser.request(path).GET().build(),
+                HttpResponse.BodyHandlers.ofInputStream());
+            try (var body = after.body())
+            {
+                assertEquals(200, after.statusCode());
+                assertEquals(bytes.length, after.headers().firstValueAsLong("Content-Length").orElseThrow());
+                assertArrayEquals(Arrays.copyOf(bytes, 32768), body.readNBytes(32768));
+                // A committed short body must terminate promptly, not append JSON or hang until keep-alive expires.
+                var end = java.util.concurrent.CompletableFuture.runAsync(() ->
+                    assertThrows(java.io.IOException.class, body::read));
+                end.get(5, TimeUnit.SECONDS);
+            }
+        } finally
+        {
+            storage.interruptRead = null;
+        }
+        assertArrayEquals(bytes, browser.get(path).body());
+    }
+
+    @Test
     void categoryOnlyPatchPreservesActivationAndOriginalBytes() throws Exception
     {
         Browser browser = login(writer);
@@ -510,6 +559,189 @@ class PatientDocumentHttpIntegrationTest extends SharedSpringBootTest
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void onlyMatchingProviderCanProbeAndUnresolvedCallsStopAtManualReview(boolean deleting) throws Exception
+    {
+        var browser = login(owner);
+        UUID patient = patient(first);
+        byte[] bytes = png(0x4411);
+        String attempts = table(first, "patient_document_upload_attempts");
+        try (var provider = new S3DelayedMutationFixture("CREATE"); var client = provider.client())
+        {
+            var hosted = new S3OriginalDocumentStorage(client, "fictional-bucket", "originals", ROOT.resolve("scratch"),
+                new DocumentUploadValidator());
+            storage.hosted = hosted;
+            var reservation = reserve(browser, patient, bytes);
+            UUID id = reservation.uploadId();
+            provider.releaseResponse();
+            error(browser.content(patient, id, bytes), 503, "DOCUMENT_STORAGE_UNAVAILABLE");
+            assertTrue(jdbc.queryForObject("SELECT settlement_recovery='RETRY_1M' AND recover_after="
+                + "updated_at+interval '1 minute' FROM " + attempts + " WHERE id=?", Boolean.class, id));
+            String initial = jdbc.queryForObject("SELECT recover_after::text FROM " + attempts + " WHERE id=?",
+                String.class, id);
+            String token = deleting ? impact(browser, patient).get("confirmationToken").asString() : null;
+            String location = deleting ? json(browser.delete(base(patient), token), 202).get("statusUrl").asString()
+                : null;
+            recover(); // Neither acceptance nor a routine scan should shorten the one-minute wait.
+            assertEquals(initial, jdbc.queryForObject("SELECT recover_after::text FROM " + attempts + " WHERE id=?",
+                String.class, id));
+            makeDue(id);
+            String timestamps = "SELECT recover_after::text || '/' || updated_at::text FROM " + attempts
+                + " WHERE id=?";
+            String before = jdbc.queryForObject(timestamps, String.class, id);
+            storage.hosted = null; // Same tenant, same volume, wrong provider.
+            try (var logs = AuditFailureLogCapture.open())
+            {
+                recover();
+                assertEquals(0, logs.warningsForAttempt(id));
+            }
+            assertEquals(0, provider.listings());
+            assertEquals(before, jdbc.queryForObject(timestamps, String.class, id), "LOCAL must not claim S3 work");
+            if (deleting)
+            {
+                assertTrue(jdbc.queryForObject("SELECT retry_at IS NULL AND claim_id IS NULL FROM "
+                    + table(first, "patient_document_deletions") + " WHERE patient_id=?", Boolean.class, patient));
+            }
+            storage.hosted = hosted;
+            try (var logs = AuditFailureLogCapture.open())
+            {
+                int probes = 0;
+                for (String expected : List.of("RETRY_15M", "RETRY_OVERNIGHT", "NEEDS_MANUAL_REVIEW"))
+                {
+                    if (deleting)
+                    {
+                        json(browser.post(location + "/retry"), 200);
+                    }
+                    makeDue(id); // Advance the stored deadline; do not sleep or change the system clock.
+                    recover();
+                    assertEquals(++probes, provider.listings(), "One read-only lookup per due CREATE");
+                    String due = switch (expected)
+                    {
+                        case "RETRY_15M" -> "recover_after=updated_at+interval '15 minutes'";
+                        case "RETRY_OVERNIGHT" -> "recover_after=(date_trunc('day',updated_at AT TIME ZONE 'UTC')"
+                            + "+interval '1 day 2 hours') AT TIME ZONE 'UTC'";
+                        default -> "true";
+                    };
+                    assertTrue(jdbc.queryForObject("SELECT settlement_recovery=? AND " + due + " AND NOT erased"
+                        + " AND provider_phase='CREATING' FROM " + attempts + " WHERE id=?",
+                        Boolean.class, expected, id));
+                    String scheduled = jdbc.queryForObject(timestamps, String.class, id);
+                    if (deleting)
+                    {
+                        json(browser.post(location + "/retry"), 200);
+                    }
+                    recover();
+                    assertEquals(scheduled, jdbc.queryForObject(timestamps, String.class, id));
+                }
+                makeDue(id); // Even a past deadline and new worker pass cannot resurrect manual review.
+                recover();
+                assertEquals(3, provider.listings(), "Retries and later scans must not issue extra probes");
+                provider.assertHealthy();
+                logs.event(null, "DOCUMENT_RECOVERY_REVIEW_REQUIRED", "attemptId=" + id, "outcome=NEEDS_MANUAL_REVIEW");
+                assertEquals(1, logs.warningsForAttempt(id));
+            }
+            assertEquals(1, count(reservation.documentId(), "patient_documents", "id"));
+            assertEquals(0, deleteAudits(reservation.documentId()));
+            assertEquals(1, provider.dispatches());
+            assertEquals(0, provider.aborts());
+            assertEquals(0, provider.deletes());
+        } finally
+        {
+            storage.hosted = null;
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void hostedLeavesFilesystemRecoveryForLocalEvenOnTheSameVolume(boolean deleting) throws Exception
+    {
+        Browser browser = login(owner);
+        UUID patient = patient(first);
+        var reservation = reserve(browser, patient, png(0x4403));
+        UUID id = reservation.uploadId();
+        var candidate = primary(reservation.documentId());
+        assertEquals(Provider.FILESYSTEM, candidate.provider());
+        String attempts = table(first, "patient_document_upload_attempts");
+        jdbc.update("UPDATE " + attempts + " SET reserve_until=now()-interval '1 minute' WHERE id=?", id);
+        String token = deleting ? impact(browser, patient).get("confirmationToken").asString() : null;
+        String location = deleting ? json(browser.delete(base(patient), token), 202).get("statusUrl").asString() : null;
+        makeDue(id);
+        String clocks = "SELECT recover_after::text || '/' || updated_at::text FROM " + attempts + " WHERE id=?";
+        String before = jdbc.queryForObject(clocks, String.class, id);
+        try (var provider = new S3DelayedMutationFixture("CREATE"); var client = provider.client();
+             var logs = AuditFailureLogCapture.open())
+        {
+            storage.hosted = new S3OriginalDocumentStorage(client, "fictional-bucket", "originals",
+                ROOT.resolve("scratch"), new DocumentUploadValidator());
+            recover();
+            assertEquals(before, jdbc.queryForObject(clocks, String.class, id), "HOSTED must not claim LOCAL work");
+            assertEquals(0, logs.warningsForAttempt(id));
+            assertEquals(0, provider.listings());
+            assertEquals(0, provider.dispatches());
+            provider.assertHealthy();
+            if (deleting)
+            {
+                assertTrue(jdbc.queryForObject("SELECT retry_at IS NULL AND claim_id IS NULL FROM "
+                    + table(first, "patient_document_deletions") + " WHERE patient_id=?", Boolean.class, patient));
+            }
+        } finally
+        {
+            storage.hosted = null;
+        }
+        recover();
+        assertEquals(0, count(id, "patient_document_upload_attempts", "id"));
+        assertEquals(0, count(reservation.documentId(), "patient_documents", "id"));
+        if (deleting)
+        {
+            assertEquals("COMPLETED", json(browser.get(location), 200).get("state").asString());
+            assertEquals(1, deleteAudits(reservation.documentId()));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CREATE,CreateMultipartUploadRequest,CREATE_NOT_SENT", "UPLOAD_PART,UploadPartRequest,PART_NOT_SENT",
+                "COMPLETE,CompleteMultipartUploadRequest,COMPLETE_NOT_SENT"})
+    void localSdkFailureRecordsNonDispatchWithoutAcknowledgingOrErasing(String phase, String request, String expected)
+        throws Exception
+    {
+        var browser = login(owner);
+        UUID patient = patient(first);
+        byte[] bytes = png(0x4402);
+        try (var provider = new S3DelayedMutationFixture(phase); var client = provider.failBeforeSigning(request))
+        {
+            provider.releaseResponse(); // A regression must fail an assertion, not hang the wire fixture.
+            storage.hosted = new S3OriginalDocumentStorage(client, "fictional-bucket", "originals",
+                ROOT.resolve("scratch"), new DocumentUploadValidator());
+            var reservation = reserve(browser, patient, bytes);
+            var candidate = primary(reservation.documentId());
+            provider.expectKey(candidate.key()); // Even a never-dispatched CREATE has a journal-owned cleanup prefix.
+            error(browser.content(patient, reservation.uploadId(), bytes), 503, "DOCUMENT_STORAGE_UNAVAILABLE");
+            assertEquals(0, provider.dispatches());
+            String attemptTable = table(first, "patient_document_upload_attempts");
+            assertEquals(expected, jdbc.queryForObject("SELECT provider_phase FROM " + attemptTable + " WHERE id=?",
+                String.class, reservation.uploadId()));
+            assertTrue(jdbc.queryForObject("SELECT NOT erased AND writer_state='UNCERTAIN' FROM " + attemptTable
+                + " WHERE id=?", Boolean.class, reservation.uploadId()));
+            assertEquals(0, json(browser.get(base(patient) + "/documents"), 200).get("totalElements").asInt());
+            assertEquals(0, provider.aborts());
+            assertEquals(0, provider.deletes());
+            assertEquals(!"CREATE".equals(phase), provider.hasArtifacts());
+            makeDue(reservation.uploadId());
+            recover();
+            provider.assertErased();
+            assertEquals("CREATE".equals(phase) ? 0 : 1, provider.aborts());
+            assertEquals(0, provider.deletes());
+            assertEquals(0, provider.dispatches(), "Recovery must not resend the failed mutation");
+            assertFalse(Files.exists(storage.scratch(candidate)));
+            assertEquals(0, count(reservation.uploadId(), "patient_document_upload_attempts", "id"));
+            assertEquals(0, deleteAudits(reservation.documentId()));
+        } finally
+        {
+            storage.hosted = null;
+        }
+    }
+
     @Test
     void failedHostedVerificationKeepsCompletedJournalButNeverPublishes() throws Exception
     {
@@ -578,6 +810,9 @@ class PatientDocumentHttpIntegrationTest extends SharedSpringBootTest
             provider.applyLateEffect();
             provider.assertLateArtifact(bytes);
             json(browser.post(location + "/retry"), 200);
+            recover();
+            assertEquals("PENDING", json(browser.get(location), 200).get("state").asString());
+            makeDue(attempt); // Retrying the deletion never shortens this attempt's evidence deadline.
             recover();
             assertEquals("COMPLETED", json(browser.get(location), 200).get("state").asString());
             provider.assertErased();
@@ -1005,7 +1240,7 @@ class PatientDocumentHttpIntegrationTest extends SharedSpringBootTest
     private boolean deletionDue(UUID operation, UUID volume)
     {
         return jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM " + table(first, "patient_document_deletions_due")
-            + "(?) WHERE operation_id=?)", Boolean.class, volume, operation);
+            + "(?,?) WHERE operation_id=?)", Boolean.class, volume, storage.provider().name(), operation);
     }
 
     private int deleteAudits(UUID document)
@@ -1201,7 +1436,13 @@ class PatientDocumentHttpIntegrationTest extends SharedSpringBootTest
 
     private static void error(HttpResponse<byte[]> response, int status, String code)
     {
-        assertEquals(code, json(response, status).get("code").asString());
+        var body = json(response, status);
+        assertEquals(code, body.get("code").asString());
+        String id = response.headers().firstValue("X-Request-ID").orElseThrow();
+        assertEquals(UUID.fromString(id).toString(), id);
+        assertEquals(id, body.path("requestId").asString());
+        assertEquals(id, body.path("correlationId").asString());
+        assertFalse(body.has("diagnostics"));
     }
 
     /** Real cookie-backed browser requests, including multipart parsing and CSRF filtering. */

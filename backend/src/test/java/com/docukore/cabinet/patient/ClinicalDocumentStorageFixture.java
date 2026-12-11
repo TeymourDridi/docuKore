@@ -39,12 +39,20 @@ final class ClinicalDocumentStorageFixture implements OriginalDocumentStorage
     volatile Candidate failCleanup;
     /** Exact candidate for which the worker stops after physical erase but before acknowledging it. */
     volatile Candidate crashAfterErase;
+    /** Only this original loses its transport after returning a prefix of the authorized range. */
+    volatile Receipt interruptRead;
 
     ClinicalDocumentStorageFixture(Path root)
     {
         this.root = root;
         this.delegate = new FilesystemOriginalDocumentStorage(root.resolve("originals"), root.resolve("scratch"),
             new DocumentUploadValidator());
+    }
+
+    @Override
+    public Provider provider()
+    {
+        return hosted == null ? Provider.FILESYSTEM : Provider.S3;
     }
 
     @Override
@@ -138,7 +146,28 @@ final class ClinicalDocumentStorageFixture implements OriginalDocumentStorage
     @Override
     public InputStream open(Receipt receipt, long offset, long length)
     {
-        return adapter(receipt.provider()).open(receipt, offset, length);
+        var opened = adapter(receipt.provider()).open(receipt, offset, length);
+        if (!receipt.equals(interruptRead))
+        {
+            return opened;
+        }
+        return new FilterInputStream(opened)
+        {
+            /** Prefix before the injected failure; large downloads exceed the servlet's response buffer. */
+            private int remaining = (int) Math.min(32768, length / 2);
+
+            @Override
+            public int read(byte[] bytes, int start, int count) throws IOException
+            {
+                if (remaining == 0)
+                {
+                    throw new IOException("Fictional transfer interruption");
+                }
+                int read = super.read(bytes, start, Math.min(remaining, count));
+                remaining -= read;
+                return read;
+            }
+        };
     }
 
     @Override

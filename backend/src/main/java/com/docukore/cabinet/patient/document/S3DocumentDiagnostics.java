@@ -1,5 +1,6 @@
 package com.docukore.cabinet.patient.document;
 
+import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
 import org.slf4j.Logger;
 import software.amazon.awssdk.core.exception.ApiCallAttemptTimeoutException;
 import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
@@ -14,15 +15,79 @@ import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 
-/** Private upload diagnostics. Provider text, paths and opaque identifiers never enter the application log. */
-final class S3UploadDiagnostics
+/** S3 stage evidence, not the outcome of the enclosing upload or recovery attempt. */
+final class S3DocumentDiagnostics
 {
-    private S3UploadDiagnostics()
+    /** Dedicated nonadditive destination. Never pass a throwable, request, receipt or response to it. */
+    private static final Logger LOG = PrivateDiagnostics.logger("document");
+    /** Real local frames, independent of provider-supplied exception stacks and filenames. */
+    private static final StackWalker FRAMES = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+
+    private S3DocumentDiagnostics()
     {
     }
 
-    static void service(Logger log, String phase, S3Exception failure)
+    /** Fixed operations; in particular a settlement observation is neither an upload nor an erasure. */
+    enum Operation
+    {
+        /** Multipart staging and publication. */
+        UPLOAD,
+        /** Authorized range read. */
+        OPEN,
+        /** Removal of settled artifacts. */
+        ERASE,
+        /** Read-only proof of a previously dispatched mutation. */
+        SETTLEMENT_PROBE
+    }
+
+    static DocumentStorageException failed(Operation operation, String phase, DocumentStorageException.Code publicCode,
+        Exception failure)
+    {
+        String fields;
+        if (failure instanceof S3Exception service)
+        {
+            fields = serviceFields(service);
+        } else if (failure instanceof DocumentStorageException storage)
+        {
+            fields = "failureCode=" + storage.code().name();
+        } else
+        {
+            fields = clientFields(failure);
+        }
+        report(operation, phase, fields, failure);
+        if (failure instanceof DocumentStorageException storage && storage.code() == publicCode)
+        {
+            return storage; // Preserve any private source/replay evidence, not a second wrapper.
+        }
+        return new DocumentStorageException(publicCode, failure);
+    }
+
+    static void stage(Operation operation, String phase, String code)
+    {
+        stage(operation, phase, code, null);
+    }
+
+    static void stage(Operation operation, String phase, String code, DocumentStorageException original)
+    {
+        report(operation, phase, "failureCode=" + code, original);
+    }
+
+    private static void report(Operation operation, String phase, String fields, Exception failure)
+    {
+        // The recovery coordinator warns once after the durable transition to manual review.
+        var event = operation == Operation.SETTLEMENT_PROBE ? LOG.atDebug() : LOG.atWarn();
+        if (operation == Operation.SETTLEMENT_PROBE ? LOG.isDebugEnabled() : LOG.isWarnEnabled())
+        {
+            String frames = failure == null ? localFrames()
+                : DocumentFailureProjection.render(failure) + "\nboundaryFrames=" + localFrames();
+            event.log("event=DOCUMENT_{}_FAILED operation={} scope=STAGE phase={} {} stackFrames={}",
+                operation.name(), operation.name(), phase, fields, frames);
+        }
+    }
+
+    static String serviceFields(S3Exception failure)
     {
         int status = failure.statusCode();
         String category = switch (status)
@@ -60,10 +125,10 @@ final class S3UploadDiagnostics
             case null, default -> null;
         };
         String boundedStatus = status >= 100 && status <= 599 ? Integer.toString(status) : "UNKNOWN";
-        log.warn("event=DOCUMENT_UPLOAD_FAILED operation=UPLOAD phase={} failureCode={} serviceStatus={}"
-                + " serviceCategory={} providerCode={} providerRequestIdHash={} extendedRequestIdHash={}",
-            phase, reason == null ? category : reason, boundedStatus, category, reason == null ? "UNKNOWN" : code,
-            fingerprint(failure.requestId()), fingerprint(failure.extendedRequestId()));
+        return "failureCode=" + (reason == null ? category : reason) + " serviceStatus=" + boundedStatus
+            + " serviceCategory=" + category + " providerCode=" + (reason == null ? "UNKNOWN" : code)
+            + " providerRequestIdHash=" + fingerprint(failure.requestId())
+            + " extendedRequestIdHash=" + fingerprint(failure.extendedRequestId());
     }
 
     private static String fingerprint(String id)
@@ -77,7 +142,7 @@ final class S3UploadDiagnostics
         return HexFormat.of().formatHex(hash, 0, 16);
     }
 
-    static void client(Logger log, String phase, RuntimeException failure)
+    private static String clientFields(Exception failure)
     {
         String type = switch (failure)
         {
@@ -85,12 +150,21 @@ final class S3UploadDiagnostics
             case ApiCallAttemptTimeoutException timeout -> "ApiCallAttemptTimeoutException";
             case SdkClientException sdk -> "SdkClientException";
             case java.io.UncheckedIOException io -> "UncheckedIOException";
+            case IOException io -> "IOException";
             case IllegalStateException state -> "IllegalStateException";
             case IllegalArgumentException argument -> "IllegalArgumentException";
             default -> "RuntimeException";
         };
-        log.warn("event=DOCUMENT_UPLOAD_FAILED operation=UPLOAD phase={} failureCode=CLIENT_FAILURE"
-            + " exceptionClass={} causeCategory={}", phase, type, causeCategory(failure));
+        return "failureCode=CLIENT_FAILURE exceptionClass=" + type + " causeCategory=" + causeCategory(failure);
+    }
+
+    private static String localFrames()
+    {
+        // A separately labelled catch site remains useful when a provider sent no verifiable original frame.
+        return FRAMES.walk(frames -> frames.filter(frame -> frame.getDeclaringClass() == S3OriginalDocumentStorage.class
+                || frame.getDeclaringClass() == DocumentRangeInputStream.class)
+            .limit(4).map(frame -> frame.getDeclaringClass().getSimpleName() + "." + frame.getMethodName()
+                + ":" + frame.getLineNumber()).collect(Collectors.joining(",")));
     }
 
     private static String causeCategory(Throwable cause)

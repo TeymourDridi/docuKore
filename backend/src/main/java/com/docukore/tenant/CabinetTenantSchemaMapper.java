@@ -1,14 +1,22 @@
 package com.docukore.tenant;
 
+import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
 import com.docukore.platform.PlatformProperties;
 import org.hibernate.context.spi.TenantSchemaMapper;
+import org.slf4j.Logger;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
+import java.sql.SQLException;
+import java.util.List;
 import java.util.UUID;
 
 public final class CabinetTenantSchemaMapper implements TenantSchemaMapper<UUID>
 {
+
+    /** Permanent catalog evidence and captured bindings belong only in the private sink. */
+    private static final Logger INTERNAL = PrivateDiagnostics.logger("tenant");
 
     /** JdbcTemplate for platform schema access. */
     private final JdbcTemplate platformJdbc;
@@ -51,7 +59,17 @@ public final class CabinetTenantSchemaMapper implements TenantSchemaMapper<UUID>
     public String schemaName(UUID cabinetId)
     {
         // Hibernate may already hold the pool's only connection: use the captured binding only.
-        TenantContext.requireMatches(cabinetId);
+        try
+        {
+            TenantContext.requireMatches(cabinetId);
+        } catch (IllegalStateException failure)
+        {
+            boolean bound = TenantContext.isPresent();
+            INTERNAL.warn("event=TENANT_SCHEMA_RESOLUTION_FAILED stage=BOUND_SCHEMA reason={} cabinetId={} schema={}",
+                bound ? "MISMATCH" : "NO_CONTEXT", bound ? TenantContext.requireCabinetId() : null,
+                bound ? TenantContext.getSchemaName() : null);
+            throw failure;
+        }
         return TenantContext.getSchemaName();
     }
 
@@ -67,11 +85,40 @@ public final class CabinetTenantSchemaMapper implements TenantSchemaMapper<UUID>
         {
             throw new IllegalArgumentException("A valid cabinet UUID is required");
         }
-        var schemas = platformJdbc.query(identityQuery, (row, index) -> row.getString("schema_name"), cabinetId);
+        List<String> schemas;
+        try
+        {
+            schemas = platformJdbc.query(identityQuery, (row, index) -> row.getString("schema_name"), cabinetId);
+        } catch (DataAccessException failure)
+        {
+            reportCatalogFailure("TENANT_SCHEMA_RESOLUTION_FAILED", "IDENTITY", cabinetId, null, identityQuery,
+                failure);
+            throw failure;
+        }
         if (schemas.size() != 1)
         {
+            INTERNAL.warn("event=TENANT_SCHEMA_RESOLUTION_FAILED stage=IDENTITY reason=EVIDENCE_COUNT cabinetId={} "
+                + "matches={}", cabinetId, schemas.size());
             throw new IllegalStateException("Cabinet schema identity is unavailable or invalid");
         }
-        return schemas.getFirst();
+        String schema = schemas.getFirst();
+        INTERNAL.debug("event=TENANT_SCHEMA_RESOLVED stage=IDENTITY cabinetId={} schema={}", cabinetId, schema);
+        return schema;
+    }
+
+    static void reportCatalogFailure(String event, String stage, UUID cabinetId, String schema, String sql,
+        DataAccessException failure)
+    {
+        Throwable original = failure.getMostSpecificCause();
+        SQLException driver = original instanceof SQLException jdbc ? jdbc : null;
+        var record = INTERNAL.atError();
+        // A datasource acquisition error can contain a credential-bearing connection string, not a rejected query.
+        if (!(failure instanceof org.springframework.jdbc.CannotGetJdbcConnectionException))
+        {
+            record.setCause(driver == null ? failure : driver);
+        }
+        record.log("event={} stage={} reason=DATABASE cabinetId={} schema={} sqlState={} vendorCode={} "
+            + "exceptionClass={} sql={}", event, stage, cabinetId, schema, driver == null ? null : driver.getSQLState(),
+            driver == null ? null : driver.getErrorCode(), original.getClass().getName(), sql);
     }
 }

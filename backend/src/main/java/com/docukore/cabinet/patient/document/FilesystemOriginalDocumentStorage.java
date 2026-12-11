@@ -1,5 +1,8 @@
 package com.docukore.cabinet.patient.document;
 
+import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
+import org.slf4j.Logger;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.channels.Channels;
@@ -16,6 +19,8 @@ import java.util.function.Supplier;
 /** LOCAL protected persistent filesystem, with exclusive creation and no request-derived paths. */
 public final class FilesystemOriginalDocumentStorage implements OriginalDocumentStorage
 {
+    /** Secondary cleanup failures are independent of the stage failure that is rethrown. */
+    private static final Logger LOG = PrivateDiagnostics.logger("document");
     /** Protected persistent originals directory. */
     private final Path root;
     /** Protected spool on the same filesystem. */
@@ -47,8 +52,14 @@ public final class FilesystemOriginalDocumentStorage implements OriginalDocument
             ProtectedDocumentFiles.restrict(this.scratch, true);
         } catch (IOException exception)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw ProtectedDocumentFiles.unavailable(exception);
         }
+    }
+
+    @Override
+    public Provider provider()
+    {
+        return Provider.FILESYSTEM;
     }
 
     @Override
@@ -81,7 +92,14 @@ public final class FilesystemOriginalDocumentStorage implements OriginalDocument
             return staged;
         } catch (RuntimeException failure)
         {
-            staged.close();
+            try
+            {
+                staged.close();
+            } catch (RuntimeException closing)
+            {
+                LOG.warn("event=DOCUMENT_STAGE_CLEANUP_FAILED stage=CLOSE_STAGED attemptId={} evidence={}",
+                    candidate.attemptId(), DocumentFailureProjection.render(closing));
+            }
             throw failure;
         }
     }
@@ -116,7 +134,7 @@ public final class FilesystemOriginalDocumentStorage implements OriginalDocument
             return candidate.receipt();
         } catch (IOException | RuntimeException exception)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw ProtectedDocumentFiles.unavailable(exception);
         }
     }
 
@@ -147,9 +165,10 @@ public final class FilesystemOriginalDocumentStorage implements OriginalDocument
                 try
                 {
                     channel.close();
-                } catch (IOException ignored)
+                } catch (IOException closing)
                 {
-                    // Preserve the fixed safe failure category.
+                    // Keep secondary OS evidence on the private original, not on a renderable public exception.
+                    exception.addSuppressed(closing);
                 }
             }
             if (exception instanceof DocumentStorageException safe)
@@ -158,9 +177,9 @@ public final class FilesystemOriginalDocumentStorage implements OriginalDocument
             }
             if (exception instanceof NoSuchFileException)
             {
-                throw new DocumentStorageException(DocumentStorageException.Code.NOT_FOUND);
+                throw new DocumentStorageException(DocumentStorageException.Code.NOT_FOUND, exception);
             }
-            throw ProtectedDocumentFiles.unavailable();
+            throw ProtectedDocumentFiles.unavailable(exception);
         }
     }
 
@@ -209,7 +228,7 @@ public final class FilesystemOriginalDocumentStorage implements OriginalDocument
             Files.deleteIfExists(file);
         } catch (IOException | SecurityException exception)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw ProtectedDocumentFiles.unavailable(exception);
         }
     }
 

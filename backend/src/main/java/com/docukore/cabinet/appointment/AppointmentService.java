@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Authorized cabinet agenda orchestration on the existing tenant transaction boundary. */
@@ -77,21 +78,29 @@ class AppointmentService
 
     AgendaContextResponse setTimeZone(AgendaTimeZoneRequest request)
     {
-        return write(() ->
+        return write("SET_TIME_ZONE", diagnostic ->
         {
             request.validate();
+            diagnostic.input = () -> "timeZone=" + request.timeZone();
+            diagnostic.stage = "READINESS";
             repository.requireReady();
+            diagnostic.stage = "AUTHORIZATION";
             if (!authorization.isOwner(cabinet(), currentAccount.requireId()))
             {
                 throw new AccessDeniedException("Agenda timezone setup is denied");
             }
+            diagnostic.stage = "TIME_ZONE_LOCK";
             String previous = repository.lockTimeZone();
+            diagnostic.stage = "AUTHORIZATION";
             requireWrite();
+            diagnostic.stage = "TIME_ZONE_UPDATE";
             String selected = repository.setTimeZone(request.timeZone());
             if (!Objects.equals(previous, selected))
             {
+                diagnostic.stage = "AUDIT_INSERT";
                 audit("cabinet", cabinet(), "UPDATE");
             }
+            diagnostic.stage = "CONTEXT_READ";
             return contextFor(selected);
         });
     }
@@ -125,26 +134,37 @@ class AppointmentService
 
     AppointmentResponse create(CreateAppointmentRequest request)
     {
-        return write(() ->
+        return write("CREATE", diagnostic ->
         {
             request.validate();
+            diagnostic.input = () -> "requestedPatientId=" + request.patientId() + " localStart=" + request.localStart()
+                + " utcOffset=" + request.utcOffset() + " durationMinutes=" + request.durationMinutes()
+                + " reason=" + request.reason() + " notes=" + request.notes();
+            diagnostic.stage = "READINESS";
             repository.requireReady();
+            diagnostic.stage = "TIME_ZONE_LOCK";
             String zone = repository.lockConfiguredTimeZone();
             var resolved = resolve(request.localStart(), request.utcOffset(), zone, request.durationMinutes());
+            diagnostic.stage = "PATIENT_LOCK";
             if (repository.lockPatient(request.patientId()))
             {
                 throw new PatientUnavailable();
             }
+            diagnostic.stage = "AUTHORIZATION";
             requireWrite();
             UUID actor = currentAccount.requireId();
             Instant at = timestamp();
             var row = new AppointmentRepository.Row(UUID.randomUUID(), request.patientId(), null, null, null, null,
                 resolved.startsAt(), resolved.endsAt(), request.durationMinutes(), AppointmentStatus.SCHEDULED,
                 optional(request.reason(), 255), optional(request.notes(), 2000), null, 1, at, at, actor, actor);
+            diagnostic.row = row;
+            diagnostic.stage = "APPOINTMENT_INSERT";
             repository.insert(row);
             event(null, row, "CREATED", List.of("starts_at", "ends_at", "duration_minutes", "status",
-                "reason", "notes"));
+                "reason", "notes"), diagnostic);
+            diagnostic.stage = "AUDIT_INSERT";
             audit("appointment", row.id(), "CREATE");
+            diagnostic.stage = "RESULT_READ";
             return response(required(row.id()), zone, clock.instant());
         });
     }
@@ -163,14 +183,25 @@ class AppointmentService
 
     AppointmentResponse update(UUID id, UpdateAppointmentRequest request)
     {
-        return write(() ->
+        return write("UPDATE", diagnostic ->
         {
             request.validate();
+            diagnostic.input = () -> "requestedId=" + id + " version=" + request.version()
+                + " localStart=" + request.localStart() + " utcOffset=" + request.utcOffset()
+                + " durationMinutes=" + request.durationMinutes() + " reason=" + request.reason()
+                + " notes=" + request.notes();
+            diagnostic.stage = "READINESS";
             repository.requireReady();
+            diagnostic.stage = "TIME_ZONE_READ";
             String zone = configuredTimeZone();
+            diagnostic.stage = "APPOINTMENT_READ";
             var original = required(id);
+            diagnostic.row = original;
+            diagnostic.stage = "PATIENT_LOCK";
             boolean archived = repository.lockPatient(original.patientId());
+            diagnostic.stage = "APPOINTMENT_LOCK";
             original = locked(id, original.patientId());
+            diagnostic.stage = "AUTHORIZATION";
             requireWrite();
             version(original, request.version());
             if (original.status() != AppointmentStatus.SCHEDULED)
@@ -202,21 +233,30 @@ class AppointmentService
             }
             var updated = revised(original, resolved.startsAt(), resolved.endsAt(), duration, original.status(),
                 reason, notes, original.cancellationReason());
-            persist(original, updated, rescheduled ? "RESCHEDULED" : "EDITED", changed);
+            persist(original, updated, rescheduled ? "RESCHEDULED" : "EDITED", changed, diagnostic);
             return response(updated, zone, clock.instant());
         });
     }
 
     AppointmentResponse status(UUID id, UpdateAppointmentStatusRequest request)
     {
-        return write(() ->
+        return write("STATUS", diagnostic ->
         {
             request.validate();
+            diagnostic.input = () -> "requestedId=" + id + " version=" + request.version() + " status="
+                + request.status() + " cancellationReason=" + request.cancellationReason();
+            diagnostic.stage = "READINESS";
             repository.requireReady();
+            diagnostic.stage = "TIME_ZONE_READ";
             String zone = configuredTimeZone();
+            diagnostic.stage = "APPOINTMENT_READ";
             var original = required(id);
+            diagnostic.row = original;
+            diagnostic.stage = "PATIENT_LOCK";
             repository.lockPatient(original.patientId());
+            diagnostic.stage = "APPOINTMENT_LOCK";
             original = locked(id, original.patientId());
+            diagnostic.stage = "AUTHORIZATION";
             requireWrite();
             version(original, request.version());
             if (original.status() == request.status())
@@ -232,7 +272,7 @@ class AppointmentService
                 request.status(), original.reason(), original.notes(), cancellation);
             List<String> changed = new ArrayList<>(List.of("status"));
             changed(changed, "cancellation_reason", original.cancellationReason(), cancellation);
-            persist(original, updated, "STATUS_CHANGED", changed);
+            persist(original, updated, "STATUS_CHANGED", changed, diagnostic);
             return response(updated, zone, clock.instant());
         });
     }
@@ -256,22 +296,28 @@ class AppointmentService
     }
 
     private void persist(AppointmentRepository.Row original, AppointmentRepository.Row updated,
-        String kind, List<String> changed)
+        String kind, List<String> changed, AppointmentWriteDiagnostics diagnostic)
     {
+        diagnostic.row = updated;
+        diagnostic.stage = "APPOINTMENT_UPDATE";
         repository.update(updated, original.version());
-        event(original, updated, kind, changed);
+        event(original, updated, kind, changed, diagnostic);
+        diagnostic.stage = "AUDIT_INSERT";
         audit("appointment", updated.id(), "UPDATE");
     }
 
     private void event(AppointmentRepository.Row previous, AppointmentRepository.Row updated,
-        String kind, List<String> changed)
+        String kind, List<String> changed, AppointmentWriteDiagnostics diagnostic)
     {
+        diagnostic.stage = "HISTORY_ATTRIBUTION";
         UUID actor = currentAccount.requireId();
-        repository.insertEvent(new AppointmentRepository.Event(UUID.randomUUID(), updated.id(), updated.version(),
+        var entry = new AppointmentRepository.Event(UUID.randomUUID(), updated.id(), updated.version(),
             kind, actor, authorization.isOwner(cabinet(), actor) ? "OWNER" : "MEMBER", updated.updatedAt(),
             previous == null ? null : previous.startsAt(), previous == null ? null : previous.endsAt(),
             previous == null ? null : previous.status(), updated.startsAt(), updated.endsAt(), updated.status(),
-            List.copyOf(changed)));
+            List.copyOf(changed));
+        diagnostic.stage = "HISTORY_INSERT";
+        repository.insertEvent(entry);
     }
 
     private AppointmentRepository.Row revised(AppointmentRepository.Row row, Instant start, Instant end,
@@ -361,7 +407,12 @@ class AppointmentService
 
     private UUID cabinet()
     {
-        UUID resolved = authorization.requireSoleAvailableCabinet(currentAccount.requireId());
+        return cabinet(currentAccount.requireId());
+    }
+
+    private UUID cabinet(UUID actor)
+    {
+        UUID resolved = authorization.requireSoleAvailableCabinet(actor);
         if (TenantContext.isPresent() && !TenantContext.requireCabinetId().equals(resolved))
         {
             throw new AccessDeniedException("Appointment cabinet access changed");
@@ -375,10 +426,27 @@ class AppointmentService
         return cabinetAccess.executeRead(cabinet, () -> reads.execute(status -> action.get()));
     }
 
-    private <T> T write(Supplier<T> action)
+    private <T> T write(String operation, Function<AppointmentWriteDiagnostics, T> action)
     {
-        UUID cabinet = cabinet();
-        return cabinetAccess.executeWrite(cabinet, () -> writes.execute(status -> action.get()));
+        UUID actor = currentAccount.requireId();
+        UUID cabinet = cabinet(actor);
+        return cabinetAccess.executeWrite(cabinet, () ->
+        {
+            var diagnostic = new AppointmentWriteDiagnostics(operation, actor, cabinet);
+            try
+            {
+                return writes.execute(status ->
+                {
+                    T result = action.apply(diagnostic);
+                    diagnostic.stage = "TRANSACTION_COMMIT";
+                    return result;
+                });
+            } catch (RuntimeException failure)
+            {
+                diagnostic.failed(failure);
+                throw failure;
+            }
+        });
     }
 
     private void audit(String type, UUID id, String operation)

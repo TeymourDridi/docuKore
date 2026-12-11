@@ -47,6 +47,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Real HTTP patient creation contract against the existing external PostgreSQL test database. */
@@ -530,14 +531,21 @@ class PatientCreationHttpIntegrationTest extends SharedSpringBootTest
                 HttpResponse<String> response = browser.post(request);
                 assertEquals(500, response.statusCode());
                 JsonNode error = JSON.readTree(response.body());
-                assertEquals(2, error.size());
+                assertEquals(Set.of("code", "message", "requestId", "correlationId"),
+                    Set.copyOf(error.propertyNames()));
                 assertEquals("UNAVAILABLE", error.get("code").asString());
                 assertEquals("Please try again later.", error.get("message").asString());
                 assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(""));
                 String requestId = response.headers().firstValue("X-Request-ID").orElseThrow();
                 assertEquals(requestId, UUID.fromString(requestId).toString());
-                capture.assertSafe("CONSTRAINT", requestId, first.schemaName(), first.cabinetId().toString(),
-                    owner.toString(), "task951_reject_create", "32 123 456", "+21632123456", note);
+                assertEquals(requestId, error.get("requestId").asString());
+                assertEquals(requestId, error.get("correlationId").asString());
+                UUID rejected = capture.assertRolledBack(requestId, "23514", "cabinetId=" + first.cabinetId(),
+                    "schema=" + first.schemaName(), "actorId=" + owner, "actorRole=OWNER", "entityType=patient",
+                    "operation=CREATE", "constraint=task951_reject_create", "table=audit_logs");
+                var context = capture.event(requestId, "PATIENT_CREATE_FAILED", "stage=AUDIT_INSERT",
+                    "entityId=" + rejected, note);
+                assertNull(context.getThrowableProxy(), "Business context must not duplicate the JDBC stack");
                 assertEquals(before, rowCounts(first));
             }
         } finally

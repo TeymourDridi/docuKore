@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.docukore.ApiErrorResponses;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,6 +21,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.List;
@@ -46,13 +48,16 @@ class AccountSessionFilterTest
     };
     /** Safe correlation value owned by the request boundary, not by this filter. */
     private static final String REQUEST_ID = "66666666-6666-6666-6666-666666666666";
+    /** JSON codec for wire contract assertions. */
+    private static final JsonMapper JSON = JsonMapper.builder().build();
     /** Mocked repository prevents all database access. */
     private final AccountRepository accounts = mock(AccountRepository.class);
-    /** Filter with the real allowlisted deployment configuration. */
+    /** Filter with the real allowlisted deployment configuration and HTTP response writer. */
     private final AccountSessionFilter filter = new AccountSessionFilter(accounts,
-            new DeploymentProperties(DeploymentProperties.Mode.LOCAL));
+        new DeploymentProperties(DeploymentProperties.Mode.LOCAL),
+        new AuthenticationErrors(new ApiErrorResponses(JSON, mock(com.docukore.DeveloperFailureDetails.class))));
     /** Real servlet request with fictional sensitive path and query values. */
-    private final MockHttpServletRequest request = new MockHttpServletRequest("GET", SENSITIVE[4]);
+    private final MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api" + SENSITIVE[4]);
     /** Real servlet response for business contract assertions. */
     private final MockHttpServletResponse response = new MockHttpServletResponse();
     /** Class-local logger under capture. */
@@ -122,8 +127,14 @@ class AccountSessionFilterTest
         filter.doFilter(request, response, chain);
 
         assertThat(response.getStatus()).isEqualTo(401);
-        assertThat(response.getContentAsString())
-                .isEqualTo("{\"code\":\"AUTHENTICATION_FAILED\",\"message\":\"Authentication failed.\"}");
+        var body = JSON.readTree(response.getContentAsByteArray());
+        assertThat(body.propertyNames()).containsExactlyInAnyOrder("code", "message", "requestId", "correlationId");
+        assertThat(body.get("code").asString()).isEqualTo("AUTHENTICATION_FAILED");
+        assertThat(body.get("message").asString()).isEqualTo("Authentication failed.");
+        String requestId = response.getHeader("X-Request-ID");
+        assertThat(UUID.fromString(requestId).toString()).isEqualTo(requestId).isNotEqualTo(REQUEST_ID);
+        assertThat(body.get("requestId").asString()).isEqualTo(requestId);
+        assertThat(body.get("correlationId").asString()).isEqualTo(requestId);
         assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
         assertThat(request.getSession(false)).isNull();
         assertThat(session).isNotNull();

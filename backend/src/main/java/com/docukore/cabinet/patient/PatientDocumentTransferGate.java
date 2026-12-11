@@ -113,9 +113,9 @@ final class PatientDocumentTransferGate
                 try
                 {
                     stream.close();
-                } catch (java.io.IOException ignored)
+                } catch (java.io.IOException failure)
                 {
-                    throw new PatientDocumentFailure("DOCUMENT_STORAGE_UNAVAILABLE", 503);
+                    throw PatientDocumentFailure.storageUnavailable(failure);
                 }
             }
         }

@@ -11,7 +11,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.slf4j.MDC;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -26,7 +25,8 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -65,6 +65,7 @@ class AuditEventRepositoryTest
         when(manager.isJoinedToTransaction()).thenReturn(true);
         when(manager.unwrap(Session.class)).thenReturn(session);
         when(session.getTenantIdentifierValue()).thenReturn(cabinet);
+        when(session.getTransaction()).thenReturn(mock(org.hibernate.Transaction.class));
         when(connection.prepareStatement(anyString())).thenReturn(statement);
         when(statement.executeUpdate()).thenReturn(1);
         doAnswer(invocation ->
@@ -98,18 +99,25 @@ class AuditEventRepositoryTest
     }
 
     @ParameterizedTest
-    @CsvSource({"22P02,INVALID_INPUT", "23505,DUPLICATE", "23514,CONSTRAINT",
-                "08006,UNAVAILABLE", "40001,UNAVAILABLE", "XX000,OTHER"})
-    void replacesDriverFailureWithOnlySafeCategory(String state, String category) throws Exception
+    @ValueSource(strings = {"22P02", "23505", "23514", "08006", "40001", "XX000"})
+    void retainsOriginalDriverStateVendorMessageAndChainedExceptions(String state) throws Exception
     {
-        when(statement.executeUpdate()).thenThrow(new SQLException("synthetic-secret-database-detail", state));
+        SQLException driver = new SQLException("fictional driver detail", state, 17);
+        SQLException next = new SQLException("fictional chained detail", "01000", 29);
+        driver.setNextException(next);
+        when(statement.executeUpdate()).thenThrow(driver);
+        var event = event();
+        event.setChangedFields("[\"status\"]");
         try (var logs = AuditFailureLogCapture.open())
         {
-            DataAccessException failure = assertThrows(DataAccessException.class, () -> repository.save(event()));
-            assertEquals("Audit persistence failed: " + category, failure.getMessage());
-            assertNull(failure.getCause());
-            assertEquals(0, failure.getSuppressed().length);
-            logs.assertSafe(category, null, "synthetic-secret-database-detail", "synthetic_audit");
+            DataAccessException failure = assertThrows(DataAccessException.class, () -> repository.save(event));
+            assertSame(driver, failure.getCause());
+            assertSame(next, driver.getNextException());
+            var error = logs.event(null, "AUDIT_INSERT_FAILED", "sqlState=" + state, "vendorCode=17",
+                "fictional driver detail", "entityId=" + event.entityId(), "changedFields=[\"status\"]");
+            assertNotNull(error.getThrowableProxy());
+            logs.event(null, "AUDIT_JDBC_NEXT_EXCEPTION", "sqlState=01000", "vendorCode=29",
+                "fictional chained detail");
         }
         verify(statement).close();
         verify(connection, never()).close();
@@ -123,9 +131,9 @@ class AuditEventRepositoryTest
         try (var logs = AuditFailureLogCapture.open())
         {
             DataAccessException failure = assertThrows(DataAccessException.class, () -> repository.save(event()));
-            assertEquals("Audit persistence failed: ROW_COUNT", failure.getMessage());
-            assertNull(failure.getCause());
-            logs.assertSafe("ROW_COUNT", null, "synthetic_audit");
+            assertTrue(failure.getMessage().contains("actual=" + count));
+            var rejected = logs.event(null, "AUDIT_INSERT_FAILED", "stage=ROW_COUNT", "actual=" + count);
+            assertNotNull(rejected.getThrowableProxy());
         }
         verify(connection, never()).commit();
         verify(connection, never()).close();
@@ -141,45 +149,43 @@ class AuditEventRepositoryTest
     }
 
     @Test
-    void nonSqlPrimaryDoesNotRetainRawStatementCloseFailure() throws Exception
+    void nonSqlPrimaryRetainsSuppressedStatementCloseFailure() throws Exception
     {
         var primary = new IllegalStateException("Synthetic non-SQL failure");
+        var close = new SQLException("fictional close detail", "08006");
         when(statement.executeUpdate()).thenThrow(primary);
-        org.mockito.Mockito.doThrow(new SQLException("synthetic-close-detail", "08006")).when(statement).close();
-        try (var logs = AuditFailureLogCapture.open())
-        {
-            assertSame(primary, assertThrows(IllegalStateException.class, () -> repository.save(event())));
-            assertEquals(0, primary.getSuppressed().length, "Raw close diagnostics must not escape on the primary");
-            logs.assertSafe("UNAVAILABLE", null, "synthetic-close-detail");
-        }
+        org.mockito.Mockito.doThrow(close).when(statement).close();
+        assertSame(primary, assertThrows(IllegalStateException.class, () -> repository.save(event())));
+        assertEquals(1, primary.getSuppressed().length);
+        assertSame(close, primary.getSuppressed()[0]);
         verify(statement).close();
         verify(connection, never()).close();
     }
 
     @Test
-    void statementPreparationFailureIsSanitizedBeforeProviderConversion() throws Exception
+    void preparationFailureIsReportedEvenWithoutSqlState() throws Exception
     {
-        when(connection.prepareStatement(anyString())).thenThrow(new SQLException("synthetic-prepare-detail"));
+        SQLException original = new SQLException("fictional prepare detail");
+        when(connection.prepareStatement(anyString())).thenThrow(original);
         try (var logs = AuditFailureLogCapture.open())
         {
             DataAccessException failure = assertThrows(DataAccessException.class, () -> repository.save(event()));
-            assertEquals("Audit persistence failed: OTHER", failure.getMessage());
-            assertNull(failure.getCause());
-            logs.assertSafe("OTHER", null, "synthetic-prepare-detail");
+            assertSame(original, failure.getCause());
+            logs.event(null, "AUDIT_INSERT_FAILED", "sqlState=null", "stage=PREPARE", original.getMessage());
         }
         verify(connection, never()).close();
     }
 
     @Test
-    void statementCloseFailureIsSanitizedBeforeProviderConversion() throws Exception
+    void statementCloseFailureRetainsItsOriginalCauseAndStage() throws Exception
     {
-        org.mockito.Mockito.doThrow(new SQLException("synthetic-close-detail", "08006")).when(statement).close();
+        var original = new SQLException("fictional close detail", "08006");
+        org.mockito.Mockito.doThrow(original).when(statement).close();
         try (var logs = AuditFailureLogCapture.open())
         {
             DataAccessException failure = assertThrows(DataAccessException.class, () -> repository.save(event()));
-            assertEquals("Audit persistence failed: UNAVAILABLE", failure.getMessage());
-            assertNull(failure.getCause());
-            logs.assertSafe("UNAVAILABLE", null, "synthetic-close-detail");
+            assertSame(original, failure.getCause());
+            logs.event(null, "AUDIT_INSERT_FAILED", "sqlState=08006", "stage=CLOSE", original.getMessage());
         }
     }
 
@@ -206,7 +212,7 @@ class AuditEventRepositoryTest
             try (var logs = AuditFailureLogCapture.open())
             {
                 assertThrows(DataAccessException.class, () -> repository.save(event()));
-                logs.assertSafe("CONSTRAINT", requestId, "synthetic-mdc-detail");
+                logs.event(requestId, "AUDIT_INSERT_FAILED", "sqlState=23514", "synthetic-mdc-detail");
             }
             assertEquals(requestId, MDC.get("requestId"));
             assertEquals("syntheticUnrelatedValue", MDC.get("syntheticUnrelatedKey"));

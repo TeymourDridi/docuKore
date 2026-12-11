@@ -1,5 +1,6 @@
 package com.docukore.cabinet.patient;
 
+import com.docukore.cabinet.patient.document.DocumentStorageException;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.ResponseEntity;
@@ -100,6 +101,7 @@ class PatientDocumentController
                         HttpServletResponse response)
     {
         var opened = documents.open(patient, document, requestedRange, download);
+        String stage = "PREPARE_RESPONSE";
         try (var input = opened.stream())
         {
             response.setStatus(opened.range().partial() ? 206 : 200);
@@ -122,22 +124,37 @@ class PatientDocumentController
             long remaining = opened.range().length();
             while (remaining > 0)
             {
+                stage = "READ_STREAM";
                 int read = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
                 if (read < 0)
                 {
                     throw new IOException("Original stream ended unexpectedly");
                 }
+                stage = "WRITE_RESPONSE";
                 output.write(buffer, 0, read);
                 remaining -= read;
             }
-        } catch (IOException failure)
+            stage = "CLOSE_READER";
+        } catch (IOException | DocumentStorageException failure)
         {
-            if (!response.isCommitted())
+            boolean committed = response.isCommitted();
+            opened.trace().at(stage);
+            opened.trace().failed("DOCUMENT_TRANSFER_INTERRUPTED", committed ? "RESPONSE_COMMITTED"
+                : "BEFORE_RESPONSE_COMMIT", failure);
+            RuntimeException translated = failure instanceof IOException io
+                ? PatientDocumentFailure.storageUnavailable(io) : (DocumentStorageException) failure;
+            if (committed)
             {
-                throw new PatientDocumentFailure("DOCUMENT_STORAGE_UNAVAILABLE", 503);
+                throw PatientDocumentFailure.interrupted(translated);
             }
-            // A committed transport failure cannot be reported as a successful complete original.
-            throw new PatientDocumentFailure("DOCUMENT_TRANSFER_INTERRUPTED", 503);
+            // Discard buffered bytes and document headers only. Keep cookies, security headers and request correlation.
+            response.resetBuffer();
+            response.setContentLengthLong(-1);
+            response.setContentType(null);
+            response.setHeader("Content-Disposition", null);
+            response.setHeader("Content-Range", null);
+            response.setHeader("Accept-Ranges", null);
+            throw translated;
         }
     }
 

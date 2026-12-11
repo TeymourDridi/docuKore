@@ -1,0 +1,10 @@
+# Installed Linux HOSTED only: bind the same private scratch directory across container replacements.
+services:
+  backend:
+    volumes:
+      - type: bind
+        source: "${DOCUKORE_DOCUMENTS_SCRATCH_ROOT:?Set an absolute Linux scratch path outside /app}"
+        target: "${DOCUKORE_DOCUMENTS_SCRATCH_ROOT:?Set an absolute Linux scratch path outside /app}"
+        bind:
+          # Do not let Docker silently create a root-owned directory on a mistyped host path.
+          create_host_path: false

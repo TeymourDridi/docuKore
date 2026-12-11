@@ -47,10 +47,17 @@ class PatientDocumentAttemptCleanup
         return ownership.ownerId();
     }
 
-    void recover(PatientDocumentUploadAttempt snapshot)
+    OriginalDocumentStorage.Provider provider()
+    {
+        return storage.provider();
+    }
+
+    void recover(PatientDocumentUploadAttempt snapshot, PatientDocumentDiagnostics trace)
     {
         // This is routing, not authority to erase. Both storage paths re-read under the guard.
         var state = transactions.execute(tx -> locked(snapshot));
+        trace.patient = state.document().patientId();
+        trace.consultation = state.document().consultationId();
         if (state.attempt().erased() || "DELETING".equals(state.document().state()))
         {
             return;
@@ -59,15 +66,29 @@ class PatientDocumentAttemptCleanup
         {
             if (!state.attempt().scratchClean())
             {
-                cleanPublishedScratch(snapshot);
+                trace.at("CLEAN_PUBLISHED_SCRATCH");
+                boolean recorded = cleanPublishedScratch(snapshot);
+                trace.observed("DOCUMENT_RECOVERY_CLEANUP", recorded ? "SCRATCH_CLEAN_RECORDED" : "NO_ROW_CHANGED");
             }
         } else
         {
+            trace.at("ERASE_ABANDONED");
             erase(snapshot, null, null);
+            trace.observed("DOCUMENT_RECOVERY_CLEANUP", "ERASURE_RECORDED");
         }
     }
 
-    void cleanPublishedScratch(PatientDocumentUploadAttempt snapshot)
+    void deferUnproven(PatientDocumentUploadAttempt attempt, PatientDocumentDiagnostics trace,
+        DocumentStorageException failure)
+    {
+        if (Boolean.TRUE.equals(transactions.execute(tx -> attempts.deferUnproven(attempt))))
+        {
+            trace.at("SETTLEMENT_" + attempt.call().phase());
+            trace.failed("DOCUMENT_RECOVERY_REVIEW_REQUIRED", "NEEDS_MANUAL_REVIEW", failure);
+        }
+    }
+
+    boolean cleanPublishedScratch(PatientDocumentUploadAttempt snapshot)
     {
         storage.cleanScratch(snapshot.candidate(), () -> transactions.executeWithoutResult(tx ->
         {
@@ -78,7 +99,7 @@ class PatientDocumentAttemptCleanup
                 throw busy();
             }
         }));
-        transactions.executeWithoutResult(tx -> attempts.scratchClean(snapshot.id()));
+        return transactions.execute(tx -> attempts.scratchClean(snapshot.id()));
     }
 
     void erase(PatientDocumentUploadAttempt snapshot, PatientDocumentDeletionStatus operation, UUID claim)
@@ -87,6 +108,14 @@ class PatientDocumentAttemptCleanup
         {
             var state = locked(snapshot);
             var doc = state.document();
+            var current = state.attempt();
+            // A queued scan is not a license to probe a later step or reopen terminal review.
+            if ("NEEDS_MANUAL_REVIEW".equals(current.settlementRecovery())
+                || (current.call() != null && (!current.call().equals(snapshot.call())
+                    || !current.settlementRecovery().equals(snapshot.settlementRecovery()))))
+            {
+                throw busy();
+            }
             if (operation == null)
             {
                 if (state.availablePrimary() || "DELETING".equals(doc.state())
@@ -145,6 +174,7 @@ class PatientDocumentAttemptCleanup
         lock.beforeDeletion(patient);
         var current = attempts.find(snapshot.id());
         if (!current.guarded() || !owner().equals(current.candidate().ownerId())
+            || provider() != current.candidate().provider()
             || !snapshot.documentId().equals(current.documentId()) || !snapshot.candidate().equals(current.candidate()))
         {
             throw busy();

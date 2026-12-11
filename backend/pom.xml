@@ -79,7 +79,7 @@
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
-            <scope>runtime</scope>
+            <!-- Diagnostics use the pinned driver's structured server error fields, not localized message parsing. -->
         </dependency>
 
         <!-- Flyway -->

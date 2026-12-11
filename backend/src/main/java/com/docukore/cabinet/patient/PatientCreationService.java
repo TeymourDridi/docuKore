@@ -7,12 +7,14 @@ import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
 import com.docukore.tenant.TenantContext;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
-import org.hibernate.exception.ConstraintViolationException;
+import jakarta.persistence.PersistenceException;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.DataAccessException;
 import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
@@ -79,25 +81,32 @@ public class PatientCreationService
         }
         String phone = normalizePhone(request.phone());
         LocalDate birth = parseBirthDate(request.dateOfBirth(), clock);
-        try
+        return cabinetAccess.executeWrite(cabinets.getFirst(), () ->
         {
-            return cabinetAccess.executeWrite(cabinets.getFirst(), () -> writes.execute(status ->
-                persist(request, actor, phone, birth)));
-        } catch (RuntimeException failure)
-        {
-            for (Throwable cause = failure; cause != null; cause = cause.getCause())
+            var diagnostic = new PatientCreationDiagnostics(TenantContext.requireCabinetId(),
+                TenantContext.getSchemaName(), actor);
+            try
             {
-                if (cause instanceof ConstraintViolationException violation
-                    && "unique_patient_number".equals(violation.getConstraintName()))
+                return writes.execute(status ->
                 {
-                    throw new NumberConflict();
+                    diagnostic.stage = "TRANSACTION_JOIN";
+                    var response = persist(request, actor, phone, birth, diagnostic);
+                    diagnostic.stage = "TRANSACTION_COMMIT";
+                    return response;
+                });
+            } catch (DataAccessException | PersistenceException | TransactionException failure)
+            {
+                if (diagnostic.failed(request, phone, failure))
+                {
+                    throw new NumberConflict(failure);
                 }
+                throw failure;
             }
-            throw failure;
-        }
+        });
     }
 
-    private PatientCreationResponse persist(CreatePatientRequest request, UUID actor, String phone, LocalDate birth)
+    private PatientCreationResponse persist(CreatePatientRequest request, UUID actor, String phone, LocalDate birth,
+        PatientCreationDiagnostics diagnostic)
     {
         EntityManager entityManager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
         if (entityManager == null || !entityManager.isJoinedToTransaction())
@@ -106,11 +115,18 @@ public class PatientCreationService
         }
         UUID cabinet = TenantContext.requireCabinetId();
         String schema = '"' + TenantContext.getSchemaName() + '"';
-        long number = ((Number) entityManager.createNativeQuery("SELECT nextval(CAST(:sequence AS regclass))")
+        String sequenceSql = "SELECT nextval(CAST(:sequence AS regclass))";
+        diagnostic.stage = "PATIENT_NUMBER";
+        diagnostic.sql = sequenceSql;
+        long number = ((Number) entityManager.createNativeQuery(sequenceSql)
             .setParameter("sequence", schema + ".patient_number_seq").getSingleResult()).longValue();
         String patientNumber = String.format(Locale.ROOT, "PAT-%06d", number);
         Patient patient = new Patient(UUID.randomUUID(), cabinet, patientNumber, request.firstName(),
             request.familyName(), actor, clock);
+        diagnostic.patientNumber = patientNumber;
+        diagnostic.patientId = patient.getId();
+        diagnostic.stage = "PATIENT_INSERT";
+        diagnostic.sql = null; // For the ORM write, the JDBCException supplies the actual SQL if available.
         if (birth != null)
         {
             patient.setBirthDate(new BirthDate(birth.getYear(), birth.getMonthValue(), birth.getDayOfMonth(),
@@ -119,14 +135,17 @@ public class PatientCreationService
         patient.setInitialNote(request.initialNote(), clock);
         Patient saved = patients.save(patient);
         entityManager.flush();
-        int inserted = entityManager.createNativeQuery("""
+        String contactSql = """
             INSERT INTO %s.patient_contacts
                 (id, patient_id, contact_type, value, value_normalized, is_primary_for_type, is_current, created_at)
             VALUES (:id, :patient, 'PHONE', :value, :normalized, true, true, :created)
             ON CONFLICT (value_normalized)
                 WHERE contact_type IN ('PHONE', 'MOBILE') AND is_current = true AND value_normalized IS NOT NULL
             DO NOTHING
-            """.formatted(schema))
+            """.formatted(schema);
+        diagnostic.stage = "CONTACT_INSERT";
+        diagnostic.sql = contactSql;
+        int inserted = entityManager.createNativeQuery(contactSql)
             .setParameter("id", UUID.randomUUID()).setParameter("patient", saved.getId())
             .setParameter("value", request.phone()).setParameter("normalized", phone)
             .setParameter("created", saved.getCreatedAt()).executeUpdate();
@@ -134,6 +153,8 @@ public class PatientCreationService
         {
             throw new PhoneConflict();
         }
+        diagnostic.stage = "AUDIT_INSERT";
+        diagnostic.sql = null;
         audit.recordEvent(cabinet, "patient", saved.getId(), "CREATE", null);
         return new PatientCreationResponse(saved.getId(), saved.getPatientNumber(), saved.getLegalGivenName(),
             saved.getLegalFamilyName(), phone, birth, saved.getInitialNote(), saved.getCreatedAt());
@@ -218,5 +239,9 @@ public class PatientCreationService
     /** The existing cabinet-local patient number constraint rejected the number. */
     static final class NumberConflict extends RuntimeException
     {
+        NumberConflict(RuntimeException failure)
+        {
+            super("Patient number conflict", failure);
+        }
     }
 }

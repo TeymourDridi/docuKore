@@ -1,14 +1,8 @@
 package com.docukore.cabinet.patient;
 
 import com.docukore.tenant.TenantContext;
-import jakarta.persistence.EntityManagerFactory;
-import jakarta.persistence.PersistenceException;
-import org.hibernate.Session;
-import org.hibernate.jdbc.ReturningWork;
-import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 import org.springframework.stereotype.Repository;
 
-import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,12 +12,12 @@ import java.util.UUID;
 @Repository
 class PatientDeletionRepository
 {
-    /** Tenant entity manager factory. */
-    private final EntityManagerFactory entityManagers;
+    /** Fixed statements share the protected document/deletion JDBC failure boundary. */
+    private final PatientDocumentPersistence db;
 
-    PatientDeletionRepository(EntityManagerFactory entityManagers)
+    PatientDeletionRepository(PatientDocumentPersistence db)
     {
-        this.entityManagers = entityManagers;
+        this.db = db;
     }
 
     Snapshot snapshot(UUID patientId)
@@ -33,9 +27,9 @@ class PatientDeletionRepository
                 incomplete_uploads, fingerprint
             FROM %s.patient_document_deletion_impact(?, ?)
             """.formatted(schema());
-        return inTransaction(connection ->
+        return db.executeDeletion(connection ->
         {
-            try (var statement = connection.prepareStatement(sql))
+            try (var statement = connection.prepareStatement(sql, patientId))
             {
                 statement.setObject(1, TenantContext.requireCabinetId());
                 statement.setObject(2, patientId);
@@ -60,10 +54,10 @@ class PatientDeletionRepository
      */
     boolean hasAppointmentHistory(UUID patientId)
     {
-        return inTransaction(connection ->
+        return db.executeDeletion(connection ->
         {
             // Older tenant schemas have no agenda. Inspect the catalog, never runtime Flyway history.
-            try (var relation = connection.prepareStatement("SELECT pg_catalog.to_regclass(?) IS NOT NULL"))
+            try (var relation = connection.prepareStatement("SELECT pg_catalog.to_regclass(?) IS NOT NULL", patientId))
             {
                 relation.setString(1, schema() + ".appointments");
                 try (var rows = relation.executeQuery())
@@ -77,7 +71,8 @@ class PatientDeletionRepository
             }
             try (var statement = connection.prepareStatement("SELECT EXISTS (SELECT 1 FROM " + schema()
                 + ".appointments AS appointment JOIN " + schema() + ".patients AS patient"
-                + " ON patient.id = appointment.patient_id WHERE patient.cabinet_id = ? AND patient.id = ?)"))
+                + " ON patient.id = appointment.patient_id WHERE patient.cabinet_id = ? AND patient.id = ?)",
+                patientId))
             {
                 statement.setObject(1, TenantContext.requireCabinetId());
                 statement.setObject(2, patientId);
@@ -93,9 +88,9 @@ class PatientDeletionRepository
     void deletePatient(UUID patientId)
     {
         String sql = "DELETE FROM %s.patients WHERE cabinet_id = ? AND id = ?".formatted(schema());
-        int deleted = inTransaction(connection ->
+        int deleted = db.executeDeletion(connection ->
         {
-            try (var statement = connection.prepareStatement(sql))
+            try (var statement = connection.prepareStatement(sql, patientId))
             {
                 statement.setObject(1, TenantContext.requireCabinetId());
                 statement.setObject(2, patientId);
@@ -116,9 +111,9 @@ class PatientDeletionRepository
             WHERE patient.cabinet_id = ? AND patient.id = ? AND child.patient_id = patient.id%s
             RETURNING child.id
             """.formatted(schema, record.table, schema, childId == null ? "" : " AND child.id = ?");
-        return inTransaction(connection ->
+        return db.executeDeletion(connection ->
         {
-            try (var statement = connection.prepareStatement(sql))
+            try (var statement = connection.prepareStatement(sql, patientId, childId))
             {
                 statement.setObject(1, TenantContext.requireCabinetId());
                 statement.setObject(2, patientId);
@@ -149,9 +144,9 @@ class PatientDeletionRepository
             WHERE patient.cabinet_id = ? AND patient.id = ?
             ORDER BY alert.created_at DESC, alert.id DESC
             """.formatted(schema, schema);
-        return inTransaction(connection ->
+        return db.executeDeletion(connection ->
         {
-            try (var statement = connection.prepareStatement(sql))
+            try (var statement = connection.prepareStatement(sql, patientId))
             {
                 statement.setObject(1, TenantContext.requireCabinetId());
                 statement.setObject(2, patientId);
@@ -172,26 +167,6 @@ class PatientDeletionRepository
     private static String schema()
     {
         return '"' + TenantContext.getSchemaName() + '"';
-    }
-
-    private <T> T inTransaction(ReturningWork<T> work)
-    {
-        var manager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
-        if (manager == null || !manager.isJoinedToTransaction())
-        {
-            throw new IllegalStateException("Deletion persistence requires a tenant transaction");
-        }
-        return manager.unwrap(Session.class).doReturningWork(connection ->
-        {
-            try
-            {
-                return work.execute(connection);
-            } catch (SQLException failure)
-            {
-                // Do not pass server error details (which can include clinical values) to Hibernate's SQL logger.
-                throw new PersistenceException("Record deletion persistence is unavailable");
-            }
-        });
     }
 
     /** Fixed clinical tables and audit categories. None is selected by request data. */

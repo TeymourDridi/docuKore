@@ -1,5 +1,6 @@
 package com.docukore.cabinet.patient.document;
 
+import com.docukore.cabinet.patient.document.OriginalDocumentStorage.Provider;
 import com.docukore.identity.DeploymentProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -36,6 +37,7 @@ public class DocumentStorageConfiguration
     public OriginalDocumentStorage originalDocumentStorage(DocumentStorageProperties properties,
         DeploymentProperties deployment, DocumentWriterOwnership ownership)
     {
+        var provider = deployment.local() ? Provider.FILESYSTEM : Provider.S3;
         try
         {
             var validator = new DocumentUploadValidator();
@@ -50,14 +52,14 @@ public class DocumentStorageConfiguration
                 || s3.region().isBlank() || properties.scratchRoot() == null
                 || !properties.scratchRoot().isAbsolute())
             {
-                return new UnavailableStorage();
+                return new UnavailableStorage(provider);
             }
             var client = s3ClientBuilder(s3).build();
             return new S3OriginalDocumentStorage(client, s3.bucket(), s3.prefix() == null ? "" : s3.prefix(),
                 properties.scratchRoot(), validator, ownership, DocumentTransferObserver.NONE);
         } catch (RuntimeException exception)
         {
-            return new UnavailableStorage();
+            return new UnavailableStorage(provider);
         }
     }
 
@@ -86,6 +88,7 @@ public class DocumentStorageConfiguration
             .httpClientBuilder(ApacheHttpClient.builder().maxConnections(4)
                 .connectionTimeout(Duration.ofSeconds(10)).socketTimeout(Duration.ofMinutes(2)))
             .overrideConfiguration(builder -> builder.retryStrategy(DefaultRetryStrategy.doNotRetry())
+                .addExecutionInterceptor(new S3DispatchWitness.Interceptor())
                 .apiCallAttemptTimeout(Duration.ofMinutes(5)).apiCallTimeout(Duration.ofMinutes(20)));
     }
 
@@ -112,8 +115,10 @@ public class DocumentStorageConfiguration
         throw ProtectedDocumentFiles.unavailable();
     }
 
-    /** Missing configuration only disables document operations, not unrelated application startup. */
-    private static final class UnavailableStorage implements OriginalDocumentStorage
+    /** Missing configuration only disables document operations, not unrelated application startup.
+     * @param provider installation-selected provider, even when its storage is unavailable
+     */
+    private record UnavailableStorage(Provider provider) implements OriginalDocumentStorage
     {
         @Override
         public Candidate prepare(UUID cabinetId, UUID documentId)

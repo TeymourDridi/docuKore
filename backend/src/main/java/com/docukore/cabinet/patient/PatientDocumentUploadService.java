@@ -82,13 +82,17 @@ class PatientDocumentUploadService
         PatientDocumentService.category(request.category());
         UUID actor = account.requireId();
         UUID cabinet = authorization.requireSoleAvailableCabinet(actor);
-        return write(cabinet, () ->
+        var trace = new PatientDocumentDiagnostics("RESERVE", cabinet, actor, patient);
+        trace.reservation = request.requestId();
+        trace.consultation = request.consultationId();
+        return trace.observe("DOCUMENT_RESERVATION_FAILED", () -> write(cabinet, trace, () ->
         {
             lock.beforeDeletion(patient);
             lock.requireNoPendingDeletion(patient, request.consultationId());
             documents.requireWritable(patient, request.consultationId());
             var existing = documents.request(request.requestId());
             UUID documentId = existing == null ? UUID.randomUUID() : existing.id();
+            trace.document = documentId;
             if (existing != null)
             {
                 if (!existing.patientId().equals(patient)
@@ -110,6 +114,8 @@ class PatientDocumentUploadService
                 }
             }
             UUID attemptId = UUID.randomUUID();
+            trace.attempt = attemptId;
+            trace.at("PREPARE_CANDIDATE");
             var candidate = storage.prepare(cabinet, attemptId);
             candidate.requireAttemptKey();
             if (!attemptId.equals(candidate.attemptId()) || !ownership.ownerId().equals(candidate.ownerId()))
@@ -118,12 +124,14 @@ class PatientDocumentUploadService
             }
             if (existing == null)
             {
+                trace.at("INSERT_DOCUMENT");
                 documents.insert(documentId, patient, request.consultationId(), request.requestId(), name, type,
                     request.declaredSizeBytes(), request.category(), actor, candidate);
             }
+            trace.at("INSERT_ATTEMPT");
             attempts.insert(documentId, candidate, actor);
             return new Reservation(attemptId, documentId);
-        });
+        }));
     }
 
     Uploaded upload(UUID patient, UUID uploadId, String contentType, Long contentLength, InputStream input)
@@ -135,14 +143,25 @@ class PatientDocumentUploadService
         }
         UUID actor = account.requireId();
         UUID cabinet = authorization.requireSoleAvailableCabinet(actor);
-        var attempt = write(cabinet, () ->
+        var trace = new PatientDocumentDiagnostics("LOAD_ATTEMPT", cabinet, actor, patient);
+        trace.attempt = uploadId;
+        return trace.observe("DOCUMENT_UPLOAD_FAILED", () -> transfer(trace, cabinet, actor, patient, uploadId,
+            contentLength, input));
+    }
+
+    private Uploaded transfer(PatientDocumentDiagnostics trace, UUID cabinet, UUID actor, UUID patient, UUID uploadId,
+        Long contentLength, InputStream input)
+    {
+        var attempt = write(cabinet, trace, () ->
         {
             var found = attempts.find(uploadId);
             if (!actor.equals(found.actor()))
             {
                 throw new PatientDocumentFailure("DOCUMENT_UPLOAD_NOT_FOUND", 404);
             }
+            trace.attempt(found);
             var stored = writable(patient, found);
+            trace.consultation = stored.consultationId();
             if (!found.guarded() || !ownership.ownerId().equals(found.candidate().ownerId())
                 || found.cancelled() || !"RESERVED".equals(found.writerState()))
             {
@@ -150,15 +169,18 @@ class PatientDocumentUploadService
             }
             return new Transfer(found, stored);
         });
+        trace.at("ADMIT_WRITER");
         try (var writer = transfers.admit(uploadId))
         {
-            var observer = new UploadJournal(cabinet, patient, attempt.row(), writer);
+            var observer = new UploadJournal(cabinet, patient, attempt.row(), writer, trace);
+            trace.at("STAGE");
             try
             {
                 Uploaded result;
                 try (var staged = storage.stage(input, attempt.row().candidate(), attempt.document().declaredSize(),
                     observer))
                 {
+                    trace.at("VALIDATE_STAGED");
                     if (contentLength != null && contentLength != staged.size())
                     {
                         throw new PatientDocumentFailure("DOCUMENT_LENGTH_MISMATCH", 400);
@@ -167,48 +189,58 @@ class PatientDocumentUploadService
                     {
                         throw new PatientDocumentFailure("DOCUMENT_TYPE_UNSUPPORTED", 415);
                     }
-                    result = publish(cabinet, patient, attempt, staged);
+                    result = publish(cabinet, patient, attempt, staged, trace);
+                    // publish returned through the short transaction; later scratch errors cannot undo it.
+                    trace.publication = result.replay() ? "REPLAY_VERIFIED" : "AVAILABLE_COMMITTED";
+                    trace.at("CLOSE_STAGED");
                 }
-                access.executeWrite(cabinet, () ->
+                trace.at(result.replay() ? "ERASE_REPLAY" : "CLEAN_PUBLISHED_SCRATCH");
+                String outcome = access.executeWrite(cabinet, () ->
                 {
+                    trace.captureTenant();
                     if (result.replay())
                     {
                         cleanup.erase(attempt.row(), null, null);
-                    } else
-                    {
-                        cleanup.cleanPublishedScratch(attempt.row());
+                        return "REPLAY_ERASURE_RECORDED";
                     }
-                    return null;
+                    return cleanup.cleanPublishedScratch(attempt.row()) ? "SCRATCH_CLEAN_RECORDED" : "NO_ROW_CHANGED";
                 });
+                trace.observed("DOCUMENT_UPLOAD_CLEANUP", outcome);
                 return result;
             } catch (RuntimeException failure)
             {
                 if (observer.admitted)
                 {
-                    // If this write also fails, the committed one-use admission/phase is already recoverable.
+                    // A committed one-use admission/phase survives even if this scheduling hint fails.
+                    String failedStage = trace.stage;
+                    trace.at("MARK_UNCERTAIN");
                     try
                     {
-                        write(cabinet, () ->
-                        {
-                            attempts.uncertain(uploadId);
-                            return null;
-                        });
-                    } catch (RuntimeException ignored)
+                        boolean changed = write(cabinet, trace, () -> attempts.uncertain(uploadId));
+                        trace.outcome = changed ? "HINT_RECORDED" : "HINT_NO_ROW_CHANGED";
+                    } catch (RuntimeException scheduling)
                     {
-                        // Preserve the original failure; recovery does not depend on this scheduling hint.
+                        trace.outcome = "HINT_FAILED";
+                        trace.failed("DOCUMENT_RECOVERY_HINT_FAILED", trace.outcome, scheduling);
                     }
+                    trace.at(failedStage);
+                } else
+                {
+                    trace.outcome = "NOT_ADMITTED";
                 }
                 throw failure;
             }
         }
     }
 
-    private Uploaded publish(UUID cabinet, UUID patient, Transfer transfer, StagedOriginal staged)
+    private Uploaded publish(UUID cabinet, UUID patient, Transfer transfer, StagedOriginal staged,
+        PatientDocumentDiagnostics trace)
     {
         var attempt = transfer.row();
         if (!attempt.publishedKey(transfer.document()))
         {
-            return write(cabinet, () ->
+            trace.at("SETTLE_REPLAY");
+            return write(cabinet, trace, () ->
             {
                 var current = active(patient, attempt);
                 current.requireAvailable();
@@ -221,10 +253,13 @@ class PatientDocumentUploadService
                 return new Uploaded(current.response(), true);
             });
         }
-        write(cabinet, () -> active(patient, attempt));
+        trace.at("CHECK_PUBLICATION");
+        write(cabinet, trace, () -> active(patient, attempt));
         // The OS guard, not a JDBC session, spans physical publication and final clinical admission.
+        trace.at("PHYSICAL_PUBLICATION");
         var receipt = storage.publish(attempt.candidate(), staged);
-        return write(cabinet, () ->
+        trace.at("SETTLE_PUBLICATION");
+        return write(cabinet, trace, () ->
         {
             var current = active(patient, attempt);
             if (!attempt.publishedKey(current) || receipt.provider() != attempt.candidate().provider()
@@ -234,7 +269,9 @@ class PatientDocumentUploadService
             {
                 throw new PatientDocumentFailure("DOCUMENT_CONFLICT", 409);
             }
+            trace.at("AUDIT_PUBLICATION");
             audit.recordEvent(cabinet, "document", current.id(), "CREATE", null);
+            trace.at("PUBLISHED_METADATA");
             return new Uploaded(documents.find(patient, current.id()).response(), false);
         });
     }
@@ -270,6 +307,8 @@ class PatientDocumentUploadService
         private final PatientDocumentUploadAttempt attempt;
         /** Request lifetime and cooperative cancellation. */
         private final PatientDocumentTransferGate.Writer writer;
+        /** Invocation-local stage and trusted IDs, never a provider handle or storage key. */
+        private final PatientDocumentDiagnostics trace;
         /** True only if this request, rather than a competing writer, activated the row. */
         private boolean admitted;
         /** At most one dispatched mutation may await acknowledgement. */
@@ -278,12 +317,13 @@ class PatientDocumentUploadService
         private int nextPart = 1;
 
         UploadJournal(UUID cabinet, UUID patient, PatientDocumentUploadAttempt attempt,
-            PatientDocumentTransferGate.Writer writer)
+            PatientDocumentTransferGate.Writer writer, PatientDocumentDiagnostics trace)
         {
             this.cabinet = cabinet;
             this.patient = patient;
             this.attempt = attempt;
             this.writer = writer;
+            this.trace = trace;
         }
 
         @Override
@@ -298,7 +338,8 @@ class PatientDocumentUploadService
             checkpoint();
             if ("STAGE".equals(phase) && !admitted)
             {
-                write(cabinet, () ->
+                trace.at("ACTIVATE_WRITER");
+                write(cabinet, trace, () ->
                 {
                     writable(patient, attempt);
                     if (!account.requireId().equals(attempt.actor())
@@ -309,6 +350,7 @@ class PatientDocumentUploadService
                     return null;
                 });
                 admitted = true;
+                trace.at("STAGE");
             } else if (("CREATE".equals(phase) && handle == null) || ("COMPLETE".equals(phase) && handle != null))
             {
                 dispatch(new ProviderCall(phase, handle, null));
@@ -336,13 +378,31 @@ class PatientDocumentUploadService
             {
                 throw pending();
             }
-            write(cabinet, () ->
+            trace.at("JOURNAL_DISPATCH_" + call.phase()); // Only CREATE, UPLOAD_PART or COMPLETE can reach here.
+            write(cabinet, trace, () ->
             {
                 active(patient, attempt);
                 attempts.beforeCall(attempt.id(), call);
                 return null;
             });
             outstanding = call;
+            trace.at("PROVIDER_" + call.phase());
+        }
+
+        @Override
+        public void notSent(String phase)
+        {
+            var call = outstanding;
+            if (call == null || !call.phase().equals(phase))
+            {
+                throw pending();
+            }
+            write(cabinet, trace, () ->
+            {
+                attempts.notSent(attempt.id(), call);
+                return null;
+            });
+            outstanding = null;
         }
 
         @Override
@@ -354,13 +414,15 @@ class PatientDocumentUploadService
             {
                 throw pending();
             }
-            write(cabinet, () ->
+            trace.at("JOURNAL_ACKNOWLEDGE_" + call.phase());
+            write(cabinet, trace, () ->
             {
                 // Deletion may be accepted during the call. Preserve its response, without authorizing another call.
                 attempts.acknowledge(attempt.id(), call, handle);
                 return null;
             });
             outstanding = null;
+            trace.at("COMPLETE".equals(call.phase()) ? "VERIFY_PUBLISHED" : "STAGE");
         }
     }
 
@@ -369,9 +431,13 @@ class PatientDocumentUploadService
         return new PatientDocumentFailure("DOCUMENT_UPLOAD_PENDING", 409);
     }
 
-    private <T> T write(UUID cabinet, Supplier<T> operation)
+    private <T> T write(UUID cabinet, PatientDocumentDiagnostics trace, Supplier<T> operation)
     {
-        return access.executeWrite(cabinet, () -> transactions.execute(tx -> operation.get()));
+        return access.executeWrite(cabinet, () ->
+        {
+            trace.captureTenant();
+            return transactions.execute(tx -> operation.get());
+        });
     }
 
     static String filename(String name)

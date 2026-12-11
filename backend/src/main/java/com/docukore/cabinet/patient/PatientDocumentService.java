@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /** Authorized public metadata and pre-audited stream acquisition; streaming never needs a tenant callback. */
 @Service
@@ -65,24 +66,24 @@ class PatientDocumentService
         {
             throw new PatientDocumentFailure("INVALID_INPUT", 400);
         }
-        return access.executeRead(cabinet(), () -> transactions.execute(tx ->
+        return metadata("LIST", false, patient, null, consultation, () ->
         {
             documents.requireAssociation(patient, consultation);
             var result = documents.page(patient, consultation, scope, inactive, page, size);
             audit.recordEvent(TenantContext.requireCabinetId(), "medical_record", patient, "VIEW", null);
             return result;
-        }));
+        });
     }
 
     PatientDocumentResponse get(UUID patient, UUID document)
     {
-        return access.executeRead(cabinet(), () -> transactions.execute(tx ->
+        return metadata("GET", false, patient, document, null, () ->
         {
             var result = documents.find(patient, document);
             result.requireAvailable();
             audit.recordEvent(TenantContext.requireCabinetId(), "document", document, "VIEW", null);
             return result.response();
-        }));
+        });
     }
 
     PatientDocumentResponse patch(UUID patient, UUID document, Patch patch)
@@ -92,7 +93,7 @@ class PatientDocumentService
             throw new PatientDocumentFailure("INVALID_INPUT", 400);
         }
         category(patch.category());
-        return access.executeWrite(cabinet(), () -> transactions.execute(tx ->
+        return metadata("PATCH", true, patient, document, null, () ->
         {
             lock.beforeDeletion(patient);
             var before = documents.find(patient, document);
@@ -102,16 +103,27 @@ class PatientDocumentService
             documents.patch(document, patch.category(), patch.active(), account.requireId());
             audit.recordEvent(TenantContext.requireCabinetId(), "document", document, "UPDATE", null);
             return documents.find(patient, document).response();
-        }));
+        });
     }
 
     Opened open(UUID patient, UUID document, String requestedRange, boolean download)
     {
-        UUID cabinet = cabinet();
-        var before = access.executeRead(cabinet, () -> transactions.execute(tx -> readable(patient, document)));
+        UUID actor = account.requireId();
+        UUID cabinet = authorization.requireSoleAvailableCabinet(actor);
+        var trace = new PatientDocumentDiagnostics("READ_BEFORE_OPEN", cabinet, actor, patient);
+        trace.document = document;
+        var before = trace.observe("DOCUMENT_OPEN_DB_FAILED", () -> access.executeRead(cabinet, () ->
+        {
+            trace.captureTenant();
+            return transactions.execute(tx -> readable(patient, document));
+        }));
+        trace.consultation = before.consultationId();
         ByteRange range = range(requestedRange, before.size());
         // A stalled provider open must not retain the patient lock or a runtime connection.
-        InputStream stream = transfers.track(document, storage.open(before.receipt(), range.offset(), range.length()));
+        trace.at("OPEN_STREAM");
+        InputStream stream = trace.observe("DOCUMENT_STREAM_OPEN_FAILED", () -> transfers.track(document,
+            storage.open(before.receipt(), range.offset(), range.length())));
+        trace.at("REVALIDATE_STREAM");
         try
         {
             return access.executeRead(cabinet, () -> transactions.execute(tx ->
@@ -121,17 +133,21 @@ class PatientDocumentService
                 {
                     throw new PatientDocumentFailure("DOCUMENT_CONFLICT", 409);
                 }
+                trace.at("AUDIT_STREAM");
                 audit.recordEvent(cabinet, "document", document, download ? "EXPORT" : "VIEW", null);
-                return new Opened(current.response(), range, stream);
+                return new Opened(current.response(), range, stream, trace);
             }));
         } catch (RuntimeException failure)
         {
             try
             {
                 stream.close();
-            } catch (IOException ignored)
+                trace.failed("DOCUMENT_OPEN_FAILED", "READER_CLOSED", failure);
+            } catch (IOException | RuntimeException closing)
             {
-                // Preserve the sanitized original failure.
+                trace.failed("DOCUMENT_OPEN_FAILED", "READER_CLOSE_FAILED", failure);
+                trace.at("CLOSE_READER");
+                trace.failed("DOCUMENT_READER_CLOSE_FAILED", "CLOSE_NOT_CONFIRMED", closing);
             }
             throw failure;
         }
@@ -146,9 +162,21 @@ class PatientDocumentService
         return stored;
     }
 
-    UUID cabinet()
+    private <T> T metadata(String stage, boolean write, UUID patient, UUID document, UUID consultation,
+        Supplier<T> operation)
     {
-        return authorization.requireSoleAvailableCabinet(account.requireId());
+        UUID actor = account.requireId();
+        UUID cabinet = authorization.requireSoleAvailableCabinet(actor);
+        var trace = new PatientDocumentDiagnostics(stage, cabinet, actor, patient);
+        trace.document = document;
+        trace.consultation = consultation;
+        Supplier<T> inTenant = () ->
+        {
+            trace.captureTenant();
+            return transactions.execute(tx -> operation.get());
+        };
+        return trace.observe("DOCUMENT_METADATA_FAILED", () -> write ? access.executeWrite(cabinet, inTenant)
+            : access.executeRead(cabinet, inTenant));
     }
 
     static void category(String value)
@@ -207,7 +235,8 @@ class PatientDocumentService
     {
     }
 
-    record Opened(PatientDocumentResponse document, ByteRange range, InputStream stream)
+    record Opened(PatientDocumentResponse document, ByteRange range, InputStream stream,
+                  PatientDocumentDiagnostics trace)
     {
     }
 }

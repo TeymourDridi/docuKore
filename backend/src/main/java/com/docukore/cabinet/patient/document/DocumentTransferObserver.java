@@ -31,7 +31,14 @@ public interface DocumentTransferObserver
         before("PART", uploadId);
     }
 
-    /** Records a normal response; an exception deliberately has no matching callback.
+    /** Records positive local evidence that the exact outstanding mutation never reached the transport.
+     * @param phase fixed operation phase
+     */
+    default void notSent(String phase)
+    {
+    }
+
+    /** Records a normal response; an unknown outcome deliberately has no matching callback.
      * @param phase fixed operation phase
      * @param providerHandle provider's multipart identifier when available
      */

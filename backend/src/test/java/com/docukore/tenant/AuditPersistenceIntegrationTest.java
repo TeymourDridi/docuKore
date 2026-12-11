@@ -236,12 +236,12 @@ class AuditPersistenceIntegrationTest extends SharedSpringBootTest
                     entityManager().persist(new TenantProbe(probe, "MUST_ROLL_BACK"));
                     RuntimeException failure = assertThrows(RuntimeException.class,
                         () -> auditService.recordEvent(event));
-                    assertSafeFailure(failure, "INVALID_INPUT");
+                    assertDatabaseFailure(failure, "22P02");
                     assertTrue(status.isRollbackOnly());
                 })));
-            logs.assertSafe("INVALID_INPUT", REQUEST_ID, event.id().toString(), first.schemaName(),
-                first.cabinetId().toString(), first.ownerId().toString(),
-                event.entityId().toString(), event.ipAddress());
+            assertEquals(event.entityId(), logs.assertRolledBack(REQUEST_ID, "22P02", "operation=CREATE",
+                "auditId=" + event.id(), "schema=" + first.schemaName(), "cabinetId=" + first.cabinetId(),
+                "actorId=" + first.ownerId(), event.ipAddress()));
         }
         assertEquals(0, count(first, "tenant_probe", probe));
         assertEquals(0, count(first, "audit_logs", event.id()));
@@ -278,7 +278,7 @@ class AuditPersistenceIntegrationTest extends SharedSpringBootTest
     }
 
     @Test
-    void rejectedViewAfterCommitPropagatesSafeFailureWithoutAnAuditRow()
+    void rejectedViewAfterCommitRetainsDriverCauseWithoutAnAuditRow()
     {
         AuditEvent event = event(first, UUID.randomUUID(), "VIEW");
         event.setIpAddress("synthetic-view-invalid-inet");
@@ -300,10 +300,13 @@ class AuditPersistenceIntegrationTest extends SharedSpringBootTest
                     auditService.recordEvent(event);
                     assertEquals(0, count(first, "audit_logs", event.id()));
                 })));
-            assertSafeFailure(failure, "INVALID_INPUT");
+            assertDatabaseFailure(failure, "22P02");
             assertTrue(committed.get());
-            logs.assertSafe("INVALID_INPUT", REQUEST_ID, event.ipAddress(), event.id().toString(), first.schemaName(),
-                first.cabinetId().toString(), first.ownerId().toString(), event.entityId().toString());
+            assertEquals(event.entityId(), logs.assertRolledBack(REQUEST_ID, "22P02", "operation=VIEW",
+                "auditId=" + event.id(), "schema=" + first.schemaName(), "actorId=" + first.ownerId(),
+                event.ipAddress()));
+            logs.event(REQUEST_ID, "VIEW_AUDIT_AFTER_COMMIT_FAILED", "readOutcome=COMMITTED",
+                "auditId=" + event.id());
         }
         assertEquals(0, count(first, "audit_logs", event.id()));
         assertFalse(TenantContext.isPresent());
@@ -522,9 +525,9 @@ class AuditPersistenceIntegrationTest extends SharedSpringBootTest
         {
             RuntimeException failure = assertThrows(RuntimeException.class,
                 () -> write(first, em -> auditService.recordEvent(replacement)));
-            assertSafeFailure(failure, "DUPLICATE");
-            logs.assertSafe("DUPLICATE", REQUEST_ID, id.toString(), first.schemaName(),
-                first.cabinetId().toString(), first.ownerId().toString(), replacement.entityId().toString());
+            assertDatabaseFailure(failure, "23505");
+            assertEquals(replacement.entityId(), logs.assertRolledBack(REQUEST_ID, "23505", "operation=DELETE",
+                "constraint=audit_logs_pkey", "auditId=" + id, "schema=" + first.schemaName(), "actorRole=OWNER"));
         }
         AuditEvent stored = find(first, id);
         assertIdentity(original, stored);
@@ -714,19 +717,11 @@ class AuditPersistenceIntegrationTest extends SharedSpringBootTest
                 stored.metadata(), metadata));
     }
 
-    /**
-     * Assert the public safe failure contract without rendering any original diagnostic on assertion failure.
-     *
-     * @param failure propagated audit rejection
-     * @param category fixed allowlisted failure category
-     */
-    private static void assertSafeFailure(RuntimeException failure, String category)
+    private static void assertDatabaseFailure(RuntimeException failure, String state)
     {
-        assertTrue(failure instanceof DataAccessException, "Audit failure must preserve persistence error mapping");
-        assertTrue(("Audit persistence failed: " + category).equals(failure.getMessage()),
-            "Audit failure must expose only its fixed safe category");
-        assertTrue(failure.getCause() == null, "Audit failure must discard the raw database cause");
-        assertEquals(0, failure.getSuppressed().length);
+        assertTrue(failure instanceof DataAccessException, "Audit rejection must retain persistence error mapping");
+        assertTrue(failure.getCause() instanceof SQLException, "Preserve the driver exception as the direct cause");
+        assertSqlState(failure, state);
     }
 
     private static void assertSqlState(Throwable failure, String expected)

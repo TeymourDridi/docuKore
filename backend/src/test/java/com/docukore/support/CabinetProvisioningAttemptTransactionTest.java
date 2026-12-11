@@ -63,56 +63,56 @@ class CabinetProvisioningAttemptTransactionTest
     /** Driver registration order restored after this class. */
     private static final List<Driver> ORIGINAL_DRIVERS = new ArrayList<>();
     /** Shared, fail-closed test pool lease. */
-    private static HikariDataSource DATA_SOURCE;
+    private static HikariDataSource dataSource;
     /** Qualified access to the invocation-owned platform. */
-    private static JdbcTemplate JDBC;
+    private static JdbcTemplate jdbc;
     /** Actual Spring JDBC transaction boundaries. */
-    private static TransactionTemplate TRANSACTIONS;
+    private static TransactionTemplate transactions;
     /** Actual durable registration allocation repository. */
-    private static CabinetRegistrationRepository REPOSITORY;
+    private static CabinetRegistrationRepository repository;
     /** Public service under test. */
-    private static CabinetProvisioningService SERVICE;
+    private static CabinetProvisioningService service;
     /** Unique, fully migrated platform name. */
-    private static String PLATFORM;
+    private static String platform;
     /** Quoted platform identifier. */
-    private static String QUOTED_PLATFORM;
+    private static String quotedPlatform;
     /** Retained ownership receipt; deliberately never closed because close drops schemas. */
-    private static OwnedTestDatabase.Scope RESOURCES;
+    private static OwnedTestDatabase.Scope resources;
     /** Test-only delegating driver. */
-    private static ObservingDriver OBSERVING_DRIVER;
+    private static ObservingDriver observingDriver;
 
     @BeforeAll
     static void openPlatform() throws Exception
     {
-        DATA_SOURCE = OwnedTestDatabase.acquirePool();
-        JDBC = new JdbcTemplate(DATA_SOURCE);
-        var manager = new DataSourceTransactionManager(DATA_SOURCE);
-        TRANSACTIONS = new TransactionTemplate(manager);
-        RESOURCES = OwnedTestDatabase.scope(DATA_SOURCE);
-        PLATFORM = RESOURCES.create("attempt_platform");
-        QUOTED_PLATFORM = OwnedTestDatabase.identifier(PLATFORM);
-        OwnedTestDatabase.requireOwned(PLATFORM);
-        Flyway.configure().dataSource(DATA_SOURCE).schemas(PLATFORM).defaultSchema(PLATFORM)
+        dataSource = OwnedTestDatabase.acquirePool();
+        jdbc = new JdbcTemplate(dataSource);
+        var manager = new DataSourceTransactionManager(dataSource);
+        transactions = new TransactionTemplate(manager);
+        resources = OwnedTestDatabase.scope(dataSource);
+        platform = resources.create("attempt_platform");
+        quotedPlatform = OwnedTestDatabase.identifier(platform);
+        OwnedTestDatabase.requireOwned(platform);
+        Flyway.configure().dataSource(dataSource).schemas(platform).defaultSchema(platform)
             .locations("classpath:db/migration/platform").createSchemas(false)
             .cleanDisabled(true).baselineOnMigrate(false).load().migrate();
-        assertEquals(15, JDBC.queryForObject("SELECT count(*) FROM " + QUOTED_PLATFORM
+        assertEquals(15, jdbc.queryForObject("SELECT count(*) FROM " + quotedPlatform
             + ".flyway_schema_history WHERE success AND version IS NOT NULL", Integer.class));
         initializeFreshSequence();
-        REPOSITORY = new CabinetRegistrationRepository(DATA_SOURCE, manager, PLATFORM);
-        SERVICE = new CabinetProvisioningService(REPOSITORY, new CabinetProvisioningProperties(
+        repository = new CabinetRegistrationRepository(dataSource, manager, platform);
+        service = new CabinetProvisioningService(repository, new CabinetProvisioningProperties(
             OwnedTestDatabase.jdbcUrl(), OwnedTestDatabase.username(), OwnedTestDatabase.password(),
             Duration.ofSeconds(2), Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofSeconds(45)),
-            JDBC, new PlatformProperties(PLATFORM),
+            jdbc, new PlatformProperties(platform),
             new DeploymentProperties(DeploymentProperties.Mode.HOSTED));
 
         // DriverManager tries drivers in registration order. Never replace PostgreSQL with a JDBC mock.
         ORIGINAL_DRIVERS.addAll(Collections.list(DriverManager.getDrivers()));
-        OBSERVING_DRIVER = new ObservingDriver();
+        observingDriver = new ObservingDriver();
         for (Driver driver : ORIGINAL_DRIVERS)
         {
             DriverManager.deregisterDriver(driver);
         }
-        DriverManager.registerDriver(OBSERVING_DRIVER);
+        DriverManager.registerDriver(observingDriver);
         for (Driver driver : ORIGINAL_DRIVERS)
         {
             DriverManager.registerDriver(driver);
@@ -125,9 +125,9 @@ class CabinetProvisioningAttemptTransactionTest
         OBSERVATION.remove();
         try
         {
-            if (OBSERVING_DRIVER != null)
+            if (observingDriver != null)
             {
-                DriverManager.deregisterDriver(OBSERVING_DRIVER);
+                DriverManager.deregisterDriver(observingDriver);
                 for (Driver driver : ORIGINAL_DRIVERS)
                 {
                     DriverManager.deregisterDriver(driver);
@@ -139,10 +139,10 @@ class CabinetProvisioningAttemptTransactionTest
             }
         } finally
         {
-            if (DATA_SOURCE != null)
+            if (dataSource != null)
             {
                 OwnedTestDatabase.releasePool();
-                DATA_SOURCE = null;
+                dataSource = null;
             }
             // No Scope.close(), schema drops, sequence reuse/reset or permanent evidence mutation.
         }
@@ -155,12 +155,12 @@ class CabinetProvisioningAttemptTransactionTest
         fixture.rejectReceipt();
         try (Observation observation = new Observation(fixture))
         {
-            TRANSACTIONS.executeWithoutResult(status ->
+            transactions.executeWithoutResult(status ->
             {
                 // Allocation is seeded beforehand; the ambient transaction holds no fixture row locks.
-                observation.ambientPid = JDBC.queryForObject("SELECT pg_backend_pid()", Integer.class);
+                observation.ambientPid = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
                 CabinetProvisioningException failure = assertThrows(CabinetProvisioningException.class,
-                    () -> SERVICE.provision(fixture.registrationId, fixture.accountId));
+                    () -> service.provision(fixture.registrationId, fixture.accountId));
                 assertEquals("PROVISIONING_DATABASE_ERROR", failure.code());
                 assertEquals(new CabinetState("PROVISIONING_FAILED", observation.attemptId,
                     "PROVISIONING_DATABASE_ERROR", "AVAILABLE"), fixture.externalState());
@@ -187,10 +187,10 @@ class CabinetProvisioningAttemptTransactionTest
         fixture.setState("PENDING", null, null, "SUSPENDED");
         try (Observation observation = new Observation(fixture))
         {
-            var result = SERVICE.provision(fixture.registrationId, fixture.accountId);
+            var result = service.provision(fixture.registrationId, fixture.accountId);
             assertEquals(fixture.allocation.cabinetId(), result.cabinetId());
             assertEquals(ProvisioningStatus.ACTIVE, result.status());
-            assertEquals("READY", JDBC.queryForObject("SELECT migration_status FROM " + QUOTED_PLATFORM
+            assertEquals("READY", jdbc.queryForObject("SELECT migration_status FROM " + quotedPlatform
                 + ".cabinets WHERE id=?", String.class, result.cabinetId()));
             assertTrue(observation.ddlCommitted);
             assertTrue(observation.migrationsObserved,
@@ -198,11 +198,11 @@ class CabinetProvisioningAttemptTransactionTest
             assertEquals(new CabinetState("ACTIVE", observation.attemptId, null, "SUSPENDED"),
                 fixture.externalState());
             assertEquals(1, fixture.count("cabinet_schema_creation_receipts"));
-            assertEquals(1, JDBC.queryForObject("SELECT count(*) FROM " + QUOTED_PLATFORM
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + quotedPlatform
                 + ".cabinet_memberships WHERE cabinet_id = ? AND user_id = ? AND membership_role = 'OWNER'"
                 + " AND staff_type = 'DOCTOR' AND status = 'ACTIVE'", Integer.class,
                 fixture.allocation.cabinetId(), fixture.accountId));
-            assertEquals(1, JDBC.queryForObject("SELECT count(*) FROM " + QUOTED_PLATFORM
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + quotedPlatform
                 + ".cabinet_subscriptions WHERE cabinet_id = ? AND subscription_status = 'TRIAL'"
                 + " AND trial_ends_at - trial_started_at = interval '720 hours'", Integer.class,
                 fixture.allocation.cabinetId()));
@@ -221,7 +221,7 @@ class CabinetProvisioningAttemptTransactionTest
         {
             observation.changedEligibility = changedEligibility;
             assertThrows(CabinetProvisioningException.class,
-                () -> SERVICE.provision(fixture.registrationId, fixture.accountId));
+                () -> service.provision(fixture.registrationId, fixture.accountId));
             assertTrue(observation.eligibilityChanged, "The account must change after allocation and before claim C");
             assertFalse(observation.ddlStarted, "Ineligible accounts must not reach schema creation");
             assertEquals(0, observation.claimPid, "An ineligible account must not commit a provisioning claim");
@@ -241,9 +241,9 @@ class CabinetProvisioningAttemptTransactionTest
         Fixture fixture = new Fixture("local");
         UUID attempt = UUID.randomUUID();
         fixture.setState("PROVISIONING", attempt, null, "SUSPENDED");
-        TRANSACTIONS.executeWithoutResult(status ->
+        transactions.executeWithoutResult(status ->
         {
-            JDBC.queryForObject("SELECT pg_backend_pid()", Integer.class);
+            jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
             recordFailure(fixture, attempt);
             assertEquals(new CabinetState("PROVISIONING_FAILED", attempt, "PROVISIONING_DATABASE_ERROR",
                 "SUSPENDED"), fixture.externalState());
@@ -263,7 +263,7 @@ class CabinetProvisioningAttemptTransactionTest
         UUID attempt = UUID.randomUUID();
         fixture.setState(status, attempt, "EXISTING_EVIDENCE", "SUSPENDED");
         CabinetState before = fixture.externalState();
-        TRANSACTIONS.executeWithoutResult(transaction -> recordFailure(fixture, attempt));
+        transactions.executeWithoutResult(transaction -> recordFailure(fixture, attempt));
         assertEquals(before, fixture.externalState());
         fixture.assertEvidenceUnchanged();
     }
@@ -277,7 +277,7 @@ class CabinetProvisioningAttemptTransactionTest
         assertNotEquals(older, newer);
         fixture.setState("PROVISIONING", newer, "NEWER_ATTEMPT_EVIDENCE", "SUSPENDED");
         CabinetState before = fixture.externalState();
-        TRANSACTIONS.executeWithoutResult(transaction -> recordFailure(fixture, older));
+        transactions.executeWithoutResult(transaction -> recordFailure(fixture, older));
         assertEquals(before, fixture.externalState());
         fixture.assertNoCompletion();
         fixture.assertEvidenceUnchanged();
@@ -293,7 +293,7 @@ class CabinetProvisioningAttemptTransactionTest
         {
             observation.newerAttempt = newer;
             assertThrows(CabinetProvisioningException.class,
-                () -> SERVICE.provision(fixture.registrationId, fixture.accountId));
+                () -> service.provision(fixture.registrationId, fixture.accountId));
             assertTrue(observation.migrationsObserved);
             assertNotEquals(observation.attemptId, newer);
             assertEquals(new CabinetState("PROVISIONING", newer, "NEWER_ATTEMPT_EVIDENCE", "SUSPENDED"),
@@ -314,7 +314,7 @@ class CabinetProvisioningAttemptTransactionTest
         fixture.setState("PROVISIONING", abandoned, "ABANDONED_ATTEMPT_EVIDENCE", "SUSPENDED");
         try (Observation observation = new Observation(fixture))
         {
-            var result = SERVICE.provision(fixture.registrationId, fixture.accountId);
+            var result = service.provision(fixture.registrationId, fixture.accountId);
             assertEquals(ProvisioningStatus.ACTIVE, result.status());
             assertNotEquals(abandoned, observation.attemptId);
             assertEquals(new CabinetState("ACTIVE", observation.attemptId, null, "SUSPENDED"),
@@ -336,7 +336,7 @@ class CabinetProvisioningAttemptTransactionTest
         CabinetState before = fixture.externalState();
         try (Connection holder = fixture.holdAdvisoryLock(); Observation observation = new Observation(fixture))
         {
-            var result = SERVICE.provision(fixture.registrationId, fixture.accountId);
+            var result = service.provision(fixture.registrationId, fixture.accountId);
             assertEquals(ProvisioningStatus.IN_PROGRESS, result.status());
             assertEquals(before, fixture.externalState());
             assertFalse(observation.ddlStarted);
@@ -348,7 +348,7 @@ class CabinetProvisioningAttemptTransactionTest
             fixture.assertAdvisoryLock(true);
         }
         fixture.assertLockReleased();
-        var recovered = SERVICE.provision(fixture.registrationId, fixture.accountId);
+        var recovered = service.provision(fixture.registrationId, fixture.accountId);
         assertEquals(ProvisioningStatus.ACTIVE, recovered.status());
         assertNotEquals(liveAttempt, fixture.externalState().attempt());
         fixture.assertSingleCompletion();
@@ -375,7 +375,7 @@ class CabinetProvisioningAttemptTransactionTest
                 successorHolder[0] = fixture.holdAdvisoryLock();
             });
             CabinetProvisioningException failure = assertThrows(CabinetProvisioningException.class,
-                () -> SERVICE.provision(fixture.registrationId, fixture.accountId));
+                () -> service.provision(fixture.registrationId, fixture.accountId));
             assertEquals("PROVISIONING_LOCK_LOST", failure.code());
             assertTrue(observation.reached(Phase.BEFORE_CLAIM_LOCKS));
             assertEquals(0, observation.claimPid, "L must remain physically owned before C writes an attempt claim");
@@ -403,7 +403,7 @@ class CabinetProvisioningAttemptTransactionTest
         Fixture fixture = new Fixture("local");
         fixture.rejectReceipt();
         CabinetProvisioningException failure = assertThrows(CabinetProvisioningException.class,
-            () -> SERVICE.provision(fixture.registrationId, fixture.accountId));
+            () -> service.provision(fixture.registrationId, fixture.accountId));
         assertEquals("PROVISIONING_DATABASE_ERROR", failure.code());
         CabinetState failed = fixture.externalState();
         assertEquals("PROVISIONING_FAILED", failed.status());
@@ -414,7 +414,7 @@ class CabinetProvisioningAttemptTransactionTest
         fixture.allowReceipt();
         try (Observation observation = new Observation(fixture))
         {
-            var recovered = SERVICE.provision(fixture.registrationId, fixture.accountId);
+            var recovered = service.provision(fixture.registrationId, fixture.accountId);
             assertEquals(ProvisioningStatus.ACTIVE, recovered.status());
             assertNotEquals(failed.attempt(), observation.attemptId);
             assertTrue(observation.ddlCommitted);
@@ -436,7 +436,7 @@ class CabinetProvisioningAttemptTransactionTest
             observation.at(Phase.BEFORE_FINALIZER,
                 session -> fixture.setState("PROVISIONING", interrupted, "INTERRUPTED_FINALIZER", "SUSPENDED"));
             assertThrows(CabinetProvisioningException.class,
-                () -> SERVICE.provision(fixture.registrationId, fixture.accountId));
+                () -> service.provision(fixture.registrationId, fixture.accountId));
             assertTrue(observation.migrationsObserved);
         }
         fixture.assertLockReleased();
@@ -446,7 +446,7 @@ class CabinetProvisioningAttemptTransactionTest
         fixture.assertNoCompletion();
         try (Observation observation = new Observation(fixture))
         {
-            var recovered = SERVICE.provision(fixture.registrationId, fixture.accountId);
+            var recovered = service.provision(fixture.registrationId, fixture.accountId);
             assertEquals(ProvisioningStatus.ACTIVE, recovered.status());
             assertNotEquals(interrupted, observation.attemptId);
             assertFalse(observation.ddlStarted, "A receipted schema must never be recreated");
@@ -465,7 +465,7 @@ class CabinetProvisioningAttemptTransactionTest
     void activeReplayPreservesSuspensionAndEveryCompletionRow() throws Exception
     {
         Fixture fixture = new Fixture("local");
-        SERVICE.provision(fixture.registrationId, fixture.accountId);
+        service.provision(fixture.registrationId, fixture.accountId);
         CabinetState active = fixture.externalState();
         fixture.setState("ACTIVE", active.attempt(), active.error(), "SUSPENDED");
         active = fixture.externalState();
@@ -476,7 +476,7 @@ class CabinetProvisioningAttemptTransactionTest
         long namespace = fixture.namespaceOid();
         try (Observation observation = new Observation(fixture))
         {
-            var replay = SERVICE.provision(fixture.registrationId, fixture.accountId);
+            var replay = service.provision(fixture.registrationId, fixture.accountId);
             assertEquals(ProvisioningStatus.ACTIVE, replay.status());
             assertEquals(active, fixture.externalState());
             assertEquals(0, observation.claimPid);
@@ -506,7 +506,7 @@ class CabinetProvisioningAttemptTransactionTest
         try (Observation observation = new Observation(fixture))
         {
             assertThrows(CabinetProvisioningException.class,
-                () -> SERVICE.provision(fixture.registrationId, fixture.accountId));
+                () -> service.provision(fixture.registrationId, fixture.accountId));
             assertEquals(before, fixture.externalState());
             assertFalse(observation.ddlStarted);
             assertEquals(0, observation.claimPid);
@@ -526,10 +526,10 @@ class CabinetProvisioningAttemptTransactionTest
         {
             observation.at(Phase.BEFORE_LOCK, session ->
             {
-                SERVICE.provision(fixture.registrationId, fixture.accountId);
+                service.provision(fixture.registrationId, fixture.accountId);
                 fixture.setState("ACTIVE", fixture.externalState().attempt(), null, "SUSPENDED");
             });
-            var result = SERVICE.provision(fixture.registrationId, fixture.accountId);
+            var result = service.provision(fixture.registrationId, fixture.accountId);
             assertEquals(ProvisioningStatus.ACTIVE, result.status());
             assertTrue(observation.reached(Phase.BEFORE_LOCK));
             assertEquals(0, observation.claimPid, "The waiting caller must not claim a completed cabinet again");
@@ -553,7 +553,7 @@ class CabinetProvisioningAttemptTransactionTest
             observation.at(phase,
                 session -> fixture.setState("PROVISIONING", newer, "NEWER_ATTEMPT_EVIDENCE", "SUSPENDED"));
             CabinetProvisioningException failure = assertThrows(CabinetProvisioningException.class,
-                () -> SERVICE.provision(fixture.registrationId, fixture.accountId));
+                () -> service.provision(fixture.registrationId, fixture.accountId));
             assertEquals("PROVISIONING_ATTEMPT_MISMATCH", failure.code());
             assertTrue(observation.reached(phase), "The intended real database boundary must execute");
             assertNotEquals(newer, observation.attemptId);
@@ -587,7 +587,7 @@ class CabinetProvisioningAttemptTransactionTest
                 fixture.setState("PROVISIONING", newer, "NEWER_ATTEMPT_EVIDENCE", "SUSPENDED");
             });
             CabinetProvisioningException failure = assertThrows(CabinetProvisioningException.class,
-                () -> SERVICE.provision(fixture.registrationId, fixture.accountId));
+                () -> service.provision(fixture.registrationId, fixture.accountId));
             assertEquals("PROVISIONING_LOCK_LOST", failure.code());
             assertTrue(observation.reached(Phase.AFTER_FLYWAY));
             assertTrue(fixture.hasTenantHistory());
@@ -633,7 +633,7 @@ class CabinetProvisioningAttemptTransactionTest
             observation.at(Phase.BEFORE_FINALIZER,
                 session -> fixture.setState("PROVISIONING", current, "CURRENT_ATTEMPT_EVIDENCE", "SUSPENDED"));
             assertThrows(CabinetProvisioningException.class,
-                () -> SERVICE.provision(fixture.registrationId, fixture.accountId));
+                () -> service.provision(fixture.registrationId, fixture.accountId));
             assertTrue(observation.migrationsObserved);
         }
         fixture.assertLockReleased();
@@ -682,7 +682,7 @@ class CabinetProvisioningAttemptTransactionTest
             Method method = CabinetProvisioningService.class.getDeclaredMethod("finalizeProvisioning",
                 Connection.class, UUID.class, UUID.class, String.class, UUID.class, UUID.class);
             method.setAccessible(true);
-            method.invoke(SERVICE, connection, fixture.allocation.cabinetId(), fixture.accountId,
+            method.invoke(service, connection, fixture.allocation.cabinetId(), fixture.accountId,
                 fixture.allocation.schemaName(), fixture.allocation.reservationId(), attempt);
         } catch (InvocationTargetException failure)
         {
@@ -704,7 +704,7 @@ class CabinetProvisioningAttemptTransactionTest
             Method method = CabinetProvisioningService.class.getDeclaredMethod(
                 "requireAttemptOwnership", Connection.class, UUID.class, UUID.class);
             method.setAccessible(true);
-            method.invoke(SERVICE, connection, fixture.allocation.cabinetId(), attempt);
+            method.invoke(service, connection, fixture.allocation.cabinetId(), attempt);
         } catch (InvocationTargetException failure)
         {
             if (failure.getCause() instanceof Exception cause)
@@ -726,7 +726,7 @@ class CabinetProvisioningAttemptTransactionTest
             Method method = CabinetProvisioningService.class.getDeclaredMethod(
                 "recordProvisioningFailure", UUID.class, UUID.class, Exception.class);
             method.setAccessible(true);
-            method.invoke(SERVICE, fixture.allocation.cabinetId(), attempt,
+            method.invoke(service, fixture.allocation.cabinetId(), attempt,
                 new SQLException("Fictional private fixture detail must never become persisted error text", "P0001"));
         } catch (ReflectiveOperationException failure)
         {
@@ -736,20 +736,20 @@ class CabinetProvisioningAttemptTransactionTest
 
     private static void initializeFreshSequence()
     {
-        assertEquals(0, JDBC.queryForObject("SELECT count(*) FROM " + QUOTED_PLATFORM
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + quotedPlatform
             + ".cabinet_schema_allocations", Integer.class));
-        assertEquals(Boolean.FALSE, JDBC.queryForObject("SELECT is_called FROM " + QUOTED_PLATFORM
+        assertEquals(Boolean.FALSE, jdbc.queryForObject("SELECT is_called FROM " + quotedPlatform
             + ".cabinet_schema_number_seq", Boolean.class));
         long first;
         do
         {
             first = ThreadLocalRandom.current().nextLong(1_000_000_000_000L, 8_000_000_000_000L);
-        } while (JDBC.queryForObject("SELECT count(*) FROM pg_catalog.pg_namespace WHERE nspname IN "
+        } while (jdbc.queryForObject("SELECT count(*) FROM pg_catalog.pg_namespace WHERE nspname IN "
             + "(SELECT 'cabinet' || number::text FROM generate_series(?, ?) AS number)",
             Integer.class, first, first + 1_000) != 0);
         // Only this newly created platform's never-used sequence is initialized, never an existing sequence.
-        JDBC.queryForObject("SELECT pg_catalog.setval(CAST(? AS pg_catalog.regclass), ?, false)", Long.class,
-            QUOTED_PLATFORM + ".cabinet_schema_number_seq", first);
+        jdbc.queryForObject("SELECT pg_catalog.setval(CAST(? AS pg_catalog.regclass), ?, false)", Long.class,
+            quotedPlatform + ".cabinet_schema_number_seq", first);
     }
 
     private static Connection observerConnection() throws SQLException
@@ -819,28 +819,28 @@ class CabinetProvisioningAttemptTransactionTest
         {
             String username = "attempt_" + accountId.toString().replace("-", "");
             String email = "hosted".equals(deploymentMode) ? username + "@example.invalid" : null;
-            JDBC.update("INSERT INTO " + QUOTED_PLATFORM + ".users "
+            jdbc.update("INSERT INTO " + quotedPlatform + ".users "
                 + "(id, username, username_normalized, email, email_normalized, password_hash, full_name,"
                 + " deployment_mode, created_at, activated_at, account_status, email_verified_at)"
                 + " VALUES (?, ?, ?, ?, ?, 'fictional-not-a-login-hash', 'Fictional Doctor', ?,"
                 + " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'ACTIVE', CURRENT_TIMESTAMP)",
                 accountId, username, username, email, email, deploymentMode);
-            JDBC.update("INSERT INTO " + QUOTED_PLATFORM
+            jdbc.update("INSERT INTO " + quotedPlatform
                 + ".initial_cabinet_registrations (id, account_id, idempotency_key, cabinet_name) VALUES (?, ?, ?, ?)",
                 registrationId, accountId, UUID.randomUUID(), "Fictional Attempt Cabinet " + registrationId);
-            allocation = REPOSITORY.allocate(registrationId);
+            allocation = repository.allocate(registrationId);
             assertNotEquals(registrationId, allocation.cabinetId());
             assertFalse(namespaceExists());
-            RESOURCES.authorizeAllocation(PLATFORM, allocation.schemaName(), allocation.reservationId(),
+            resources.authorizeAllocation(platform, allocation.schemaName(), allocation.reservationId(),
                 allocation.cabinetId());
             evidence = evidence();
         }
 
         private List<java.util.Map<String, Object>> evidence()
         {
-            var rows = new ArrayList<>(JDBC.queryForList("SELECT * FROM " + QUOTED_PLATFORM
+            var rows = new ArrayList<>(jdbc.queryForList("SELECT * FROM " + quotedPlatform
                 + ".initial_cabinet_registrations WHERE id = ?", registrationId));
-            rows.addAll(JDBC.queryForList("SELECT * FROM " + QUOTED_PLATFORM
+            rows.addAll(jdbc.queryForList("SELECT * FROM " + quotedPlatform
                 + ".cabinet_schema_allocations WHERE cabinet_id = ?", allocation.cabinetId()));
             return rows;
         }
@@ -848,12 +848,12 @@ class CabinetProvisioningAttemptTransactionTest
         private void assertEvidenceUnchanged()
         {
             assertEquals(evidence, evidence());
-            assertEquals(allocation, REPOSITORY.allocate(registrationId), "Retry must reuse the original reservation");
+            assertEquals(allocation, repository.allocate(registrationId), "Retry must reuse the original reservation");
         }
 
         private void setState(String status, UUID attempt, String error, String administrativeStatus)
         {
-            assertEquals(1, JDBC.update("UPDATE " + QUOTED_PLATFORM
+            assertEquals(1, jdbc.update("UPDATE " + quotedPlatform
                 + ".cabinets SET provisioning_status = ?, provisioning_attempt_id = ?, last_provisioning_error = ?,"
                 + " administrative_status = ? WHERE id = ?", status, attempt, error, administrativeStatus,
                 allocation.cabinetId()));
@@ -865,7 +865,7 @@ class CabinetProvisioningAttemptTransactionTest
             try (Connection connection = observerConnection();
                  PreparedStatement statement = connection.prepareStatement("SELECT provisioning_status,"
                      + " provisioning_attempt_id, last_provisioning_error, administrative_status FROM "
-                     + QUOTED_PLATFORM + ".cabinets WHERE id = ?"))
+                     + quotedPlatform + ".cabinets WHERE id = ?"))
             {
                 statement.setObject(1, allocation.cabinetId());
                 try (ResultSet result = statement.executeQuery())
@@ -882,14 +882,14 @@ class CabinetProvisioningAttemptTransactionTest
 
         private boolean namespaceExists()
         {
-            return Boolean.TRUE.equals(JDBC.queryForObject("SELECT EXISTS "
+            return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS "
                 + "(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = ?)", Boolean.class,
                 allocation.schemaName()));
         }
 
         private int count(String table)
         {
-            return JDBC.queryForObject("SELECT count(*) FROM " + QUOTED_PLATFORM + "." + table
+            return jdbc.queryForObject("SELECT count(*) FROM " + quotedPlatform + "." + table
                 + " WHERE cabinet_id = ?", Integer.class, allocation.cabinetId());
         }
 
@@ -901,25 +901,25 @@ class CabinetProvisioningAttemptTransactionTest
 
         private List<Map<String, Object>> rows(String table)
         {
-            return JDBC.queryForList("SELECT * FROM " + QUOTED_PLATFORM + "." + table
+            return jdbc.queryForList("SELECT * FROM " + quotedPlatform + "." + table
                 + " WHERE cabinet_id = ?", allocation.cabinetId());
         }
 
         private long namespaceOid()
         {
-            return JDBC.queryForObject("SELECT oid::bigint FROM pg_catalog.pg_namespace WHERE nspname = ?",
+            return jdbc.queryForObject("SELECT oid::bigint FROM pg_catalog.pg_namespace WHERE nspname = ?",
                 Long.class, allocation.schemaName());
         }
 
         private boolean hasTenantHistory()
         {
-            return Boolean.TRUE.equals(JDBC.queryForObject("SELECT to_regclass(?) IS NOT NULL", Boolean.class,
+            return Boolean.TRUE.equals(jdbc.queryForObject("SELECT to_regclass(?) IS NOT NULL", Boolean.class,
                 OwnedTestDatabase.identifier(allocation.schemaName()) + ".flyway_schema_history_tenant"));
         }
 
         private List<Map<String, Object>> tenantHistory()
         {
-            return JDBC.queryForList("SELECT * FROM " + OwnedTestDatabase.identifier(allocation.schemaName())
+            return jdbc.queryForList("SELECT * FROM " + OwnedTestDatabase.identifier(allocation.schemaName())
                 + ".flyway_schema_history_tenant ORDER BY installed_rank");
         }
 
@@ -932,7 +932,7 @@ class CabinetProvisioningAttemptTransactionTest
         private void createUnreceiptedSchema()
         {
             assertFalse(namespaceExists(), "Only this fixture's authorized, absent allocation may be created");
-            JDBC.execute("CREATE SCHEMA " + OwnedTestDatabase.identifier(allocation.schemaName()));
+            jdbc.execute("CREATE SCHEMA " + OwnedTestDatabase.identifier(allocation.schemaName()));
         }
 
         private Connection holdAdvisoryLock() throws SQLException
@@ -970,16 +970,16 @@ class CabinetProvisioningAttemptTransactionTest
         private void rejectReceipt()
         {
             String suffix = allocation.cabinetId().toString().replace("-", "");
-            receiptGate = QUOTED_PLATFORM + ".attempt_receipt_gate_" + suffix;
-            JDBC.execute("CREATE TABLE " + receiptGate + " (reject_receipt boolean NOT NULL)");
-            JDBC.update("INSERT INTO " + receiptGate + " (reject_receipt) VALUES (true)");
-            String function = QUOTED_PLATFORM + ".reject_attempt_receipt_" + suffix;
-            JDBC.execute("CREATE FUNCTION " + function + "() RETURNS trigger LANGUAGE plpgsql "
+            receiptGate = quotedPlatform + ".attempt_receipt_gate_" + suffix;
+            jdbc.execute("CREATE TABLE " + receiptGate + " (reject_receipt boolean NOT NULL)");
+            jdbc.update("INSERT INTO " + receiptGate + " (reject_receipt) VALUES (true)");
+            String function = quotedPlatform + ".reject_attempt_receipt_" + suffix;
+            jdbc.execute("CREATE FUNCTION " + function + "() RETURNS trigger LANGUAGE plpgsql "
                 + "SET search_path = pg_catalog AS $$ BEGIN IF (SELECT reject_receipt FROM " + receiptGate
                 + ") THEN RAISE EXCEPTION 'Fictional receipt failure' USING ERRCODE = 'P0001'; END IF;"
                 + " RETURN NEW; END; $$");
-            JDBC.execute("CREATE TRIGGER reject_attempt_receipt_" + suffix
-                + " BEFORE INSERT ON " + QUOTED_PLATFORM + ".cabinet_schema_creation_receipts FOR EACH ROW"
+            jdbc.execute("CREATE TRIGGER reject_attempt_receipt_" + suffix
+                + " BEFORE INSERT ON " + quotedPlatform + ".cabinet_schema_creation_receipts FOR EACH ROW"
                 + " WHEN (NEW.cabinet_id = '" + allocation.cabinetId()
                 + "'::uuid) EXECUTE FUNCTION " + function + "()");
         }
@@ -987,7 +987,7 @@ class CabinetProvisioningAttemptTransactionTest
         private void allowReceipt()
         {
             assertNotNull(receiptGate);
-            assertEquals(1, JDBC.update("UPDATE " + receiptGate + " SET reject_receipt = false"));
+            assertEquals(1, jdbc.update("UPDATE " + receiptGate + " SET reject_receipt = false"));
         }
 
         private void assertAdvisoryLock(boolean expected) throws SQLException
@@ -1123,7 +1123,7 @@ class CabinetProvisioningAttemptTransactionTest
                         case "INELIGIBLE_DEPLOYMENT" -> "deployment_mode = NULL";
                         default -> throw new AssertionError("Unknown fixture eligibility change");
                     };
-                    assertEquals(1, JDBC.update("UPDATE " + QUOTED_PLATFORM + ".users SET " + assignment
+                    assertEquals(1, jdbc.update("UPDATE " + quotedPlatform + ".users SET " + assignment
                         + " WHERE id = ?", fixture.accountId));
                     eligibilityChanged = true;
                 }
@@ -1172,7 +1172,7 @@ class CabinetProvisioningAttemptTransactionTest
                 && (!historyPresentAtStart || (normalized.contains(".USERS") && normalized.contains("FOR UPDATE"))))
             {
                 // A fresh tenant's history can only become visible here after real Flyway has returned.
-                assertTrue(JDBC.queryForObject("SELECT count(*) FROM "
+                assertTrue(jdbc.queryForObject("SELECT count(*) FROM "
                     + OwnedTestDatabase.identifier(fixture.allocation.schemaName())
                     + ".flyway_schema_history_tenant WHERE success AND version IS NOT NULL", Integer.class) > 0);
                 fixture.assertAdvisoryLock(true);

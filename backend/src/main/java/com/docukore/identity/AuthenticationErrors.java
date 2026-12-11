@@ -1,5 +1,7 @@
 package com.docukore.identity;
 
+import com.docukore.ApiErrorResponses;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
@@ -13,6 +15,13 @@ import java.io.IOException;
 @RestControllerAdvice(assignableTypes = AuthenticationController.class)
 public class AuthenticationErrors
 {
+    /** Writes the same public JSON contract for security failures outside MVC. */
+    private final ApiErrorResponses responses;
+
+    public AuthenticationErrors(ApiErrorResponses responses)
+    {
+        this.responses = responses;
+    }
 
     @ExceptionHandler(LocalSetupService.SetupUnavailable.class)
     ResponseEntity<ApiError> unavailable(LocalSetupService.SetupUnavailable error)
@@ -34,28 +43,22 @@ public class AuthenticationErrors
                 .body(new ApiError("UNAVAILABLE", "Please try again later."));
     }
 
-    static void unauthenticated(HttpServletResponse response) throws IOException
+    void unauthenticated(HttpServletRequest request, HttpServletResponse response, Throwable failure) throws IOException
     {
-        write(response, 401, "AUTHENTICATION_FAILED", "Authentication failed.");
+        responses.writeSecurityError(request, response, 401, "AUTHENTICATION_FAILED", "Authentication failed.",
+            failure);
     }
 
-    static void emailNotVerified(HttpServletResponse response) throws IOException
+    void emailNotVerified(HttpServletRequest request, HttpServletResponse response, Throwable failure)
+        throws IOException
     {
-        write(response, 401, "EMAIL_NOT_VERIFIED", "Verify your email before signing in.");
+        responses.writeSecurityError(request, response, 401, "EMAIL_NOT_VERIFIED",
+            "Verify your email before signing in.", failure);
     }
 
-    static void forbidden(HttpServletResponse response) throws IOException
+    void forbidden(HttpServletRequest request, HttpServletResponse response, Throwable failure) throws IOException
     {
-        write(response, 403, "ACCESS_DENIED", "Request denied.");
-    }
-
-    private static void write(HttpServletResponse response, int status, String code, String message)
-            throws IOException
-    {
-        response.setStatus(status);
-        response.setContentType("application/json");
-        response.setHeader("Cache-Control", "no-store");
-        response.getWriter().write("{\"code\":\"" + code + "\",\"message\":\"" + message + "\"}");
+        responses.writeSecurityError(request, response, 403, "ACCESS_DENIED", "Request denied.", failure);
     }
 
     record ApiError(String code, String message)

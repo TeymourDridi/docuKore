@@ -1,7 +1,7 @@
 package com.docukore.cabinet.patient.document;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.docukore.cabinet.patient.document.DocumentStorageException.Code;
+import com.docukore.cabinet.patient.document.S3DocumentDiagnostics.Operation;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CompleteMultipartUploadRequest;
@@ -29,8 +29,6 @@ import java.util.function.Supplier;
 /** HOSTED private S3 adapter, using seekable staging and sequential known-length SDK multipart bodies. */
 public final class S3OriginalDocumentStorage implements OriginalDocumentStorage
 {
-    /** Upload diagnostics use fixed categories and the existing request correlation only. */
-    private static final Logger LOG = LoggerFactory.getLogger(S3OriginalDocumentStorage.class);
     /** S3 minimum nonfinal multipart part length. */
     private static final long MIN_PART = 5L * 1024 * 1024;
     /** S3 maximum multipart part length. */
@@ -78,6 +76,12 @@ public final class S3OriginalDocumentStorage implements OriginalDocumentStorage
     }
 
     @Override
+    public Provider provider()
+    {
+        return Provider.S3;
+    }
+
+    @Override
     public Candidate prepare(UUID cabinetId, UUID attemptId)
     {
         return new Candidate(Provider.S3, prefix + cabinetId + "/" + attemptId, attemptId,
@@ -105,7 +109,7 @@ public final class S3OriginalDocumentStorage implements OriginalDocumentStorage
         {
             if (failure.code() == DocumentStorageException.Code.UNAVAILABLE)
             {
-                warnUploadFailure("STAGE", "STAGING_UNAVAILABLE");
+                S3DocumentDiagnostics.stage(Operation.UPLOAD, "STAGE", "STAGING_UNAVAILABLE", failure);
             }
             throw failure;
         }
@@ -133,18 +137,19 @@ public final class S3OriginalDocumentStorage implements OriginalDocumentStorage
         try
         {
             ProtectedDocumentFiles.checkPath(scratch, original.path());
-        } catch (IOException exception)
+        } catch (IOException | SecurityException failure)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw S3DocumentDiagnostics.failed(Operation.UPLOAD, "STAGE", Code.UNAVAILABLE, failure);
         }
         long size = original.size(); // Counted while writing the private spool, not taken from the request.
         long partSize = partSize(size);
+        var createWitness = new S3DispatchWitness();
         var create = CreateMultipartUploadRequest.builder().bucket(bucket).key(candidate.key())
             .contentType(original.mediaType()).metadata(Map.of(S3DocumentArtifacts.ATTEMPT_TAG,
-                candidate.attemptId().toString())).build();
+                candidate.attemptId().toString())).overrideConfiguration(createWitness::attach).build();
         original.check();
         journal.before("CREATE", null);
-        var created = provider("CREATE", () -> client.createMultipartUpload(create));
+        var created = mutation("CREATE", createWitness, journal, () -> client.createMultipartUpload(create));
         String uploadId = requiredResponse("CREATE", created == null ? null : created.uploadId());
         journal.succeeded("CREATE", uploadId);
         var parts = new ArrayList<CompletedPart>();
@@ -157,10 +162,11 @@ public final class S3OriginalDocumentStorage implements OriginalDocumentStorage
             RequestBody body = RequestBody.fromContentProvider(() -> part(original.path(), start, length),
                 length, "application/octet-stream");
             int number = parts.size() + 1;
+            var witness = new S3DispatchWitness();
             var request = UploadPartRequest.builder().bucket(bucket).key(candidate.key()).uploadId(uploadId)
-                .partNumber(number).contentLength(length).build();
+                .partNumber(number).contentLength(length).overrideConfiguration(witness::attach).build();
             journal.beforePart(uploadId, number);
-            var uploaded = provider("UPLOAD_PART", () -> client.uploadPart(request, body));
+            var uploaded = mutation("UPLOAD_PART", witness, journal, () -> client.uploadPart(request, body));
             String etag = requiredResponse("UPLOAD_PART", uploaded == null ? null : uploaded.eTag());
             journal.succeeded("UPLOAD_PART", uploadId);
             parts.add(CompletedPart.builder().partNumber(number).eTag(etag).build());
@@ -184,28 +190,30 @@ public final class S3OriginalDocumentStorage implements OriginalDocumentStorage
         DocumentTransferObserver journal)
     {
         // The one-use reservation owns the attempt key; completion needs no provider-specific write condition.
+        var witness = new S3DispatchWitness();
         var request = CompleteMultipartUploadRequest.builder().bucket(bucket).key(candidate.key()).uploadId(uploadId)
-            .multipartUpload(CompletedMultipartUpload.builder().parts(parts).build()).build();
+            .multipartUpload(CompletedMultipartUpload.builder().parts(parts).build())
+            .overrideConfiguration(witness::attach).build();
         journal.before("COMPLETE", uploadId);
-        var completed = provider("COMPLETE", () -> client.completeMultipartUpload(request));
+        var completed = mutation("COMPLETE", witness, journal, () -> client.completeMultipartUpload(request));
         requiredResponse("COMPLETE", completed == null ? null : completed.eTag());
         // Commit the acknowledged mutation before the independent, read-only publication check.
         journal.succeeded("COMPLETE", uploadId);
         String version = completed.versionId();
         if (version != null && version.isBlank())
         {
-            warnUploadFailure("VERIFY", "INVALID_VERSION");
+            S3DocumentDiagnostics.stage(Operation.UPLOAD, "VERIFY", "INVALID_VERSION");
             throw ProtectedDocumentFiles.unavailable();
         }
         var object = provider("VERIFY", () -> artifacts.head(candidate.key(), version));
         if (!S3DocumentArtifacts.sameVersion(version, object) || !S3DocumentArtifacts.belongsTo(candidate, object))
         {
-            warnUploadFailure("VERIFY", "OBJECT_IDENTITY_MISMATCH");
+            S3DocumentDiagnostics.stage(Operation.UPLOAD, "VERIFY", "OBJECT_IDENTITY_MISMATCH");
             throw ProtectedDocumentFiles.unavailable();
         }
         if (expectedSize <= 0 || object.contentLength() == null || object.contentLength() != expectedSize)
         {
-            warnUploadFailure("VERIFY", "OBJECT_SIZE_MISMATCH");
+            S3DocumentDiagnostics.stage(Operation.UPLOAD, "VERIFY", "OBJECT_SIZE_MISMATCH");
             throw ProtectedDocumentFiles.unavailable();
         }
         return new Receipt(Provider.S3, candidate.key(), version);
@@ -215,10 +223,27 @@ public final class S3OriginalDocumentStorage implements OriginalDocumentStorage
     {
         if (value == null || value.isBlank())
         {
-            warnUploadFailure(phase, "INVALID_RESPONSE");
+            S3DocumentDiagnostics.stage(Operation.UPLOAD, phase, "INVALID_RESPONSE");
             throw ProtectedDocumentFiles.unavailable();
         }
         return value;
+    }
+
+    private static <T> T mutation(String phase, S3DispatchWitness witness, DocumentTransferObserver journal,
+        Supplier<T> call)
+    {
+        try
+        {
+            return call.get();
+        } catch (RuntimeException failure)
+        {
+            if (witness.knownNotSent())
+            {
+                // Only this invocation failed before reaching transport. Normal responses are handled separately.
+                journal.notSent(phase);
+            }
+            throw S3DocumentDiagnostics.failed(Operation.UPLOAD, phase, Code.UNAVAILABLE, failure);
+        }
     }
 
     private static <T> T provider(String phase, Supplier<T> call)
@@ -226,20 +251,10 @@ public final class S3OriginalDocumentStorage implements OriginalDocumentStorage
         try
         {
             return call.get();
-        } catch (S3Exception failure)
-        {
-            S3UploadDiagnostics.service(LOG, phase, failure);
-            throw ProtectedDocumentFiles.unavailable();
         } catch (RuntimeException failure)
         {
-            S3UploadDiagnostics.client(LOG, phase, failure);
-            throw ProtectedDocumentFiles.unavailable();
+            throw S3DocumentDiagnostics.failed(Operation.UPLOAD, phase, Code.UNAVAILABLE, failure);
         }
-    }
-
-    private static void warnUploadFailure(String phase, String code)
-    {
-        LOG.warn("event=DOCUMENT_UPLOAD_FAILED operation=UPLOAD phase={} failureCode={}", phase, code);
     }
 
     static long partSize(long size)
@@ -255,14 +270,25 @@ public final class S3OriginalDocumentStorage implements OriginalDocumentStorage
 
     private static InputStream part(Path path, long start, long length)
     {
+        FileChannel channel = null;
         try
         {
-            FileChannel channel = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+            channel = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
             channel.position(start);
             return new DocumentRangeInputStream(Channels.newInputStream(channel), length);
-        } catch (IOException exception)
+        } catch (IOException | RuntimeException failure)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            if (channel != null)
+            {
+                try
+                {
+                    channel.close();
+                } catch (IOException closing)
+                {
+                    failure.addSuppressed(closing);
+                }
+            }
+            throw ProtectedDocumentFiles.unavailable(failure);
         }
     }
 
@@ -278,24 +304,30 @@ public final class S3OriginalDocumentStorage implements OriginalDocumentStorage
         {
             var stream = client.getObject(GetObjectRequest.builder().bucket(bucket).key(receipt.key())
                 .versionId(receipt.version()).range("bytes=" + offset + "-" + (offset + length - 1)).build());
-            if (stream.response().contentLength() == null || stream.response().contentLength() != length
-                || stream.response().contentRange() == null
-                || !stream.response().contentRange().startsWith("bytes " + offset + "-"
-                    + (offset + length - 1) + "/"))
+            var response = stream.response();
+            if (response.contentLength() != null && response.contentLength() == length
+                && response.contentRange() != null
+                && response.contentRange().startsWith("bytes " + offset + "-" + (offset + length - 1) + "/"))
             {
-                stream.abort();
-                throw ProtectedDocumentFiles.unavailable();
+                return new DocumentRangeInputStream(stream, length, (phase, original) ->
+                    S3DocumentDiagnostics.failed(Operation.OPEN, phase, Code.UNAVAILABLE, original));
             }
-            return new DocumentRangeInputStream(stream, length);
-        } catch (S3Exception exception)
+            stream.abort();
+        } catch (S3Exception refused)
         {
-            throw new DocumentStorageException(exception.statusCode() == 404
-                ? DocumentStorageException.Code.NOT_FOUND : exception.statusCode() == 416
-                    ? DocumentStorageException.Code.INVALID_RANGE : DocumentStorageException.Code.UNAVAILABLE);
-        } catch (RuntimeException exception)
+            var code = switch (refused.statusCode())
+            {
+                case 404 -> Code.NOT_FOUND;
+                case 416 -> Code.INVALID_RANGE;
+                default -> Code.UNAVAILABLE;
+            };
+            throw S3DocumentDiagnostics.failed(Operation.OPEN, "GET_OBJECT", code, refused);
+        } catch (RuntimeException failure)
         {
-            throw ProtectedDocumentFiles.unavailable();
+            throw S3DocumentDiagnostics.failed(Operation.OPEN, "GET_OBJECT", Code.UNAVAILABLE, failure);
         }
+        S3DocumentDiagnostics.stage(Operation.OPEN, "GET_OBJECT", "INVALID_RESPONSE");
+        throw ProtectedDocumentFiles.unavailable();
     }
 
     @Override
@@ -310,7 +342,7 @@ public final class S3OriginalDocumentStorage implements OriginalDocumentStorage
             ownership.verifyAttempt(candidate, guard);
             if (call != null && !hasSettlementProof(candidate, call))
             {
-                throw new DocumentStorageException(DocumentStorageException.Code.WRITER_BUSY);
+                throw new DocumentStorageException(Code.SETTLEMENT_UNKNOWN);
             }
             // Commit settlement before erasing the evidence a retry would need for an unacknowledged call.
             guard.check();
@@ -321,7 +353,7 @@ public final class S3OriginalDocumentStorage implements OriginalDocumentStorage
                 artifacts.erase(candidate);
             } catch (RuntimeException failure)
             {
-                throw ProtectedDocumentFiles.unavailable();
+                throw S3DocumentDiagnostics.failed(Operation.ERASE, "ARTIFACTS", Code.UNAVAILABLE, failure);
             }
             ownership.cleanup(candidate, guard);
         }
@@ -334,8 +366,13 @@ public final class S3OriginalDocumentStorage implements OriginalDocumentStorage
             return artifacts.proves(candidate, call);
         } catch (RuntimeException unreadable)
         {
-            // A failed observation cannot settle an outstanding mutation, even if no artifact was observed.
-            return false;
+            // Distinguish a failed observation from a legitimate lack of proof. Neither permits erasure.
+            String phase = switch (call.phase())
+            {
+                case "CREATE", "UPLOAD_PART", "COMPLETE" -> call.phase();
+                case null, default -> "UNKNOWN";
+            };
+            throw S3DocumentDiagnostics.failed(Operation.SETTLEMENT_PROBE, phase, Code.SETTLEMENT_UNKNOWN, unreadable);
         }
     }
 

@@ -11,15 +11,16 @@ import java.util.UUID;
  * @param candidate exact key and journaled scratch owner, process namespace and attempt
  * @param actor account authorized to submit this request's bytes
  * @param writerState one-use writer admission state
- * @param call unresolved outbound operation, null only between operations
+ * @param call unresolved outbound operation, null when no mutation is outstanding
  * @param cancelled irreversible admission and publication fence
  * @param scratchClean successful scratch removal after metadata publication
  * @param erased positive physical erasure receipt retained through parent finalization
  * @param singleDispatch whether this protocol excluded hidden outbound write retries
+ * @param settlementRecovery durable progress for an ambiguous S3 mutation, not an erasure receipt
  */
 record PatientDocumentUploadAttempt(UUID id, UUID documentId, Candidate candidate, UUID actor, String writerState,
                                     ProviderCall call, boolean cancelled, boolean scratchClean, boolean erased,
-                                    boolean singleDispatch)
+                                    boolean singleDispatch, String settlementRecovery)
 {
     boolean guarded()
     {

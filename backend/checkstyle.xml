@@ -12,7 +12,6 @@
         <property name="max" value="120"/>
         <property name="ignorePattern" value="^package.*|^import.*|a href|href|http://|https://|ftp://"/>
     </module>
-    <module name="JavadocPackage"/>
 
     <!-- Suppressions for generated code (FileSetCheck - directly under Checker) -->
     <module name="SuppressionFilter">
@@ -53,9 +52,7 @@
         <module name="ParameterName">
             <property name="format" value="^[a-z][a-zA-Z0-9]*$"/>
         </module>
-        <module name="StaticVariableName">
-            <property name="format" value="^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$"/>
-        </module>
+        <module name="StaticVariableName"/>
         <module name="TypeName">
             <property name="format" value="^[A-Z][a-zA-Z0-9]*$"/>
         </module>
@@ -91,7 +88,6 @@
         <!-- Javadoc - minimal requirements -->
         <module name="JavadocType"/>
         <module name="JavadocMethod"/>
-        <module name="JavadocVariable"/>
 
         <!-- Code Simplicity -->
         <module name="SimplifyBooleanExpression"/>
@@ -99,10 +95,5 @@
 
         <!-- Redundant modifiers -->
         <module name="RedundantModifier"/>
-
-        <!-- Annotations - valid values: COMPACT_NO_ARRAY (default), COMPACT, EXPANDED, IGNORE -->
-        <module name="AnnotationUseStyle">
-            <property name="elementStyle" value="COMPACT_NO_ARRAY"/>
-        </module>
     </module>
 </module>

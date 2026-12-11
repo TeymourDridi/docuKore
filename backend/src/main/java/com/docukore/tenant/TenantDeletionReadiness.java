@@ -1,5 +1,8 @@
 package com.docukore.tenant;
 
+import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
+import org.slf4j.Logger;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -9,6 +12,9 @@ import javax.sql.DataSource;
 @Component
 public class TenantDeletionReadiness
 {
+    /** Privilege and catalog diagnostics are never ordinary console events. */
+    private static final Logger INTERNAL = PrivateDiagnostics.logger("tenant");
+
     /** Fixed privilege check, with the schema supplied exclusively by the trusted tenant context. */
     private static final String READY = """
         WITH tenant AS (
@@ -46,7 +52,32 @@ public class TenantDeletionReadiness
 
     public boolean isReady()
     {
-        return Boolean.TRUE.equals(jdbc.queryForObject(READY, Boolean.class, TenantContext.getSchemaName()));
+        String schema;
+        try
+        {
+            schema = TenantContext.getSchemaName();
+        } catch (IllegalStateException failure)
+        {
+            INTERNAL.error("event=TENANT_DELETION_READINESS_FAILED stage=DELETE_READINESS reason=NO_CONTEXT");
+            throw failure;
+        }
+        var cabinetId = TenantContext.requireCabinetId();
+        boolean ready;
+        try
+        {
+            ready = Boolean.TRUE.equals(jdbc.queryForObject(READY, Boolean.class, schema));
+        } catch (DataAccessException failure)
+        {
+            CabinetTenantSchemaMapper.reportCatalogFailure("TENANT_DELETION_READINESS_FAILED", "DELETE_READINESS",
+                cabinetId, schema, READY, failure);
+            throw failure;
+        }
+        if (!ready)
+        {
+            INTERNAL.warn("event=TENANT_DELETION_NOT_READY stage=DELETE_READINESS cabinetId={} schema={}",
+                cabinetId, schema);
+        }
+        return ready;
     }
 
     public void requireReady()

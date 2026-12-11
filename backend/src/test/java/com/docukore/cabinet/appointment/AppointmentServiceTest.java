@@ -5,14 +5,17 @@ import com.docukore.cabinet.access.AccessDeniedException;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.cabinet.access.Permission;
 import com.docukore.identity.CurrentAccount;
+import com.docukore.support.AuditFailureLogCapture;
 import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -25,7 +28,9 @@ import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -383,6 +388,46 @@ class AppointmentServiceTest
             .recordEvent(eq(cabinet), eq("appointment"), eq(original.id()), eq("UPDATE"), isNull());
         assertThrows(IllegalStateException.class,
             () -> service.update(original.id(), patch(1L, Map.of("notes", "changed"))));
+    }
+
+    @Test
+    void historyInsertFailureReportsTheProposedWriteAndKeepsTheUntranslatedCause()
+    {
+        var original = existing(AppointmentStatus.SCHEDULED, now, 1);
+        var driver = new SQLException("Fictional event insert failure", "23514");
+        var failure = new DataIntegrityViolationException("Fictional history rejection", driver);
+        doThrow(failure).when(repository).insertEvent(any());
+        try (var logs = AuditFailureLogCapture.open())
+        {
+            var rejected = assertThrows(DataIntegrityViolationException.class,
+                () -> service.update(original.id(), patch(1, Map.of("notes", "Fictional revised clinical note"))));
+            assertSame(failure, rejected);
+            var event = logs.event(null, "APPOINTMENT_WRITE_FAILED", "stage=HISTORY_INSERT", "operation=UPDATE",
+                "entityId=" + original.id(), "patientId=" + patient, "actorId=" + actor,
+                "notes=Fictional revised clinical note");
+            var stack = event.getThrowableProxy();
+            assertNotNull(stack);
+            assertEquals(failure.getClass().getName(), stack.getClassName());
+            assertNotNull(stack.getCause());
+            assertEquals(driver.getMessage(), stack.getCause().getMessage());
+        }
+        verify(audit, never()).recordEvent(any(), anyString(), any(), anyString(), any());
+    }
+
+    @Test
+    void creationHistoryFailureIsNotReportedAsAnAppointmentInsert()
+    {
+        var driver = new SQLException("Fictional creation history failure", "23514");
+        var failure = new DataIntegrityViolationException("Fictional event rejection", driver);
+        doThrow(failure).when(repository).insertEvent(any());
+        try (var logs = AuditFailureLogCapture.open())
+        {
+            assertSame(failure, assertThrows(DataIntegrityViolationException.class, () -> service.create(create())));
+            var entry = logs.event(null, "APPOINTMENT_WRITE_FAILED", "stage=HISTORY_INSERT", "operation=CREATE",
+                "actorId=" + actor, "patientId=" + patient);
+            assertEquals(driver.getMessage(), entry.getThrowableProxy().getCause().getMessage());
+        }
+        verify(audit, never()).recordEvent(any(), anyString(), any(), anyString(), any());
     }
 
     private CreateAppointmentRequest create()

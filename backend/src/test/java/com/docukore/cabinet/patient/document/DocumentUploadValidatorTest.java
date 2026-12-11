@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -97,16 +98,18 @@ class DocumentUploadValidatorTest
         var storage = new FilesystemOriginalDocumentStorage(temporary.resolve("originals"),
             temporary.resolve("scratch"), new DocumentUploadValidator());
         var candidate = storage.prepare(UUID.randomUUID(), UUID.randomUUID());
+        var original = new IllegalStateException("private-source-canary");
         var broken = new FilterInputStream(new ByteArrayInputStream(DocumentTestFiles.png()))
         {
             @Override
             public int read(byte[] bytes, int offset, int length)
             {
-                throw new IllegalStateException("private-source-canary");
+                throw original;
             }
         };
         var failure = assertThrows(DocumentStorageException.class, () -> storage.stage(broken, candidate, null));
         assertEquals(DocumentStorageException.Code.UNAVAILABLE, failure.code());
+        assertSame(original, failure.originalFailure());
         assertEquals(null, failure.getCause());
         assertTrue(Files.notExists(temporary.resolve("scratch").resolve(candidate.ownerId().toString())));
     }
@@ -161,15 +164,17 @@ class DocumentUploadValidatorTest
             assertEquals(total, staged.size());
             assertEquals("image/png", staged.mediaType());
         }
+        var original = new IOException("private-source-canary");
         var broken = new FilterInputStream(new ByteArrayInputStream(header))
         {
             @Override
             public int read(byte[] bytes, int offset, int length) throws IOException
             {
-                throw new IOException("private-source-canary");
+                throw original;
             }
         };
         var failure = assertThrows(DocumentStorageException.class, () -> storage.stage(broken, candidate, null));
+        assertSame(original, failure.originalFailure());
         assertEquals("Document storage is unavailable", failure.getMessage());
         assertEquals(null, failure.getCause());
         try (var paths = Files.walk(temporary))

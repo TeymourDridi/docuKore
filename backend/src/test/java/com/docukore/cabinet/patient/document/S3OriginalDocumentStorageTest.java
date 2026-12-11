@@ -509,7 +509,7 @@ class S3OriginalDocumentStorageTest
             return software.amazon.awssdk.services.s3.model.AbortMultipartUploadResponse.builder().build();
         });
         var call = new OriginalDocumentStorage.ProviderCall("CREATE", null, null);
-        assertBusy(() -> storage.cleanAttempt(candidate, () -> call, () -> settled.set(true)));
+        assertUnproven(() -> storage.cleanAttempt(candidate, () -> call, () -> settled.set(true)));
         assertFalse(settled.get());
         assertFalse(erased.get());
         ambiguous.set(false);
@@ -709,7 +709,7 @@ class S3OriginalDocumentStorageTest
         var restarted = storage(client);
         var busy = assertThrows(DocumentStorageException.class, () -> restarted.cleanAttempt(candidate, pending::get,
             () -> org.junit.jupiter.api.Assertions.fail("Unrelated evidence acknowledged")));
-        assertEquals(DocumentStorageException.Code.WRITER_BUSY, busy.code());
+        assertEquals(DocumentStorageException.Code.SETTLEMENT_UNKNOWN, busy.code());
         visible.set(true);
         var lost = new IllegalStateException("fictional journal write failure");
         assertSame(lost, assertThrows(IllegalStateException.class, () -> restarted.cleanAttempt(candidate, pending::get,
@@ -806,7 +806,7 @@ class S3OriginalDocumentStorageTest
         when(client.headObject(any(HeadObjectRequest.class))).thenThrow(S3Exception.builder().statusCode(503).build());
         var call = new OriginalDocumentStorage.ProviderCall(phase, "CREATE".equals(phase) ? null : "session",
             "UPLOAD_PART".equals(phase) ? 1 : null);
-        assertBusy(() -> storage.cleanAttempt(candidate, () -> call, () ->
+        assertUnproven(() -> storage.cleanAttempt(candidate, () -> call, () ->
         {
             throw new AssertionError("Acknowledged an unobservable operation");
         }));
@@ -876,12 +876,12 @@ class S3OriginalDocumentStorageTest
         when(client.headObject(any(HeadObjectRequest.class))).thenThrow(missingObject());
         var call = new OriginalDocumentStorage.ProviderCall("UPLOAD_PART", "wanted", 2);
         Runnable ack = () -> acknowledged.set(true);
-        assertBusy(() -> storage.cleanAttempt(candidate, () -> call, ack));
+        assertUnproven(() -> storage.cleanAttempt(candidate, () -> call, ack));
         mode.set("wrong-part");
-        assertBusy(() -> storage.cleanAttempt(candidate, () -> call, ack));
-        assertBusy(() -> storage.cleanAttempt(candidate,
+        assertUnproven(() -> storage.cleanAttempt(candidate, () -> call, ack));
+        assertUnproven(() -> storage.cleanAttempt(candidate,
             () -> new OriginalDocumentStorage.ProviderCall("UPLOAD_PART", "wanted", null), ack));
-        assertBusy(() -> storage.cleanAttempt(candidate,
+        assertUnproven(() -> storage.cleanAttempt(candidate,
             () -> new OriginalDocumentStorage.ProviderCall("UPLOAD_PART", null, 2), ack));
         assertFalse(acknowledged.get());
         mode.set("exact");
@@ -902,6 +902,12 @@ class S3OriginalDocumentStorageTest
     private static RuntimeException missingObject()
     {
         return S3Exception.builder().statusCode(404).build();
+    }
+
+    private static void assertUnproven(Runnable operation)
+    {
+        assertEquals(DocumentStorageException.Code.SETTLEMENT_UNKNOWN,
+            assertThrows(DocumentStorageException.class, operation::run).code());
     }
 
     private static void assertBusy(Runnable operation)
@@ -930,12 +936,13 @@ class S3OriginalDocumentStorageTest
         var candidate = storage.prepare(UUID.randomUUID(), UUID.randomUUID());
         when(client.createMultipartUpload(any(CreateMultipartUploadRequest.class))).thenReturn(
             CreateMultipartUploadResponse.builder().uploadId("fictional").build());
-        when(client.uploadPart(any(UploadPartRequest.class), any(RequestBody.class)))
-            .thenThrow(S3Exception.builder().message("private-provider-url-and-key").statusCode(503).build());
+        var refusal = S3Exception.builder().message("fictional-private-url-and-key").statusCode(503).build();
+        when(client.uploadPart(any(UploadPartRequest.class), any(RequestBody.class))).thenThrow(refusal);
         var failure = assertThrows(DocumentStorageException.class,
             () -> storage.stage(new ByteArrayInputStream(DocumentTestFiles.png()), candidate, null));
         assertEquals(DocumentStorageException.Code.UNAVAILABLE, failure.code());
-        assertEquals(null, failure.getCause());
+        assertSame(refusal, failure.originalFailure());
+        assertNull(failure.getCause());
         assertEquals("Document storage is unavailable", failure.getMessage());
         verify(client, never()).abortMultipartUpload(any(AbortMultipartUploadRequest.class));
     }

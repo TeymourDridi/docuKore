@@ -1,5 +1,6 @@
 package com.docukore.identity;
 
+import com.docukore.support.HttpErrorContract;
 import com.docukore.identity.registration.VerificationMailTransport;
 import com.docukore.identity.registration.VerificationMailTransport.VerificationMail;
 import com.docukore.platform.provisioning.CabinetProvisioningException;
@@ -17,6 +18,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.TestConstructor;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.JsonNode;
@@ -48,6 +50,7 @@ import static org.mockito.Mockito.when;
 /** Hosted recovery through real HTTP, account persistence, and verification tokens without external mail. */
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@TestPropertySource(properties = "docukore.diagnostics.directory=target/wp2-hosted-recovery")
 @MockitoBean(types = {VerificationMailTransport.class, CabinetProvisioningService.class}, enforceOverride = true)
 class HostedVerificationRecoveryHttpIntegrationTest extends SharedSpringBootTest
 {
@@ -230,7 +233,13 @@ class HostedVerificationRecoveryHttpIntegrationTest extends SharedSpringBootTest
     private static JsonNode response(HttpResponse<String> response, int status)
     {
         assertEquals(status, response.statusCode());
-        return JSON.readTree(response.body());
+        var body = JSON.readTree(response.body());
+        if (status >= 400)
+        {
+            assertFalse(body.has("diagnostics") || body.has("trace") || body.has("stackTrace"));
+            return HttpErrorContract.businessFields(response, body);
+        }
+        return body;
     }
 
     private static final class Browser implements AutoCloseable

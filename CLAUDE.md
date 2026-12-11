@@ -90,7 +90,9 @@ Use PostgreSQL schema-per-tenant isolation.
 - Keep feature flags, subscription entitlements and individual user permissions separate.
 - The SaaS administrator controls platform-level configuration and subscriptions.
 - The doctor controls access and permissions for members of their cabinet. Secretary accounts must never automatically inherit doctor permissions.
-- Never expose medical information in application logs or disclose credentials or secrets.
+- Prioritize useful internal diagnostics. When relevant to debugging, the dedicated, access-controlled private diagnostic destination may contain medical or clinical content, patient and tenant identifiers, backend-resolved schema names, actor and entity IDs, SQL and parameters, rejected rows, and original exception messages and stack traces. This policy supersedes older blanket suppression rules for that destination.
+- Private diagnostic payloads must not propagate to ordinary logs (including the server console), browser consoles or client responses. Immutable business audit history retains its existing business-event and payload contract; it is not a diagnostic destination.
+- Never disclose credentials, passwords, secrets, tokens or session cookies, including through SQL, rejected rows or exceptions. In Patient Document operations, keep filenames, document bytes, signed URLs, storage paths, opaque provider handles and raw provider messages out of all logs. Use the existing bounded fields for provider errors.
 - Use fictional data for development and automated testing.
 - Preserve existing authentication, authorization and tenant isolation during all changes.
 - Defer exhaustive production security audits and compliance hardening unless requested; do not introduce unnecessary future security frameworks. This does not relax the security requirements above.
@@ -100,7 +102,8 @@ Use PostgreSQL schema-per-tenant isolation.
 - Maintain consistent formatting and clear naming.
 - Follow established project patterns; repository-wide consistency takes priority over introducing an isolated alternative.
 - Prefer readable, testable code.
-- Do not introduce dependencies without a clear justification.
+- Prefer a mature third-party library or component over a custom implementation when it materially improves quality, maintainability or development speed.
+- Before adding a dependency, weigh its maintenance, licensing, bundle impact, compatibility and integration cost against that benefit. Keep the existing stack when it meets the need just as well.
 - Keep documentation synchronized with significant architectural changes without adding redundant documentation.
 
 ## 7. Development Workflow and Permanent Preferences
@@ -154,8 +157,8 @@ Use PostgreSQL schema-per-tenant isolation.
 - Test important business rules, failure scenarios, security and tenant isolation explicitly.
 - Use real PostgreSQL integration tests when verifying database behavior, reusing existing infrastructure as required above.
 - Complete coherent implementation batches before verification; do not build or test after every small edit.
-- Prefer focused tests for changed functionality. Do not rerun passing tests unless relevant code changed.
-- Perform one full backend verification at an appropriate backend implementation milestone; documentation-only or frontend-only tasks do not require a backend build.
+- Prefer focused tests for changed behavior. Do not rerun passing tests unless the change could affect their results.
+- Run broader checks, up to full backend verification, when the change's scope, risk or integration impact justifies them. Documentation-only or frontend-only tasks do not require a backend build.
 - Preserve meaningful integration coverage. Never weaken tests, remove assertions or disable tests to obtain a successful build.
 - Report only tests and builds actually executed; distinguish verified results from assumptions and disclose failures or skipped verification.
 
@@ -169,11 +172,9 @@ Use PostgreSQL schema-per-tenant isolation.
 
 - Keep all Docukore work, including created files and directories, inside the existing project directory.
 - The existing root `CLAUDE.md` is the primary permanent project instruction file; also follow the focused rules under `.claude/rules/`.
-- Never modify global Claude settings or configuration.
-- Do not modify project `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, OmniRoute configuration, environment variables or credentials without explicit authorization.
+- Do not modify project `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`.
 - Do not duplicate existing configuration. Explain side effects before running setup, repair, upgrade or diagnostic commands that modify protected configuration.
 
 ### Session opening and completion
 
-- At the beginning of each new Docukore session, give one concise status report using existing reports: current task, last completed task, unfinished work, blockers, latest actually verified test results and recommended next action. State when information is unavailable rather than inferring it.
 - At completion, give one concise, factual report covering changed files, actual verification results and remaining work or blockers. Stop when the agreed scope is complete.

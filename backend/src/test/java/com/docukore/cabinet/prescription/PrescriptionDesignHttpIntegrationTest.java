@@ -1,5 +1,6 @@
 package com.docukore.cabinet.prescription;
 
+import com.docukore.support.HttpErrorContract;
 import com.docukore.support.OwnedTestDatabase;
 import com.docukore.support.SharedSpringBootTest;
 import com.docukore.support.TestFixtures;
@@ -432,7 +433,8 @@ class PrescriptionDesignHttpIntegrationTest extends SharedSpringBootTest
     {
         assertEquals(status, response.statusCode());
         assertTrue(response.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
-        return JSON.readTree(response.body());
+        var body = JSON.readTree(response.body());
+        return status >= 400 ? HttpErrorContract.businessFields(response, body) : body;
     }
 
     private static void error(HttpResponse<String> response, int status, String code)

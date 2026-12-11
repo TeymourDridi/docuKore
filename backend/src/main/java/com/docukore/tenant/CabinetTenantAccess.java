@@ -1,8 +1,9 @@
 package com.docukore.tenant;
 
+import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
 import com.docukore.platform.PlatformProperties;
 import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -14,10 +15,8 @@ import java.util.UUID;
 public final class CabinetTenantAccess
 {
 
-    /**
-     * Logger for this class.
-     */
-    private static final Logger LOG = LoggerFactory.getLogger(CabinetTenantAccess.class);
+    /** Detailed events use backend-resolved catalog evidence and the actual binding outcome. */
+    private static final Logger INTERNAL = PrivateDiagnostics.logger("tenant");
 
     /** JdbcTemplate for platform schema access. */
     private final JdbcTemplate platformJdbc;
@@ -34,12 +33,12 @@ public final class CabinetTenantAccess
         String platformSchema = '"' + new PlatformProperties(platform.schema()).schema() + '"';
         this.availabilityQuery = """
             SELECT EXISTS (
-                SELECT 1 FROM "%s".cabinets c
+                SELECT 1 FROM %s.cabinets c
                 WHERE c.id = ? AND c.provisioning_status = 'ACTIVE'
                     AND c.administrative_status = 'AVAILABLE' AND c.schema_name = ?
                     AND c.provisioned_at IS NOT NULL AND c.migration_status = 'READY'
             )
-            """.formatted(platform.schema());
+            """.formatted(platformSchema);
     }
 
     // Call only after upstream authorization, before tenant persistence begins.
@@ -47,26 +46,45 @@ public final class CabinetTenantAccess
     {
         if (cabinetId == null || cabinetId.equals(new UUID(0, 0)))
         {
-            LOG.error("Invalid cabinet UUID: {}", cabinetId);
+            INTERNAL.warn("event=TENANT_CONTEXT_OPEN_FAILED stage=INPUT reason=INVALID_CABINET");
             throw new IllegalArgumentException("A valid cabinet UUID is required");
         }
         if (TenantContext.isPresent() || TransactionSynchronizationManager.isActualTransactionActive())
         {
-            LOG.error("Cannot open tenant context - already present or transaction active");
+            INTERNAL.warn("event=TENANT_CONTEXT_OPEN_FAILED stage=PRECONDITION contextPresent={} transactionActive={}",
+                TenantContext.isPresent(), TransactionSynchronizationManager.isActualTransactionActive());
             throw new IllegalStateException("Select tenant before starting persistence");
         }
 
         String resolvedSchema = schemaMapper.resolveSchemaName(cabinetId);
-        LOG.debug("Resolving tenant context for cabinet {} -> schema {}", cabinetId, resolvedSchema);
-
-        Boolean available = platformJdbc.queryForObject(availabilityQuery, Boolean.class, cabinetId, resolvedSchema);
+        Boolean available;
+        try
+        {
+            available = platformJdbc.queryForObject(availabilityQuery, Boolean.class, cabinetId, resolvedSchema);
+        } catch (DataAccessException failure)
+        {
+            CabinetTenantSchemaMapper.reportCatalogFailure("TENANT_CONTEXT_OPEN_FAILED", "AVAILABILITY",
+                cabinetId, resolvedSchema, availabilityQuery, failure);
+            throw failure;
+        }
         if (!Boolean.TRUE.equals(available))
         {
-            LOG.warn("Cabinet {} is unavailable - schema: {}", cabinetId, resolvedSchema);
+            INTERNAL.warn("event=TENANT_CONTEXT_OPEN_FAILED stage=AVAILABILITY reason=NOT_READY cabinetId={} schema={}",
+                cabinetId, resolvedSchema);
             throw new IllegalStateException("Cabinet is unavailable or its schema mapping is invalid");
         }
 
-        LOG.info("Tenant context opened successfully - cabinet: {}, schema: {}", cabinetId, resolvedSchema);
-        return TenantContext.open(cabinetId, resolvedSchema);
+        TenantContext.Scope scope;
+        try
+        {
+            scope = TenantContext.open(cabinetId, resolvedSchema);
+        } catch (IllegalArgumentException | IllegalStateException failure)
+        {
+            INTERNAL.error("event=TENANT_CONTEXT_OPEN_FAILED stage=BINDING cabinetId={} schema={}",
+                cabinetId, resolvedSchema, failure);
+            throw failure;
+        }
+        INTERNAL.debug("event=TENANT_CONTEXT_OPENED stage=BINDING cabinetId={} schema={}", cabinetId, resolvedSchema);
+        return scope;
     }
 }

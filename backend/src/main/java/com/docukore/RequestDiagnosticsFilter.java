@@ -44,15 +44,36 @@ public final class RequestDiagnosticsFilter extends OncePerRequestFilter
         correlate(request, response, chain);
     }
 
+    /**
+     * Bind the request's server-owned UUID to the response, including after a servlet error reset.
+     *
+     * @param request servlet request retaining the generated UUID across dispatches
+     * @param response current dispatch response
+     * @return the trusted value for the header, error body and request MDC
+     */
+    static String bindRequestId(HttpServletRequest request, HttpServletResponse response)
+    {
+        Object existing = request.getAttribute(REQUEST_ID_ATTRIBUTE);
+        UUID id;
+        if (existing instanceof UUID generated)
+        {
+            id = generated;
+        } else
+        {
+            id = UUID.randomUUID();
+            request.setAttribute(REQUEST_ID_ATTRIBUTE, id);
+        }
+        String value = id.toString();
+        response.setHeader(REQUEST_ID_HEADER, value);
+        return value;
+    }
+
     private void correlate(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
         throws ServletException, IOException
     {
-        Object existing = request.getAttribute(REQUEST_ID_ATTRIBUTE);
-        UUID requestId = existing instanceof UUID id ? id : UUID.randomUUID();
-        request.setAttribute(REQUEST_ID_ATTRIBUTE, requestId);
-        response.setHeader(REQUEST_ID_HEADER, requestId.toString());
+        String requestId = bindRequestId(request, response);
         String previous = MDC.get(REQUEST_ID_MDC_KEY);
-        MDC.put(REQUEST_ID_MDC_KEY, requestId.toString());
+        MDC.put(REQUEST_ID_MDC_KEY, requestId);
         long started = System.nanoTime();
         boolean completed = false;
         try

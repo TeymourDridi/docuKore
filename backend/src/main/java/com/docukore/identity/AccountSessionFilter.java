@@ -34,10 +34,14 @@ final class AccountSessionFilter extends OncePerRequestFilter
     /** Deployment configuration (local vs hosted). */
     private final DeploymentProperties deployment;
 
-    AccountSessionFilter(AccountRepository accounts, DeploymentProperties deployment)
+    /** Same public response writer as the security chain's authentication entry point. */
+    private final AuthenticationErrors errors;
+
+    AccountSessionFilter(AccountRepository accounts, DeploymentProperties deployment, AuthenticationErrors errors)
     {
         this.accounts = accounts;
         this.deployment = deployment;
+        this.errors = errors;
     }
 
     @Override
@@ -55,7 +59,7 @@ final class AccountSessionFilter extends OncePerRequestFilter
             LOG.warn("AUTH_SESSION_REVOKED deployment={}", deployment.mode());
 
             new SecurityContextLogoutHandler().logout(request, response, authentication);
-            AuthenticationErrors.unauthenticated(response);
+            errors.unauthenticated(request, response, null);
             return;
         }
         chain.doFilter(request, response);

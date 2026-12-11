@@ -21,7 +21,7 @@ public final class TestSchemaAllocator
     /** Advisory lock key serializing physical test schema allocation across platform scopes. */
     private static final String ALLOCATOR_LOCK_KEY = "docukore-test-allocator";
     /** Hook invoked before schema registration while the advisory lock is held. */
-    private static volatile Runnable ON_REGISTER_EXISTING_HOOK;
+    private static volatile Runnable onRegisterExistingHook;
 
     private TestSchemaAllocator()
     {
@@ -36,7 +36,7 @@ public final class TestSchemaAllocator
      */
     public static void setOnRegisterExistingHook(Runnable hook)
     {
-        ON_REGISTER_EXISTING_HOOK = hook;
+        onRegisterExistingHook = hook;
     }
 
     /**
@@ -211,7 +211,7 @@ public final class TestSchemaAllocator
 
                 // Registration validates the committed receipt on another connection; session lock stays held.
                 lockConn.commit();
-                Runnable hook = ON_REGISTER_EXISTING_HOOK;
+                Runnable hook = onRegisterExistingHook;
                 if (tracked && hook != null)
                 {
                     hook.run();
