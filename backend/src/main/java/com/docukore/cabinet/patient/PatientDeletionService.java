@@ -3,6 +3,7 @@ package com.docukore.cabinet.patient;
 import com.docukore.audit.AuditService;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.cabinet.patient.PatientDeletionRepository.ClinicalRecord;
+import com.docukore.cabinet.patient.PatientDocumentDeletionStatus.Target;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -34,7 +35,7 @@ public class PatientDeletionService
     private final PatientDeletionConfirmation confirmations;
     /** Append-only clinical audit. */
     private final AuditService audit;
-    /** Durable parent-erasure acceptance and progress. */
+    /** Durable erasure acceptance and progress. */
     private final PatientDocumentDeletionRepository documentDeletions;
     /** Accepted actor role retained for asynchronous completion audit. */
     private final com.docukore.cabinet.access.CabinetMembershipRepository memberships;
@@ -86,7 +87,7 @@ public class PatientDeletionService
         PatientDocumentDeletionStatus[] accepted = {null};
         executeLocked(cabinetId, patientId, () ->
         {
-            var pending = documentDeletions.pending(patientId, null);
+            var pending = documentDeletions.pending(patientId, Target.PATIENT, null, null);
             if (pending != null)
             {
                 accepted[0] = pending;
@@ -109,10 +110,7 @@ public class PatientDeletionService
             }
             if (documentDeletions.count(patientId, null) > 0)
             {
-                accepted[0] = documentDeletions.accept(patientId, null, currentAccount.requireId(),
-                    memberships.findActiveRole(cabinetId, currentAccount.requireId()).orElseThrow(),
-                    snapshot.fingerprint());
-                audit.recordEvent(cabinetId, "document", accepted[0].id(), "UPDATE", null);
+                accepted[0] = accept(cabinetId, patientId, Target.PATIENT, null, snapshot.fingerprint());
                 return;
             }
             for (ClinicalRecord record : ClinicalRecord.values())
@@ -134,24 +132,23 @@ public class PatientDeletionService
         PatientDocumentDeletionStatus[] accepted = {null};
         executeLocked(cabinetId, patientId, () ->
         {
-            var pending = documentDeletions.pending(patientId,
-                record == ClinicalRecord.CONSULTATION ? childId : null);
-            if (pending != null)
+            if (record == ClinicalRecord.CONSULTATION)
             {
-                if (record != ClinicalRecord.CONSULTATION)
+                var pending = documentDeletions.pending(patientId, Target.CONSULTATION, childId, null);
+                if (pending != null)
                 {
-                    throw new PatientDocumentFailure("DOCUMENT_DELETION_PENDING", 409);
+                    accepted[0] = pending;
+                    return;
                 }
-                accepted[0] = pending;
-                return;
-            }
-            if (record == ClinicalRecord.CONSULTATION && documentDeletions.count(patientId, childId) > 0)
+                if (documentDeletions.count(patientId, childId) > 0)
+                {
+                    accepted[0] = accept(cabinetId, patientId, Target.CONSULTATION, childId,
+                        records.snapshot(patientId).fingerprint());
+                    return;
+                }
+            } else
             {
-                accepted[0] = documentDeletions.accept(patientId, childId, currentAccount.requireId(),
-                    memberships.findActiveRole(cabinetId, currentAccount.requireId()).orElseThrow(),
-                    records.snapshot(patientId).fingerprint());
-                audit.recordEvent(cabinetId, "document", accepted[0].id(), "UPDATE", null);
-                return;
+                lock.requireNoPendingDeletion(patientId, null);
             }
             if (records.deleteClinicalRecords(patientId, record, childId).isEmpty())
             {
@@ -166,6 +163,30 @@ public class PatientDeletionService
             audit.recordEvent(cabinetId, record.auditType(), childId, "DELETE", null);
         });
         return accepted[0];
+    }
+
+    PatientDocumentDeletionStatus deleteDocument(UUID patientId, UUID documentId)
+    {
+        UUID cabinetId = soleCabinet();
+        return cabinetAccess.executeDelete(cabinetId, () -> writes.execute(tx ->
+        {
+            lock.beforeDeletion(patientId);
+            cabinetAccess.requireDelete(cabinetId);
+            var file = documentDeletions.selectedFile(patientId, documentId);
+            var pending = documentDeletions.pending(patientId, Target.DOCUMENT, file.consultationId(), documentId);
+            return pending == null ? accept(cabinetId, patientId, Target.DOCUMENT, documentId, file.fingerprint())
+                : pending;
+        }));
+    }
+
+    private PatientDocumentDeletionStatus accept(UUID cabinetId, UUID patientId, Target target, UUID targetId,
+        byte[] fingerprint)
+    {
+        UUID actor = currentAccount.requireId();
+        String role = memberships.findActiveRole(cabinetId, actor).orElseThrow();
+        var accepted = documentDeletions.accept(patientId, target, targetId, actor, role, fingerprint);
+        audit.recordEvent(cabinetId, "document", accepted.id(), "UPDATE", null);
+        return accepted;
     }
 
     List<StoredMedicalAlert> alerts(UUID patientId)

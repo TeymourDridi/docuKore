@@ -1,11 +1,13 @@
 package com.docukore.cabinet.patient;
 
+import com.docukore.cabinet.patient.PatientDocumentService.Category;
 import com.docukore.cabinet.patient.document.OriginalDocumentStorage.Candidate;
 import com.docukore.cabinet.patient.document.OriginalDocumentStorage.Provider;
 import com.docukore.cabinet.patient.document.OriginalDocumentStorage.Receipt;
 import com.docukore.tenant.TenantContext;
 import org.springframework.stereotype.Repository;
 
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
@@ -199,24 +201,22 @@ class PatientDocumentRepository
     }
 
     PatientDocumentPageResponse page(UUID patientId, UUID consultationId, String scope, boolean inactive,
-                                     int page, int size)
+        Category category, Category excludedCategory, int page, int size)
     {
         String filter = " WHERE patient_id=? AND storage_state='AVAILABLE' AND deactivated_at IS "
             + (inactive ? "NOT NULL" : "NULL")
             + ("general".equals(scope) ? " AND consultation_id IS NULL" : "")
             + ("consultation".equals(scope) ? " AND consultation_id IS NOT NULL" : "")
-            + (consultationId == null ? "" : " AND consultation_id=?");
+            + (consultationId == null ? "" : " AND consultation_id=?")
+            + (category == null ? "" : " AND category=?")
+            + (excludedCategory == null ? "" : " AND category<>?");
         return db.execute(c ->
         {
             long total;
             try (var s = c.prepareStatement("SELECT count(*) FROM " + db.schema() + ".patient_documents" + filter,
                 patientId, consultationId))
             {
-                s.setObject(1, patientId);
-                if (consultationId != null)
-                {
-                    s.setObject(2, consultationId);
-                }
+                bindPageFilters(s, patientId, consultationId, category, excludedCategory);
                 try (var r = s.executeQuery())
                 {
                     r.next();
@@ -227,12 +227,7 @@ class PatientDocumentRepository
             try (var s = c.prepareStatement("SELECT * FROM " + db.schema() + ".patient_documents" + filter
                 + " ORDER BY uploaded_at DESC,id DESC LIMIT ? OFFSET ?", patientId, consultationId))
             {
-                int index = 1;
-                s.setObject(index++, patientId);
-                if (consultationId != null)
-                {
-                    s.setObject(index++, consultationId);
-                }
+                int index = bindPageFilters(s, patientId, consultationId, category, excludedCategory);
                 s.setInt(index++, size);
                 s.setLong(index, (long) page * size);
                 try (var r = s.executeQuery())
@@ -245,6 +240,26 @@ class PatientDocumentRepository
             }
             return new PatientDocumentPageResponse(List.copyOf(items), page, size, total, (total + size - 1) / size);
         });
+    }
+
+    private static int bindPageFilters(PreparedStatement statement, UUID patientId, UUID consultationId,
+        Category category, Category excludedCategory) throws SQLException
+    {
+        int index = 1;
+        statement.setObject(index++, patientId);
+        if (consultationId != null)
+        {
+            statement.setObject(index++, consultationId);
+        }
+        if (category != null)
+        {
+            statement.setString(index++, category.name());
+        }
+        if (excludedCategory != null)
+        {
+            statement.setString(index++, excludedCategory.name());
+        }
+        return index;
     }
 
     void patch(UUID id, String category, Boolean active, UUID actor)
@@ -317,8 +332,17 @@ class PatientDocumentRepository
                 size == null ? 0 : size, sha256, uploadedAt, uploadedBy, category, active);
         }
 
+        void requireNotDeleting()
+        {
+            if ("DELETING".equals(state))
+            {
+                throw new PatientDocumentFailure("DOCUMENT_DELETION_PENDING", 409);
+            }
+        }
+
         void requireAvailable()
         {
+            requireNotDeleting();
             if (!"AVAILABLE".equals(state))
             {
                 throw new PatientDocumentFailure("DOCUMENT_CONFLICT", 409);

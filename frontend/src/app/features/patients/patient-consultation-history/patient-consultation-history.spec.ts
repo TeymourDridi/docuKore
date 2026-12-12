@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { vi } from 'vitest';
 import { LanguageService } from '../../../i18n/language.service';
 import { WorkspaceTeamAccess } from '../../../layout/workspace-shell/workspace-team-access';
@@ -11,10 +12,12 @@ import {
   ConsultationPage,
   emptyConsultationClinicalFields,
 } from '../consultation.model';
+import { DossierScrollEnd } from '../dossier-scroll-end';
 import {
   formatLocalDateTime,
   toOffsetDateTime,
 } from '../patient-consultation-create/consultation-date-time';
+import { PatientDocumentChanges } from '../patient-document-api';
 import { supplyNativeDialogMethods } from '../record-deletion-dialog/native-dialog.testing';
 import { PatientConsultationHistory } from './patient-consultation-history';
 
@@ -117,7 +120,7 @@ describe('PatientConsultationHistory', () => {
     expect(view.querySelector('app-prescription-job')).toBeNull();
   });
 
-  it('keeps a consultation prescription draft open when the history page changes', () => {
+  it('keeps a consultation prescription draft open when more history is appended', () => {
     expectPage().flush(multiPage);
     fixture.componentRef.setInput('prescriptionPatient', 'Patient Exemple');
     owner.set(true);
@@ -133,7 +136,7 @@ describe('PatientConsultationHistory', () => {
     const draft = view.querySelector<HTMLTextAreaElement>('app-prescription-job textarea')!;
     draft.value = 'Fictional draft';
     draft.dispatchEvent(new Event('input'));
-    button('Next page').click();
+    reachScrollEnd();
     expectPage(1).flush({ ...multiPage, content: [older], page: 1 });
     fixture.detectChanges();
     expect(view.querySelector<HTMLTextAreaElement>('app-prescription-job textarea')?.value).toBe(
@@ -141,25 +144,27 @@ describe('PatientConsultationHistory', () => {
     );
   });
 
-  it('confirms one deletion, then corrects an out-of-range history page and focuses the heading', () => {
+  it('confirms one deletion of an appended consultation, refreshes from page zero and focuses the heading', () => {
     supplyNativeDialogMethods();
     expectPage().flush(multiPage);
     fixture.detectChanges();
     expect(view.querySelector('button.danger-outline')).toBeNull();
     fixture.componentRef.setInput('canDeleteRecords', true);
     fixture.detectChanges();
-    button('Next page').click();
+    reachScrollEnd();
     expectPage(1).flush({ ...multiPage, content: [older], page: 1 });
     fixture.detectChanges();
-    button('Delete permanently').click();
+    button('Delete permanently', view.querySelector('.consultation:last-child')!).click();
     fixture.detectChanges();
     const dialog = view.querySelector('dialog')!;
+    expect(dialog.textContent).toContain(formatDate('en', older));
     const confirm = button('Delete permanently', dialog);
     const url = `/api/patients/${patientId}/consultations/${older.id}`;
     http.expectNone({ method: 'DELETE', url });
     confirm.click();
     confirm.click();
     const write = http.expectOne({ method: 'DELETE', url });
+    const refreshDocuments = vi.spyOn(TestBed.inject(PatientDocumentChanges), 'notify');
     expect(write.request.body).toBeNull();
     const escape = new Event('cancel', { cancelable: true });
     dialog.dispatchEvent(escape);
@@ -167,10 +172,11 @@ describe('PatientConsultationHistory', () => {
     expect(escape.defaultPrevented).toBe(true);
     expect(dialog.open).toBe(true);
     expect(write.cancelled).toBe(false);
-    expect(view.querySelectorAll('.consultation')).toHaveLength(1);
+    expect(view.querySelectorAll('.consultation')).toHaveLength(21);
+    expect(refreshDocuments).not.toHaveBeenCalled();
     write.flush(null, { status: 204, statusText: 'No Content' });
-    expectPage(1).flush({ ...emptyPage, page: 1, totalElements: 20, totalPages: 1 });
-    expectPage(0).flush({ ...multiPage, totalElements: 20, totalPages: 1 });
+    expect(refreshDocuments).toHaveBeenCalledExactlyOnceWith(patientId);
+    expectPage().flush({ ...multiPage, totalElements: 20, totalPages: 1 });
     fixture.detectChanges();
     expect(view.querySelector('dialog')).toBeNull();
     expect(view.textContent).toContain('Consultation permanently deleted');
@@ -178,7 +184,14 @@ describe('PatientConsultationHistory', () => {
     expect(document.activeElement).toBe(view.querySelector('h2'));
   });
 
+  function reachScrollEnd(): void {
+    const end = fixture.debugElement.query(By.directive(DossierScrollEnd));
+    if (!end) throw new Error('No further consultations to load');
+    end.injector.get(DossierScrollEnd).dossierScrollEnd.emit();
+  }
+
   function expectPage(page = 0, id = patientId) {
+    fixture.detectChanges();
     return http.expectOne({
       method: 'GET',
       url: `/api/patients/${id}/consultations?page=${page}&size=20`,
@@ -224,8 +237,8 @@ describe('PatientConsultationHistory', () => {
   }
 
   it('shows loading, then displays encounter times in server order and renders notes as text', () => {
-    expect(view.textContent).toContain('Loading consultations…');
-    expect(view.querySelector('nav')).toBeNull();
+    expect(view.querySelector('[role="status"]')?.textContent).toContain('Loading consultations…');
+    expect(view.querySelector('[dossierScrollEnd]')).toBeNull();
     expectPage().flush(firstPage);
     fixture.detectChanges();
 
@@ -244,9 +257,8 @@ describe('PatientConsultationHistory', () => {
     expect(notes[0].querySelector('b')).toBeNull();
     expect(notes[0].getAttribute('dir')).toBe('auto');
     expect(view.textContent).toContain('2 consultations');
-    expect(view.textContent).toContain('Page 1 of 1');
-    expect(button('Previous page').disabled).toBe(true);
-    expect(button('Next page').disabled).toBe(true);
+    expect(view.querySelector('nav, [dossierScrollEnd]')).toBeNull();
+    expect(view.textContent).not.toMatch(/Page \d+ of \d+|Previous page|Next page/);
   });
 
   it('shows only populated clinical details, with localized labels and unchanged legacy notes', () => {
@@ -272,7 +284,10 @@ describe('PatientConsultationHistory', () => {
     expect(details[0].textContent).toContain('<b>Plain text</b>');
     expect(details[0].querySelector('b')).toBeNull();
     expect(details[0].textContent).not.toContain('Heart rate');
-    expect(view.querySelector('.note')?.textContent).toContain(recent.note!);
+    const note = view.querySelector('.note')!;
+    expect(note.textContent).toContain(recent.note!);
+    expect(view.querySelector('h3')!.nextElementSibling).toBe(note);
+    expect(note.compareDocumentPosition(details[0]) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
     i18n.select('fr');
     fixture.detectChanges();
     expect(view.textContent).toContain('Température');
@@ -283,60 +298,78 @@ describe('PatientConsultationHistory', () => {
     expect(view.textContent).toContain('Fictional review');
   });
 
-  it('shows a zero count and no pagination for an empty history', () => {
+  it('opens documents for just the selected consultation on its first disclosure', async () => {
+    expectPage().flush(firstPage);
+    fixture.detectChanges();
+    const documentsUrl = `/api/patients/${patientId}/documents`;
+    http.expectNone((request) => request.url === documentsUrl);
+    const [first, selected] = view.querySelectorAll('.linked-documents');
+    selected.querySelector('summary')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const list = http.expectOne((request) => request.url === documentsUrl);
+    expect(list.request.params.get('scope')).toBe('consultation');
+    expect(list.request.params.get('consultationId')).toBe(older.id);
+    expect(list.request.params.get('excludedCategory')).toBe('PRIOR_RECORD');
+    list.flush({ items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 });
+    expect(selected.querySelector('app-patient-documents')).not.toBeNull();
+    expect(first.querySelector('app-patient-documents')).toBeNull();
+  });
+
+  it('shows a zero count without a list or scroll trigger for an empty history', () => {
     expectPage().flush(emptyPage);
     fixture.detectChanges();
 
     expect(view.textContent).toContain('No consultations recorded.');
     expect(view.textContent).toContain('0 consultations');
-    expect(view.querySelector('nav,ol')).toBeNull();
+    expect(view.querySelector('nav, ol, [dossierScrollEnd]')).toBeNull();
   });
 
-  it('navigates using server pagination and ignores repeated clicks while loading', () => {
+  it('appends in server order without duplicate requests, duplicate rows or lost focus', () => {
     expectPage().flush(multiPage);
     fixture.detectChanges();
     expect(view.textContent).toContain('21 consultations');
-    expect(button('Previous page').disabled).toBe(true);
-    const next = button('Next page');
-    next.click();
-    next.click();
+    const firstRow = view.querySelector('.consultation')!;
+    const edit = button('Edit', firstRow);
+    edit.focus();
+    reachScrollEnd();
+    reachScrollEnd();
+    const pending = expectPage(1);
+
+    expect(view.querySelector('[role="status"]')?.textContent).toContain('Loading consultations…');
+    expect(view.querySelector('ol')?.getAttribute('aria-busy')).toBe('true');
+    expect(view.querySelector('[dossierScrollEnd]')).toBeNull();
+    expect(view.querySelectorAll('.consultation')).toHaveLength(20);
+    pending.flush({ ...multiPage, content: [multiPage.content[19], older], page: 1 });
     fixture.detectChanges();
 
-    expect(view.textContent).toContain('Loading consultations…');
-    expect(view.querySelector('time')).toBeNull();
-    expectPage(1).flush({ ...multiPage, content: [older], page: 1 });
-    fixture.detectChanges();
-    expect(view.textContent).toContain('Page 2 of 2');
-    expect(button('Next page').disabled).toBe(true);
-    button('Previous page').click();
-    expectPage(0).flush(multiPage);
-    fixture.detectChanges();
-    expect(view.textContent).toContain('Page 1 of 2');
+    expect(view.querySelector('.consultation')).toBe(firstRow);
+    expect(view.ownerDocument.activeElement).toBe(edit);
+    expect(Array.from(view.querySelectorAll('time'), (time) => time.dateTime)).toEqual([
+      ...multiPage.content.map((row) => row.consultationDate),
+      older.consultationDate,
+    ]);
+    expect(view.querySelector('ol')?.getAttribute('aria-busy')).toBe('false');
+    expect(view.querySelector('nav, [dossierScrollEnd]')).toBeNull();
   });
 
-  it('distinguishes an unavailable page from empty history and returns to the last available page', () => {
+  it('keeps existing encounters and stops observing when the last page has disappeared', () => {
     expectPage().flush(multiPage);
     fixture.detectChanges();
-    button('Next page').click();
-    expectPage(1).flush({ ...firstPage, page: 1, content: [] });
+    reachScrollEnd();
+    expectPage(1).flush({ ...emptyPage, page: 1, totalElements: 20, totalPages: 1 });
     fixture.detectChanges();
 
-    expect(view.textContent).toContain('This page is no longer available.');
+    expect(view.querySelectorAll('.consultation')).toHaveLength(20);
     expect(view.textContent).not.toContain('No consultations recorded.');
-    expect(view.textContent).not.toContain('Page 2 of 1');
-    expect(view.textContent).toContain('2 consultations');
-    expect(button('Next page').disabled).toBe(true);
-    http.expectNone({ method: 'GET' });
-    button('Previous page').click();
-    expectPage(0).flush(firstPage);
-    fixture.detectChanges();
-    expect(view.textContent).toContain('Page 1 of 1');
+    expect(view.querySelector('[dossierScrollEnd]')).toBeNull();
+    http.expectNone((request) => request.method === 'GET');
   });
 
-  it('shows a safe localized error and retries only the failed page', () => {
+  it('retains the history on an append error and retries only that page', () => {
     expectPage().flush(multiPage);
     fixture.detectChanges();
-    button('Next page').click();
+    reachScrollEnd();
     expectPage(1).flush(
       { message: 'Fictional internal details' },
       { status: 403, statusText: 'Forbidden' }
@@ -348,28 +381,39 @@ describe('PatientConsultationHistory', () => {
       'Impossible de charger les consultations.'
     );
     expect(view.textContent).not.toContain('Fictional internal details');
-    expect(view.querySelector('time,nav')).toBeNull();
+    expect(view.querySelectorAll('.consultation')).toHaveLength(20);
+    expect(view.querySelector('[dossierScrollEnd]')).toBeNull();
     const retry = button('Réessayer');
     retry.click();
     retry.click();
-    expectPage(1).flush({ ...multiPage, content: [older], page: 1 });
+    const pending = expectPage(1);
+    expect(view.querySelector('[role="status"]')?.textContent).toContain(
+      'Chargement des consultations…'
+    );
+    expect(view.querySelector('[role="alert"]')).toBeNull();
+    pending.flush({ ...multiPage, content: [older], page: 1 });
     fixture.detectChanges();
-    expect(view.textContent).toContain('Page 2 sur 2');
+    expect(view.querySelectorAll('.consultation')).toHaveLength(21);
+    expect(view.querySelector('.consultation:last-child time')?.getAttribute('datetime')).toBe(
+      older.consultationDate
+    );
   });
 
-  it('cancels the old page on patient change and starts the new patient on page zero', () => {
+  it('cancels a pending append and clears the old rows when the patient changes', () => {
     expectPage().flush(multiPage);
     fixture.detectChanges();
-    button('Next page').click();
-    const oldPage = expectPage(1);
+    reachScrollEnd();
+    const pending = expectPage(1);
 
     fixture.componentRef.setInput('patientId', otherPatientId);
     fixture.detectChanges();
-    expect(oldPage.cancelled).toBe(true);
-    expect(view.querySelector('time')).toBeNull();
+    expect(pending.cancelled).toBe(true);
+    expect(view.querySelector('time, .count, [dossierScrollEnd]')).toBeNull();
+    expect(view.querySelector('[role="status"]')?.textContent).toContain('Loading consultations…');
     expectPage(0, otherPatientId).flush(emptyPage);
     fixture.detectChanges();
     expect(view.textContent).toContain('No consultations recorded.');
+    expect(view.textContent).not.toContain(recent.note!);
   });
 
   it('updates French and Arabic display without refetching or changing the instant', () => {
@@ -426,7 +470,7 @@ describe('PatientConsultationHistory', () => {
   it('reloads page zero with the server count after saving from a later page', () => {
     expectPage().flush(multiPage);
     fixture.detectChanges();
-    button('Next page').click();
+    reachScrollEnd();
     expectPage(1).flush({ ...multiPage, content: [older], page: 1 });
     fixture.detectChanges();
 
@@ -443,7 +487,7 @@ describe('PatientConsultationHistory', () => {
       consultationDate: '2026-03-19T08:15:00Z',
       note: 'Saved retrospective note',
     };
-    expect(view.textContent).toContain('Page 2 of 2');
+    expect(view.querySelectorAll('time')).toHaveLength(21);
     http.expectNone((request) => request.method === 'GET');
     post.flush(retrospective, { status: 201, statusText: 'Created' });
     fixture.detectChanges();
@@ -456,7 +500,7 @@ describe('PatientConsultationHistory', () => {
     fixture.detectChanges();
 
     expect(view.textContent).toContain('22 consultations');
-    expect(view.textContent).toContain('Page 1 of 2');
+    expect(view.querySelector('[dossierScrollEnd]')).not.toBeNull();
     expect(view.querySelectorAll('time')).toHaveLength(20);
     expect(view.textContent).not.toContain(retrospective.note);
   });
@@ -485,13 +529,14 @@ describe('PatientConsultationHistory', () => {
     expect(note.value).toBe('Fictional retry note\nSecond line');
     http.expectNone((request) => request.method === 'GET');
 
-    button('Next page').click();
+    reachScrollEnd();
     const stalePage = expectPage(1);
     fixture.detectChanges();
     button('Save consultation').click();
     const retry = http.expectOne(postRequest);
     expect(retry.request.body).toEqual(firstPost.request.body);
     retry.flush(older, { status: 201, statusText: 'Created' });
+    fixture.detectChanges();
     expect(stalePage.cancelled).toBe(true);
     expectPage().flush({ ...multiPage, totalElements: 22 });
     fixture.detectChanges();
@@ -579,30 +624,14 @@ describe('PatientConsultationHistory', () => {
     http.expectNone(() => true);
   });
 
-  it('refreshes the same later page in server order even when the edited row moved off it', () => {
-    const olderStill = {
-      ...older,
-      id: '66666666-6666-4666-8666-666666666666',
-      consultationDate: '2026-03-18T08:15:00Z',
-      note: 'Another consultation on page two',
-    };
-    const shifted = {
-      ...multiPage.content[19],
-      consultationDate: '2026-03-23T08:15:00Z',
-      note: 'Shifted from page one',
-    };
-    expectPage().flush({
-      ...multiPage,
-      content: [...multiPage.content.slice(0, 19), shifted],
-      totalElements: 22,
-    });
+  it('reloads from page zero when changing the date moves an appended consultation', () => {
+    expectPage().flush(multiPage);
     fixture.detectChanges();
-    button('Next page').click();
-    const secondPage = { ...multiPage, page: 1, totalElements: 22, content: [older, olderStill] };
-    expectPage(1).flush(secondPage);
+    reachScrollEnd();
+    expectPage(1).flush({ ...multiPage, page: 1, content: [older] });
     fixture.detectChanges();
 
-    const [selectedRow, otherRow] = view.querySelectorAll('ol > li');
+    const selectedRow = view.querySelector('.consultation:last-child')!;
     button('Edit', selectedRow).click();
     fixture.detectChanges();
     const nextDate = '2026-03-28T12:00';
@@ -618,61 +647,62 @@ describe('PatientConsultationHistory', () => {
       note: nextNote,
     });
     fixture.detectChanges();
-    const switchRow = button('Edit', otherRow);
-    const previous = button('Previous page');
+    const switchRow = button('Edit', view.querySelector('.consultation')!);
     expect(switchRow.disabled).toBe(true);
-    expect(previous.disabled).toBe(true);
+    expect(button('New consultation').disabled).toBe(true);
     switchRow.click();
-    previous.click();
     fixture.detectChanges();
     expect(selectedRow.querySelector('app-patient-consultation-edit')).not.toBeNull();
     expect(selectedRow.querySelector('time')?.dateTime).toBe(older.consultationDate);
     expect(view.textContent).not.toContain('Consultation updated.');
     http.expectNone(() => true);
 
-    update.flush({ ...older, consultationDate: new Date(nextDate).toISOString(), note: nextNote });
-    fixture.detectChanges();
-    expect(view.querySelector('app-patient-consultation-edit')).toBeNull();
+    const saved = { ...older, consultationDate: new Date(nextDate).toISOString(), note: nextNote };
+    update.flush(saved);
+    const refresh = expectPage();
+    expect(view.querySelector('app-patient-consultation-edit, time')).toBeNull();
     expect(view.ownerDocument.activeElement).toBe(view.querySelector('h2'));
     expect(view.textContent).toContain('Consultation updated.');
-    expectPage(1).flush({ ...secondPage, content: [shifted, olderStill] });
+    const reordered = [saved, ...multiPage.content.slice(0, 19)];
+    refresh.flush({ ...multiPage, content: reordered });
     fixture.detectChanges();
 
-    expect(view.textContent).toContain('Page 2 of 2');
-    expect(view.textContent).toContain('22 consultations');
-    expect(view.textContent).not.toContain(nextNote);
-    expect(Array.from(view.querySelectorAll('time'), (time) => time.dateTime)).toEqual([
-      shifted.consultationDate,
-      olderStill.consultationDate,
-    ]);
-    expect(view.querySelector('.note')?.textContent?.trim()).toBe(shifted.note);
+    expect(view.textContent).toContain('21 consultations');
+    expect(Array.from(view.querySelectorAll('time'), (time) => time.dateTime)).toEqual(
+      reordered.map((visit) => visit.consultationDate)
+    );
+    expect(view.querySelector('.note')?.textContent?.trim()).toBe(nextNote);
+    expect(view.querySelector('[dossierScrollEnd]')).not.toBeNull();
   });
 
-  it('automatically requests the last available page when the updated page no longer exists', () => {
+  it('keeps an inline draft when an append arrives, then resumes scrolling on cancel', () => {
     const threePages = { ...multiPage, totalElements: 41, totalPages: 3 };
     expectPage().flush(threePages);
     fixture.detectChanges();
-    button('Next page').click();
-    expectPage(1).flush({ ...threePages, page: 1 });
+    reachScrollEnd();
+    const pending = expectPage(1);
+    const edit = button('Edit');
+    edit.click();
     fixture.detectChanges();
-    button('Next page').click();
-    expectPage(2).flush({ ...threePages, page: 2, content: [older] });
+    const note = editField('textarea');
+    changeField(note, 'Fictional unsaved edit');
+    note.focus();
+    pending.flush({
+      ...threePages,
+      page: 1,
+      content: multiPage.content.map((visit) => ({ ...visit, id: visit.id.replace('5555', '6666') })),
+    });
     fixture.detectChanges();
 
-    button('Edit').click();
+    expect(view.querySelectorAll('.consultation')).toHaveLength(40);
+    expect(view.ownerDocument.activeElement).toBe(note);
+    expect(editField('textarea').value).toBe('Fictional unsaved edit');
+    expect(view.querySelector('[dossierScrollEnd]')).toBeNull();
+    button('Cancel').click();
     fixture.detectChanges();
-    const nextNote = 'Edited just before the page count changed';
-    changeField(editField('textarea'), nextNote);
-    button('Save changes').click();
-    expectUpdate(older).flush({ ...older, note: nextNote });
-    expectPage(2).flush({ ...multiPage, page: 2, content: [] });
-    fixture.detectChanges();
-    expect(view.textContent).not.toContain('This page is no longer available.');
-    expectPage(1).flush({ ...multiPage, page: 1, content: [{ ...older, note: nextNote }] });
-    fixture.detectChanges();
-    expect(view.textContent).toContain('Page 2 of 2');
-    expect(view.textContent).toContain('Consultation updated.');
-    expect(view.querySelector('.note')?.textContent?.trim()).toBe(nextNote);
+    expect(view.ownerDocument.activeElement).toBe(edit);
+    expect(view.querySelector('[dossierScrollEnd]')).not.toBeNull();
+    http.expectNone(() => true);
   });
 
   it('keeps the success message and retries only history when the post-save refresh fails', () => {

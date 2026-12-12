@@ -13,7 +13,7 @@ const newPatient: PatientDetail = {
   patientNumber: 'P-000123',
   firstName: 'Example',
   familyName: 'Patient',
-  phone: '+442079460000',
+  phone: ' 22  34 56 78 ',
   dateOfBirth: null,
   initialNote: null,
   createdAt: '2024-06-15T12:00:00Z',
@@ -85,7 +85,7 @@ describe('Patient creation in the directory', () => {
   function enterRequiredFields(): void {
     enter(field('firstName'), '  Example ');
     enter(field('familyName'), ' Patient  ');
-    enter(field('phone'), ' +44 (20) 7946-0000 ');
+    enter(field('phone'), ' 22  34 56 78 ');
   }
 
   function fieldError(name: string): string | null | undefined {
@@ -137,7 +137,7 @@ describe('Patient creation in the directory', () => {
     click('New patient');
     enter(field('firstName'), 'A'.repeat(256));
     enter(field('familyName'), 'B'.repeat(256));
-    enter(field('phone'), '1'.repeat(256));
+    enter(field('phone'), ` ${'1'.repeat(254)} `);
     enter(field('dateOfBirth'), '9999-12-31');
     enter(field('initialNote'), 'N'.repeat(10_001));
     click('Create patient');
@@ -149,7 +149,7 @@ describe('Patient creation in the directory', () => {
     expect(createPatient).not.toHaveBeenCalled();
   });
 
-  it('submits trimmed required values and omits blank optional fields', () => {
+  it('trims names, preserves the phone as entered and omits blank optional fields', () => {
     click('New patient');
     enterRequiredFields();
     enter(field('initialNote'), '   ');
@@ -157,7 +157,7 @@ describe('Patient creation in the directory', () => {
     expect(createPatient).toHaveBeenCalledExactlyOnceWith({
       firstName: 'Example',
       familyName: 'Patient',
-      phone: '+44 (20) 7946-0000',
+      phone: ' 22  34 56 78 ',
     });
   });
 
@@ -170,7 +170,7 @@ describe('Patient creation in the directory', () => {
     expect(createPatient).toHaveBeenCalledExactlyOnceWith({
       firstName: 'Example',
       familyName: 'Patient',
-      phone: '+44 (20) 7946-0000',
+      phone: ' 22  34 56 78 ',
       dateOfBirth: '2000-02-29',
       initialNote: 'First line\nSecond line',
     });
@@ -223,11 +223,12 @@ describe('Patient creation in the directory', () => {
     expect(listPatients).toHaveBeenLastCalledWith({});
     expect(view.querySelector('tbody tr')).toBeNull();
 
-    refresh.next({ ...emptyPage, content: [newPatient], totalElements: 25, totalPages: 2 });
+    const directoryPatient = { ...newPatient, phone: '+21622345678' };
+    refresh.next({ ...emptyPage, content: [directoryPatient], totalElements: 25, totalPages: 2 });
     refresh.complete();
     fixture.detectChanges();
     expect(view.querySelector('tbody tr')?.textContent).toContain('P-000123');
-    expect(view.querySelector('tbody tr')?.textContent).toContain('+442079460000');
+    expect(view.querySelector('tbody tr')?.textContent).toContain(directoryPatient.phone);
     expect(view.textContent).toContain('Page 1 of 2');
   });
 
@@ -259,7 +260,7 @@ describe('Patient creation in the directory', () => {
     expect(fieldError('phone')).toContain('Enter a valid phone number');
     expect(view.textContent).not.toContain('Untranslated');
     expect(view.textContent).not.toContain('Unexpected field');
-    expect(field('phone').value.trim()).toBe('+44 (20) 7946-0000');
+    expect(field('phone').value).toBe(' 22  34 56 78 ');
     enter(field('phone'), '+33 1 23 45 67 89');
     expect(fieldError('phone')).toBeNull();
     click('Create patient');
@@ -290,7 +291,7 @@ describe('Patient creation in the directory', () => {
     expect(view.querySelector('[role="alert"]')?.textContent).toContain(message);
     expect(field('firstName').value).toBe('  Example ');
     expect(field('familyName').value).toBe(' Patient  ');
-    expect(field('phone').value.trim()).toBe('+44 (20) 7946-0000');
+    expect(field('phone').value).toBe(' 22  34 56 78 ');
     expect(field('dateOfBirth').value).toBe('2000-02-29');
     expect(field('initialNote').value).toBe('Synthetic note');
     expect(listPatients).toHaveBeenCalledTimes(1);

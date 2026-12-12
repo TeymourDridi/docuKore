@@ -27,6 +27,8 @@ export interface RecordDeletion {
   readonly trigger: HTMLElement;
   readonly preview?: () => Observable<PatientDeletionImpact>;
   readonly delete: (confirmationToken: string | null) => Observable<RecordDeletionResult>;
+  /** Journal-only deletions require a matching operation, never a bodyless success. */
+  readonly acceptsOperation?: (operation: DocumentDeletionStatus) => boolean;
 }
 
 @Component({
@@ -47,7 +49,16 @@ export class RecordDeletionDialog implements OnInit {
 
   protected checkStatus(retry = false): void {
     const operation = this.operation();
-    if (!operation || this.statusBusy() || this.closed) return;
+    const acceptsOperation = this.request().acceptsOperation;
+    if (
+      !operation ||
+      this.statusBusy() ||
+      this.closed ||
+      (retry && operation.state !== 'FAILED') ||
+      (acceptsOperation && !acceptsOperation(operation))
+    ) {
+      return;
+    }
     this.statusBusy.set(true);
     this.statusError.set(false);
     const request = retry
@@ -67,6 +78,18 @@ export class RecordDeletionDialog implements OnInit {
   }
 
   private receiveDeletion(result: RecordDeletionResult): void {
+    if (this.closed) return;
+    const current = this.operation();
+    const acceptsOperation = this.request().acceptsOperation;
+    if (
+      (acceptsOperation && (!result || !acceptsOperation(result))) ||
+      (current && (!result || result.patientId !== current.patientId || result.id !== current.id))
+    ) {
+      if (current) this.statusError.set(true);
+      else this.writeError.set('deletionWriteError');
+      this.submitting.set(false);
+      return;
+    }
     if (!result || result.state === 'COMPLETED') {
       this.close();
       this.deleted.emit();

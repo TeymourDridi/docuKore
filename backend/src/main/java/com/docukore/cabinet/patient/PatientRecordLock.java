@@ -47,7 +47,7 @@ public class PatientRecordLock
         }
         boolean pending = (Boolean) manager.createNativeQuery("SELECT EXISTS (SELECT 1 FROM " + schema
             + ".patient_document_deletions WHERE patient_id=:patient AND state<>'COMPLETED'"
-            + " AND (target_kind='PATIENT' OR consultation_id=:consultation))")
+            + " AND (target_kind='PATIENT' OR (target_kind='CONSULTATION' AND consultation_id=:consultation)))")
             .setParameter("patient", patientId).setParameter("consultation", consultationId).getSingleResult();
         if (pending)
         {

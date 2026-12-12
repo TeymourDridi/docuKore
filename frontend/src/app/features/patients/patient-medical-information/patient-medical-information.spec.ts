@@ -74,6 +74,12 @@ describe('Patient medical information', () => {
     fixture.detectChanges();
   }
 
+  function openDetails(): void {
+    const details = root.querySelector<HTMLDetailsElement>('details.entry-details')!;
+    if (!details.open) details.querySelector('summary')!.click();
+    fixture.detectChanges();
+  }
+
   function lines(): HTMLElement[] {
     return Array.from(root.querySelectorAll('form fieldset'));
   }
@@ -114,6 +120,7 @@ describe('Patient medical information', () => {
       fixture.detectChanges();
       click(kind === 'allergy' ? 'Add an allergy' : 'Add a chronic condition');
       enterName('Fictional draft');
+      openDetails();
       const history = root.querySelector<HTMLDetailsElement>('details.inactive-history')!;
       history.open = true;
       click('Delete permanently', history);
@@ -133,11 +140,44 @@ describe('Patient medical information', () => {
     }
   );
 
+  it('labels each active allergy with its recorded severity and keeps detailed history available', () => {
+    const severities = ['UNKNOWN', 'MILD', 'MODERATE', 'SEVERE', 'LIFE_THREATENING'];
+    init(
+      'allergy',
+      severities.map((reactionSeverity, index) => ({
+        ...allergy,
+        id: String(index),
+        reactionSeverity,
+      }))
+    );
+    const labels = root.querySelectorAll<HTMLElement>('.active-summary [data-severity]');
+    expect(Array.from(labels, (label) => label.dataset['severity'])).toEqual(severities);
+    expect(Array.from(labels, (label) => label.textContent)).toEqual(
+      ['Unknown', 'Mild', 'Moderate', 'Severe', 'Life-threatening'].map((value) =>
+        expect.stringContaining(value)
+      )
+    );
+    const first = labels[0];
+    expect(first.textContent).toContain('Allergen type: Food');
+    expect(first.textContent).toContain('Severity: Unknown');
+    expect(Array.from(first.querySelectorAll('strong'), (node) => node.textContent)).toEqual([
+      allergy.allergenName,
+      allergy.reactionDescription,
+    ]);
+    const details = root.querySelector<HTMLDetailsElement>('details.entry-details')!;
+    expect(details.open).toBe(false);
+    details.querySelector('summary')!.click();
+    expect(details.open).toBe(true);
+    expect(details.querySelectorAll('li.entry')).toHaveLength(5);
+    http.expectNone({ method: 'GET', url: allergiesUrl });
+  });
+
   it('shows a French denial without removing the allergy or disabling its reversible deactivation', () => {
     supplyNativeDialogMethods();
     init('allergy', [allergy]);
     fixture.componentRef.setInput('canDeleteRecords', true);
     fixture.detectChanges();
+    openDetails();
     click('Delete permanently');
     const dialog = root.querySelector('dialog')!;
     click('Delete permanently', dialog);
@@ -175,7 +215,9 @@ describe('Patient medical information', () => {
       { status: 201, statusText: 'Created' }
     );
     fixture.detectChanges();
-    expect(root.textContent).toContain('Fictional persisted condition');
+    expect(root.querySelector('.active-summary')?.textContent).toContain(
+      'Fictional persisted condition'
+    );
     expect(root.textContent).not.toContain('Fictional  condition A');
     http
       .expectOne({ method: 'GET', url: conditionsUrl })
@@ -315,6 +357,7 @@ describe('Patient medical information', () => {
 
   it('prefills allergy details and uses PATCH null only for an explicitly cleared date', () => {
     init('allergy', [allergy]);
+    openDetails();
     click('Edit');
     expect(name().value).toBe(allergy.allergenName);
     expect(lines()[0].querySelector<HTMLInputElement>('input[type="date"]')?.value).toBe(
@@ -329,13 +372,15 @@ describe('Patient medical information', () => {
     update.flush(saved);
     http.expectOne({ method: 'GET', url: allergiesUrl }).flush([saved]);
     fixture.detectChanges();
-    expect(root.textContent).toContain('Fictional reaction');
+    const summary = root.querySelector('.active-summary [data-severity="MILD"]');
+    expect(summary?.textContent).toContain('Fictional reaction');
     expect(root.textContent).not.toContain('Fictional legacy notes');
     expect(root.querySelector('time[datetime="2020-02-29"]')).toBeNull();
   });
 
   it('patches a changed condition name without changing an untouched note', () => {
     init('condition', [condition]);
+    openDetails();
     click('Edit');
     expect(name().value).toBe(condition.conditionName);
     enterName('Fictional renamed condition');
@@ -346,12 +391,19 @@ describe('Patient medical information', () => {
     update.flush(saved);
     http.expectOne({ method: 'GET', url: conditionsUrl }).flush([saved]);
     fixture.detectChanges();
-    expect(root.textContent).toContain('Fictional renamed condition');
-    expect(root.textContent).toContain('Fictional note');
+    const summary = root.querySelector('.active-summary')!;
+    expect(Array.from(summary.querySelectorAll('strong'), (node) => node.textContent)).toEqual([
+      saved.conditionName,
+      condition.note,
+    ]);
+    expect(summary.querySelector('[data-severity]')).toBeNull();
+    expect(summary.textContent).not.toContain('Severity');
+    expect(root.querySelector('.entry-text strong')?.textContent).toBe(condition.note);
   });
 
   it('retains deactivated records in collapsible history and can activate them again', () => {
     init('condition', [condition]);
+    openDetails();
     click('Deactivate');
     const deactivate = http.expectOne({ method: 'PATCH', url: `${conditionsUrl}/${condition.id}` });
     expect(deactivate.request.body).toEqual({ isActive: false });
@@ -359,6 +411,7 @@ describe('Patient medical information', () => {
     deactivate.flush(inactive);
     http.expectOne({ method: 'GET', url: conditionsUrl }).flush([inactive]);
     fixture.detectChanges();
+    expect(root.querySelector('.active-summary')).toBeNull();
     const history = root.querySelector<HTMLDetailsElement>('details.inactive-history')!;
     expect(history.open).toBe(false);
     expect(history.textContent).toContain(condition.conditionName);
@@ -370,7 +423,7 @@ describe('Patient medical information', () => {
     http.expectOne({ method: 'GET', url: conditionsUrl }).flush([condition]);
     fixture.detectChanges();
     expect(root.querySelector('details.inactive-history')).toBeNull();
-    expect(root.textContent).toContain(condition.conditionName);
+    expect(root.querySelector('.active-summary')?.textContent).toContain(condition.conditionName);
   });
 
   it('rejects space-only names and translates field validation while retaining the draft', () => {

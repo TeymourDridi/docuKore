@@ -10,7 +10,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { NonNullableFormBuilder, ReactiveFormsModule, ValidatorFn } from '@angular/forms';
+import { NonNullableFormBuilder, ReactiveFormsModule, ValidatorFn, Validators } from '@angular/forms';
 import { LanguageService } from '../../../i18n/language.service';
 import { TranslationKey } from '../../../i18n/translations';
 import { PatientApi } from '../patient-api';
@@ -64,7 +64,8 @@ export class PatientCreate {
   protected readonly form = inject(NonNullableFormBuilder).group({
     firstName: ['', textValidator(255, true)],
     familyName: ['', textValidator(255, true)],
-    phone: ['', textValidator(255, true)],
+    // Validate presence without discarding any spacing from the submitted phone.
+    phone: ['', [Validators.required, Validators.pattern(/\S/), Validators.maxLength(255)]],
     dateOfBirth: ['', this.validateBirthDate],
     initialNote: ['', textValidator(10_000)],
   });
@@ -76,7 +77,7 @@ export class PatientCreate {
   protected fieldError(field: PatientField): TranslationKey | null {
     const control = this.form.controls[field];
     if (control.touched) {
-      if (control.hasError('required')) {
+      if (control.hasError('required') || (field === 'phone' && control.hasError('pattern'))) {
         return field === 'phone' ? 'patientPhoneRequired' : 'patientRequiredField';
       }
       if (control.hasError('date')) return 'patientBirthDateFormat';
@@ -113,7 +114,7 @@ export class PatientCreate {
     const request: CreatePatientRequest = {
       firstName: firstName.trim(),
       familyName: familyName.trim(),
-      phone: phone.trim(),
+      phone,
       ...(dateOfBirth ? { dateOfBirth } : {}),
       ...(note ? { initialNote: note } : {}),
     };

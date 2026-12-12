@@ -152,11 +152,11 @@ class PatientUpdateHttpIntegrationTest extends SharedSpringBootTest
         assertEquals(persisted.get("legal_family_name"), body.get("familyName").asString());
         assertEquals("1996-02-29", body.get("dateOfBirth").asString());
         assertEquals(persisted.get("initial_note"), body.get("initialNote").asString());
-        assertEquals("+33123456789", body.get("phone").asString());
+        assertEquals(rawPhone, body.get("phone").asString());
         assertRetired(oldContacts, contacts(first, id));
         Map<String, Object> current = currentPhone(id);
         assertEquals("PHONE", current.get("contact_type"));
-        assertEquals(rawPhone.strip(), current.get("value"));
+        assertEquals(rawPhone, current.get("value"));
         assertEquals("+33123456789", current.get("value_normalized"));
         assertEquals(Boolean.TRUE, current.get("is_primary_for_type"));
         assertUpdateCounts(before, first, 1, 1);
@@ -186,16 +186,16 @@ class PatientUpdateHttpIntegrationTest extends SharedSpringBootTest
         assertAudit(first, id, owner, "OWNER");
     }
 
-    @ParameterizedTest(name = "phone normalization: {0}")
+    @ParameterizedTest(name = "literal phone and lookup key: {0}")
     @MethodSource("supportedPhones")
-    void normalizesSupportedPhoneFormsLikeCreation(String raw, String canonical) throws Exception
+    void preservesSupportedPhoneFormsAndTheirLookupKeys(String raw, String canonical) throws Exception
     {
         UUID id = patient();
         Map<String, Object> before = stored(first, id);
         JsonNode body = detail(login(owner).patch(path(id), Map.of("phone", raw)));
-        assertEquals(canonical, body.get("phone").asString());
+        assertEquals(raw, body.get("phone").asString());
         Map<String, Object> current = currentPhone(id);
-        assertEquals(raw.strip(), current.get("value"));
+        assertEquals(raw, current.get("value"));
         assertEquals(canonical, current.get("value_normalized"));
         Map<String, Object> after = stored(first, id);
         assertEquals(before.get("legal_given_name"), after.get("legal_given_name"));
@@ -207,9 +207,10 @@ class PatientUpdateHttpIntegrationTest extends SharedSpringBootTest
 
     static Stream<Arguments> supportedPhones()
     {
-        return Stream.of(Arguments.of("  22.345.678  ", "+21622345678"),
+        return Stream.of(Arguments.of("20765043", "+21620765043"),
+            Arguments.of("  22.345.678  ", "+21622345678"),
             Arguments.of("00 44 (20) 7946-0958", "+442079460958"),
-            Arguments.of("+1 (202) 555-0147", "+12025550147"),
+            Arguments.of("  +1 (202)  555-0147  ", "+12025550147"),
             Arguments.of("+1234567", "+1234567"),
             Arguments.of("+123456789012345", "+123456789012345"));
     }
@@ -268,9 +269,9 @@ class PatientUpdateHttpIntegrationTest extends SharedSpringBootTest
         assertAudit(first, id, owner, "OWNER");
     }
 
-    @ParameterizedTest(name = "canonical selected contact no-op: {0}")
+    @ParameterizedTest(name = "reformat only the selected contact: {0}")
     @ValueSource(strings = {"PRIMARY_MOBILE", "PHONE_TYPE", "NEWEST_PHONE", "UUID_TIE", "NULL_PRIMARY"})
-    void normalizedSelectedPhoneIsNoOpWithoutDuplicateContactsIncludingSelectedMobile(String ordering)
+    void sameKeyFormattingUpdatesOnlySelectedContactAndIdenticalLiteralIsNoOp(String ordering)
         throws Exception
     {
         UUID id = patient(first, first.cabinetId(), UUID.randomUUID(), "UNKNOWN");
@@ -297,18 +298,44 @@ class PatientUpdateHttpIntegrationTest extends SharedSpringBootTest
             contact(first, id, "PHONE", selected, true, false, CREATED);
             contact(first, id, "PHONE", losing, true, null, CREATED.plusSeconds(1));
         }
+        String original = "00 " + selected.substring(1, 4) + " " + selected.substring(4, 6)
+            + "-" + selected.substring(6);
+        jdbc.update("UPDATE " + table(first, "patient_contacts") + " SET value = ?, preferred_for_communications=true,"
+            + " validation_status='VERIFIED', verified_at=created_at WHERE patient_id=? AND value_normalized=?"
+            + " AND is_current", original, id, selected);
+        contact(first, id, "MOBILE", selected, false, true, CREATED.plusSeconds(2));
         excludedContacts(id);
-        Map<String, Object> before = snapshot(first, id);
+        String formatted = "  " + original + "  ";
+        var expectedHistory = contacts(first, id);
+        var oldContact = expectedHistory.stream().filter(row -> selected.equals(row.get("value_normalized"))
+            && Boolean.TRUE.equals(row.get("is_current"))).findFirst().orElseThrow();
+        oldContact.put("is_current", false);
         Browser browser = login(owner);
-        String formatted = "  00 " + selected.substring(1, 4) + " " + selected.substring(4, 6)
-            + "-" + selected.substring(6) + "  ";
+        assertEquals(original, detail(browser.get(path(id))).get("phone").asString());
 
         JsonNode body = detail(browser.patch(path(id), Map.of("phone", formatted)));
 
-        assertEquals(selected, body.get("phone").asString());
-        assertEquals(before, snapshot(first, id), "Canonical equality must not mutate raw contact/history/timestamps");
-        assertListedPhone(browser, id, selected);
-        assertEquals(selected, detail(browser.get(path(id))).get("phone").asString());
+        assertEquals(formatted, body.get("phone").asString());
+        assertEquals(body, detail(browser.get(path(id))));
+        var after = contacts(first, id);
+        var current = after.stream().filter(row -> formatted.equals(row.get("value"))
+            && Boolean.TRUE.equals(row.get("is_current"))).findFirst().orElseThrow();
+        assertEquals(expectedHistory, after.stream().filter(row -> !current.get("id").equals(row.get("id"))).toList(),
+            "Retire only the selected row, preserving its original literal and every sibling");
+        for (String field : List.of("patient_id", "contact_type", "value_normalized", "is_primary_for_type",
+            "preferred_for_communications", "validation_status", "verified_at"))
+        {
+            assertEquals(oldContact.get(field), current.get(field), field);
+        }
+        JsonNode matches = listing(browser, selected).get("content");
+        assertEquals(1, matches.size());
+        assertEquals(id.toString(), matches.get(0).get("id").asString());
+        assertEquals(selected, matches.get(0).get("phone").asString());
+        assertAudit(first, id, owner, "OWNER");
+
+        var afterFormatting = snapshot(first, id);
+        assertEquals(body, detail(browser.patch(path(id), Map.of("phone", formatted))));
+        assertEquals(afterFormatting, snapshot(first, id), "A repeat must not change timestamps, contacts or audit");
     }
 
     @ParameterizedTest(name = "reuse own phone: {0}")
@@ -470,7 +497,7 @@ class PatientUpdateHttpIntegrationTest extends SharedSpringBootTest
             Arguments.of("phone", "+123456"), Arguments.of("phone", "+1234567890123456"),
             Arguments.of("phone", "20CALLME"), Arguments.of("phone", "+21620/123456"),
             Arguments.of("phone", "+21620++123456"), Arguments.of("phone", "٢١٦٢٠١٢٣٤٥٦"),
-            Arguments.of("phone", "2".repeat(256)),
+            Arguments.of("phone", "2".repeat(256)), Arguments.of("phone", " ".repeat(248) + "22123456"),
             Arguments.of("dateOfBirth", LocalDate.now().plusDays(1).toString()),
             Arguments.of("dateOfBirth", "1900-02-29"), Arguments.of("dateOfBirth", "2023-02-29"),
             Arguments.of("dateOfBirth", "1996-04-31"), Arguments.of("dateOfBirth", "not-a-date"),
@@ -528,18 +555,17 @@ class PatientUpdateHttpIntegrationTest extends SharedSpringBootTest
     }
 
     @ParameterizedTest(name = "PATCH no-op: {0}")
-    @ValueSource(strings = {"EMPTY", "NORMALIZED_IDENTICAL", "ALREADY_NULL"})
+    @ValueSource(strings = {"EMPTY", "UNCHANGED_VALUES", "ALREADY_NULL"})
     void noOpReturnsPersistedDetailWithoutAuditOrTimestampMutation(String mode) throws Exception
     {
         UUID id = "ALREADY_NULL".equals(mode)
             ? patient(first, first.cabinetId(), UUID.randomUUID(), "UNKNOWN") : patient();
         Map<String, Object> request = new LinkedHashMap<>();
-        if ("NORMALIZED_IDENTICAL".equals(mode))
+        if ("UNCHANGED_VALUES".equals(mode))
         {
-            String phone = currentPhone(id).get("value_normalized").toString();
             request.put("firstName", "  FictionalGiven  ");
             request.put("familyName", "  FictionalFamily  ");
-            request.put("phone", "00 " + phone.substring(1));
+            request.put("phone", currentPhone(id).get("value"));
             request.put("dateOfBirth", " 1988-02-29 ");
             // Compare normalized request to a normalized persisted note; legacy whitespace is not a no-op.
             jdbc.update("UPDATE " + table(first, "patients") + " SET initial_note = ? WHERE id = ?",

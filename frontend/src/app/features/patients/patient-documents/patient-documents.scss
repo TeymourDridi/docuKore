@@ -1,52 +1,165 @@
 :host {
   display: block;
+  min-inline-size: 0;
 }
+
 .documents {
-  margin-block: 1rem;
-  padding: 1rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.75rem;
-  background: white;
+  padding-block: 0.75rem;
+  border-block-start: 1px solid var(--dk-border);
 }
+
+.paper {
+  padding: 0.85rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface-subtle);
+}
+
 header,
-nav {
+.file-list li,
+.file-actions {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.75rem;
   flex-wrap: wrap;
-}
-label {
-  display: inline-flex;
-  gap: 0.5rem;
   align-items: center;
-  margin-block: 0.5rem;
-  margin-inline-end: 1rem;
+  gap: 0.3rem 0.75rem;
 }
-button,
-select,
-a {
-  font: inherit;
-  padding: 0.5rem;
-  max-width: 100%;
+
+header {
+  justify-content: space-between;
 }
-ul {
-  list-style: none;
+
+h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+header p,
+.empty,
+.loading {
+  margin: 0;
+  color: var(--dk-muted);
+  font-size: 0.8125rem;
+}
+
+.empty,
+.loading,
+app-patient-document-upload,
+.file-list {
+  margin-block-start: 0.5rem;
+}
+
+button:not(.filename) {
+  padding: 0.25rem 0.65rem;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  color: var(--dk-text);
+  font-size: 0.875rem;
+}
+
+button.add {
+  border-color: var(--dk-accent);
+  color: var(--dk-accent-hover);
+  font-weight: 600;
+}
+
+button.delete {
+  border-color: var(--dk-danger-border);
+  color: var(--dk-danger);
+}
+
+button.delete:hover {
+  background: var(--dk-danger-soft);
+}
+
+.file-list {
+  margin-block-end: 0;
   padding: 0;
+  list-style: none;
 }
-li {
-  border-block-start: 1px solid #e2e8f0;
-  padding-block: 1rem;
-  overflow-wrap: anywhere;
+
+.file-list li {
+  padding-block: 0.35rem;
+  border-block-end: 1px solid var(--dk-border);
 }
+
 .filename {
-  text-align: start;
-  color: #1d4ed8;
-  background: transparent;
+  display: flex;
+  flex: 1 1 12rem;
+  align-items: center;
+  gap: 0.6rem;
+  min-inline-size: 0;
+  min-block-size: 2.25rem;
+  padding: 0;
   border: 0;
-  text-decoration: underline;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--dk-accent-hover);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-align: start;
 }
-:focus-visible {
-  outline: 3px solid #2563eb;
-  outline-offset: 3px;
+
+.filename bdi {
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.thumbnail,
+.file-format {
+  flex: none;
+  border-radius: 0.25rem;
+}
+
+.thumbnail {
+  object-fit: contain;
+  background: var(--dk-surface-soft);
+}
+
+.file-format {
+  display: grid;
+  place-items: center;
+  inline-size: 2.75rem;
+  block-size: 1.75rem;
+  background: var(--dk-accent-soft);
+  font-size: 0.75rem;
+}
+
+.file-actions {
+  font-size: 0.8125rem;
+}
+
+.file-actions a {
+  padding-block: 0.25rem;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.spinner {
+  inline-size: 1rem;
+  block-size: 1rem;
+  border: 2px solid var(--dk-border-strong);
+  border-inline-start-color: var(--dk-accent);
+  border-radius: 50%;
+}
+
+.scroll-end {
+  block-size: 1px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .spinner {
+    animation: spin 0.8s linear infinite;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }

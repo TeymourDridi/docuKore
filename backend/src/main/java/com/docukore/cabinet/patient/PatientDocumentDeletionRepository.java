@@ -1,5 +1,6 @@
 package com.docukore.cabinet.patient;
 
+import com.docukore.cabinet.patient.PatientDocumentDeletionStatus.Target;
 import com.docukore.cabinet.patient.document.OriginalDocumentStorage.Provider;
 import com.docukore.tenant.TenantContext;
 import org.springframework.stereotype.Repository;
@@ -23,19 +24,77 @@ class PatientDocumentDeletionRepository
         this.attempts = attempts;
     }
 
-    PatientDocumentDeletionStatus pending(UUID patient, UUID consultation)
+    /**
+     * Checks for an unfinished deletion under the patient lock. A different overlapping target is a conflict.
+     *
+     * @param patient patient whose deletion intents are checked
+     * @param target requested kind of deletion
+     * @param consultation selected consultation or the document's parent consultation, if any
+     * @param document selected document for a single-file request, otherwise null
+     * @return the receipt for the same unfinished intent, or null if a new one can be accepted
+     */
+    PatientDocumentDeletionStatus pending(UUID patient, Target target, UUID consultation, UUID document)
+    {
+        String overlap = switch (target)
+        {
+            case PATIENT -> "true";
+            case CONSULTATION -> "x.target_kind='PATIENT' OR x.consultation_id=? OR x.document_id IN"
+                + " (SELECT d.id FROM " + db.schema() + ".patient_documents d"
+                + " WHERE d.patient_id=x.patient_id AND d.consultation_id=?)";
+            case DOCUMENT -> "x.target_kind='PATIENT' OR x.consultation_id=? OR x.document_id=?";
+        };
+        return db.execute(c ->
+        {
+            try (var s = c.prepareStatement("SELECT x.id,x.target_kind FROM " + db.schema()
+                + ".patient_document_deletions x WHERE x.patient_id=? AND x.state<>'COMPLETED' AND ("
+                + overlap + ") ORDER BY (x.target_kind=?) DESC,x.accepted_at,x.id LIMIT 1", patient, consultation,
+                document))
+            {
+                s.setObject(1, patient);
+                int parameter = 2;
+                if (target != Target.PATIENT)
+                {
+                    s.setObject(parameter++, consultation);
+                    s.setObject(parameter++, target == Target.CONSULTATION ? consultation : document);
+                }
+                s.setString(parameter, target.name());
+                try (var r = s.executeQuery())
+                {
+                    if (!r.next())
+                    {
+                        return null;
+                    }
+                    if (Target.valueOf(r.getString(2)) != target)
+                    {
+                        throw new PatientDocumentFailure("DOCUMENT_DELETION_PENDING", 409);
+                    }
+                    return status(patient, r.getObject(1, UUID.class));
+                }
+            }
+        });
+    }
+
+    record SelectedFile(UUID consultationId, byte[] fingerprint)
+    {
+    }
+
+    SelectedFile selectedFile(UUID patient, UUID document)
     {
         return db.execute(c ->
         {
-            try (var s = c.prepareStatement("SELECT id FROM " + db.schema() + ".patient_document_deletions"
-                + " WHERE patient_id=? AND state<>'COMPLETED' AND (target_kind='PATIENT'"
-                + " OR consultation_id=?) ORDER BY target_kind DESC LIMIT 1", patient, consultation))
+            try (var s = c.prepareStatement("SELECT d.consultation_id,"
+                + "pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.to_jsonb(d)::text,'UTF8')) FROM "
+                + db.schema() + ".patient_documents d WHERE d.patient_id=? AND d.id=?", patient, document))
             {
                 s.setObject(1, patient);
-                s.setObject(2, consultation);
+                s.setObject(2, document);
                 try (var r = s.executeQuery())
                 {
-                    return r.next() ? status(patient, r.getObject(1, UUID.class)) : null;
+                    if (!r.next())
+                    {
+                        throw new PatientDocumentFailure("DOCUMENT_NOT_FOUND", 404);
+                    }
+                    return new SelectedFile(r.getObject(1, UUID.class), r.getBytes(2));
                 }
             }
         });
@@ -63,17 +122,18 @@ class PatientDocumentDeletionRepository
         });
     }
 
-    PatientDocumentDeletionStatus accept(UUID patient, UUID consultation, UUID actor, String role, byte[] fingerprint)
+    PatientDocumentDeletionStatus accept(UUID patient, Target target, UUID targetId, UUID actor, String role,
+        byte[] fingerprint)
     {
         UUID id = UUID.randomUUID();
         db.execute(c ->
         {
             try (var s = c.prepareStatement("INSERT INTO " + db.schema() + ".patient_document_deletions"
-                + " (id,target_kind,patient_id,consultation_id,accepted_by,accepted_role,impact_fingerprint)"
-                + " VALUES (?,?,?,?,?,?,?)", id, patient, consultation, actor))
+                + " (id,target_kind,patient_id,consultation_id,document_id,accepted_by,accepted_role,"
+                + "impact_fingerprint) VALUES (?,?,?,?,?,?,?,?)", id, patient, targetId, actor))
             {
-                Object[] values = {id, consultation == null ? "PATIENT" : "CONSULTATION", patient, consultation,
-                    actor, role, fingerprint};
+                Object[] values = {id, target.name(), patient, target == Target.CONSULTATION ? targetId : null,
+                    target == Target.DOCUMENT ? targetId : null, actor, role, fingerprint};
                 for (int i = 0; i < values.length; i++)
                 {
                     s.setObject(i + 1, values[i]);
@@ -85,7 +145,7 @@ class PatientDocumentDeletionRepository
                 s.setObject(1, id);
                 s.execute();
             }
-            this.attempts.cancelForTarget(patient, consultation);
+            attempts.cancelForTarget(id);
             return null;
         });
         return status(patient, id);
@@ -95,8 +155,9 @@ class PatientDocumentDeletionRepository
     {
         return db.execute(c ->
         {
-            try (var s = c.prepareStatement("SELECT target_kind,consultation_id,state,failure_category FROM "
-                + db.schema() + ".patient_document_deletions WHERE id=? AND patient_id=?", id, patient))
+            try (var s = c.prepareStatement("SELECT x.target_kind,x.consultation_id,x.state,x.failure_category,"
+                + "(SELECT count(*) FROM " + db.schema() + ".patient_document_target_ids(x.id)) FROM "
+                + db.schema() + ".patient_document_deletions x WHERE x.id=? AND x.patient_id=?", id, patient))
             {
                 s.setObject(1, id);
                 s.setObject(2, patient);
@@ -107,8 +168,8 @@ class PatientDocumentDeletionRepository
                         throw new PatientDocumentFailure("DELETION_OPERATION_NOT_FOUND", 404);
                     }
                     UUID consultation = r.getObject(2, UUID.class);
-                    return new PatientDocumentDeletionStatus(id, patient, consultation, r.getString(1), r.getString(3),
-                        count(patient, consultation), r.getString(4), "/api/patients/" + patient
+                    return new PatientDocumentDeletionStatus(id, patient, consultation, Target.valueOf(r.getString(1)),
+                        r.getString(3), r.getLong(5), r.getString(4), "/api/patients/" + patient
                             + "/deletion-operations/" + id);
                 }
             }
@@ -124,7 +185,7 @@ class PatientDocumentDeletionRepository
                 + " SET state='CLEANING',claim_id=?,claimed_until=now()+interval '2 minutes',failure_category=NULL"
                 + " WHERE id=? AND state<>'COMPLETED' AND (claim_id IS NULL OR claimed_until<now())"
                 + " AND (retry_at IS NULL OR retry_at<=now()) AND id IN (SELECT operation_id FROM "
-                + db.schema() + ".patient_document_deletions_due(?,?))", operation, owner))
+                + db.schema() + ".patient_document_deletions_due_v23(?,?))", operation, owner))
             {
                 s.setObject(1, claim);
                 s.setObject(2, operation);
@@ -152,22 +213,40 @@ class PatientDocumentDeletionRepository
         });
     }
 
+    boolean ownsTarget(UUID operation, UUID claim, UUID document)
+    {
+        return db.execute(c ->
+        {
+            try (var s = c.prepareStatement("SELECT x.id FROM " + db.schema() + ".patient_document_deletions x"
+                + " WHERE x.id=? AND x.claim_id=? AND x.state='CLEANING' AND ? IN (SELECT t.id FROM "
+                + db.schema() + ".patient_document_target_ids(x.id) t(id)) FOR UPDATE OF x", operation, document))
+            {
+                s.setObject(1, operation);
+                s.setObject(2, claim);
+                s.setObject(3, document);
+                try (var r = s.executeQuery())
+                {
+                    return r.next();
+                }
+            }
+        });
+    }
+
     boolean ready(PatientDocumentDeletionStatus operation)
     {
         return db.execute(c ->
         {
             String schema = db.schema();
             String sql = "SELECT EXISTS (SELECT 1 FROM " + schema + ".patient_document_deletions x"
-                + " WHERE x.id=? AND x.patient_id=? AND x.state='CLEANING'"
-                + " AND x.consultation_id IS NOT DISTINCT FROM ? AND NOT EXISTS (SELECT 1 FROM "
-                + schema + ".patient_documents d WHERE d.patient_id=x.patient_id"
-                + " AND (x.target_kind='PATIENT' OR d.consultation_id=x.consultation_id)"
-                + " AND (d.storage_state<>'DELETING' OR NOT " + schema + ".patient_document_erasure_ready(d.id))))";
-            try (var s = c.prepareStatement(sql, operation.id(), operation.patientId(), operation.consultationId()))
+                + " WHERE x.id=? AND x.patient_id=? AND x.target_kind=? AND x.state='CLEANING' AND NOT EXISTS"
+                + " (SELECT 1 FROM " + schema + ".patient_document_target_ids(x.id) t(id) JOIN "
+                + schema + ".patient_documents d ON d.id=t.id WHERE d.storage_state<>'DELETING' OR NOT "
+                + schema + ".patient_document_erasure_ready(d.id)))";
+            try (var s = c.prepareStatement(sql, operation.id(), operation.patientId()))
             {
                 s.setObject(1, operation.id());
                 s.setObject(2, operation.patientId());
-                s.setObject(3, operation.consultationId());
+                s.setString(3, operation.targetKind().name());
                 try (var r = s.executeQuery())
                 {
                     r.next();
@@ -297,7 +376,8 @@ class PatientDocumentDeletionRepository
     {
         return db.execute(c ->
         {
-            String sql = "SELECT operation_id,patient_id FROM " + db.schema() + ".patient_document_deletions_due(?,?)";
+            String sql = "SELECT operation_id,patient_id FROM " + db.schema()
+                + ".patient_document_deletions_due_v23(?,?)";
             List<PatientDocumentDeletionStatus> result = new ArrayList<>();
             try (var s = c.prepareStatement(sql, owner))
             {

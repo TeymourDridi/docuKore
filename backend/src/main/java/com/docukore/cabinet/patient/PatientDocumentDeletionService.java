@@ -190,7 +190,8 @@ class PatientDocumentDeletionService
 
     private void requireNoAppointments(PatientDocumentDeletionStatus operation)
     {
-        if (operation.consultationId() == null && clinical.hasAppointmentHistory(operation.patientId()))
+        if (operation.targetKind() == PatientDocumentDeletionStatus.Target.PATIENT
+            && clinical.hasAppointmentHistory(operation.patientId()))
         {
             throw new PatientDeletionService.HasAppointments();
         }
@@ -211,28 +212,41 @@ class PatientDocumentDeletionService
         }
         // The restricted helper consumes all target receipts and writes each document DELETE audit atomically.
         deletions.removeTargets(operation);
-        if (operation.consultationId() == null)
+        switch (operation.targetKind())
         {
-            for (ClinicalRecord record : ClinicalRecord.values())
+            case DOCUMENT ->
             {
-                for (UUID removed : clinical.deleteClinicalRecords(operation.patientId(), record, null))
+                // Only the document and its attempts were targeted. Neither parent is modified.
+            }
+            case CONSULTATION ->
+            {
+                var deleted = clinical.deleteClinicalRecords(operation.patientId(), ClinicalRecord.CONSULTATION,
+                    operation.consultationId());
+                if (!deleted.isEmpty())
                 {
-                    deletions.audit(operation.id(), record.auditType(), removed, "DELETE");
+                    deletions.audit(operation.id(), "consultation", operation.consultationId(), "DELETE");
                 }
             }
-            clinical.deletePatient(operation.patientId());
-            deletions.audit(operation.id(), "patient", operation.patientId(), "DELETE");
-            deletions.completeChildren(operation.patientId());
-        } else
-        {
-            var deleted = clinical.deleteClinicalRecords(operation.patientId(), ClinicalRecord.CONSULTATION,
-                operation.consultationId());
-            if (!deleted.isEmpty())
+            case PATIENT ->
             {
-                deletions.audit(operation.id(), "consultation", operation.consultationId(), "DELETE");
+                for (ClinicalRecord record : ClinicalRecord.values())
+                {
+                    for (UUID removed : clinical.deleteClinicalRecords(operation.patientId(), record, null))
+                    {
+                        deletions.audit(operation.id(), record.auditType(), removed, "DELETE");
+                    }
+                }
+                clinical.deletePatient(operation.patientId());
+                deletions.audit(operation.id(), "patient", operation.patientId(), "DELETE");
+                deletions.completeChildren(operation.patientId());
             }
         }
-        return deletions.complete(operation.id(), claim) ? "COMPLETED" : "NO_ROW_CHANGED";
+        if (!deletions.complete(operation.id(), claim))
+        {
+            // Never commit the metadata removal or DELETE audit without the completed journal receipt.
+            throw new PatientDocumentFailure("DOCUMENT_CONFLICT", 409);
+        }
+        return "COMPLETED";
     }
 
     private String recordFailure(PatientDocumentDeletionStatus operation, UUID claim)

@@ -109,18 +109,11 @@ class PatientDocumentAttemptRepository
             + " AND (cancelled OR writer_state<>'RESERVED' OR reserve_until<=now())");
     }
 
-    void cancelForTarget(UUID patient, UUID consultation)
+    void cancelForTarget(UUID operation)
     {
-        String sql = "UPDATE " + table() + " a SET cancelled=true,recover_after=CASE WHEN settlement_recovery='UNTRIED'"
-            + " THEN now() ELSE recover_after END,updated_at=now() FROM " + db.schema()
-            + ".patient_documents d WHERE a.document_id=d.id AND d.patient_id=? AND NOT a.cancelled";
-        if (consultation == null)
-        {
-            change(sql, patient);
-        } else
-        {
-            change(sql + " AND d.consultation_id=?", patient, consultation);
-        }
+        change("UPDATE " + table() + " SET cancelled=true,recover_after=CASE WHEN settlement_recovery='UNTRIED'"
+            + " THEN now() ELSE recover_after END,updated_at=now() WHERE NOT cancelled"
+            + " AND document_id IN (SELECT * FROM " + db.schema() + ".patient_document_target_ids(?))", operation);
     }
 
     boolean scratchClean(UUID id)
@@ -234,13 +227,10 @@ class PatientDocumentAttemptRepository
             + " AND reserved_by IS NOT NULL AND settlement_recovery<>'NEEDS_MANUAL_REVIEW'"
             + " AND (recover_after<=now() OR (settlement_recovery='UNTRIED' AND EXISTS (SELECT 1 FROM "
             + db.schema() + ".patient_document_deletions WHERE id=?"
-            + " AND retry_at IS NULL))) AND document_id IN (SELECT id FROM " + db.schema()
-            + ".patient_documents WHERE storage_state='DELETING' AND patient_id=?";
-        String order = ") ORDER BY updated_at,id LIMIT 20";
-        return operation.consultationId() == null
-            ? query(where + order, owner, provider.name(), operation.id(), operation.patientId())
-            : query(where + " AND consultation_id=?" + order, owner, provider.name(), operation.id(),
-                operation.patientId(), operation.consultationId());
+            + " AND retry_at IS NULL))) AND document_id IN (SELECT d.id FROM " + db.schema()
+            + ".patient_documents d JOIN " + db.schema() + ".patient_document_target_ids(?) t(id) ON t.id=d.id"
+            + " WHERE d.storage_state='DELETING') ORDER BY updated_at,id LIMIT 20";
+        return query(where, owner, provider.name(), operation.id(), operation.id());
     }
 
     boolean deferUnproven(PatientDocumentUploadAttempt row)
@@ -347,15 +337,14 @@ class PatientDocumentAttemptRepository
      * Checks whether a writer could still modify a document targeted for deletion.
      * A failed erase is retryable only when every writer in the target is accounted for.
      *
-     * @param operation deletion operation identifying the patient or consultation to check
+     * @param operation accepted operation whose exact document set must be checked
      * @return true if a primary journal entry is missing or an unerased attempt cannot be confirmed settled
      */
     boolean hasUnsettledWriter(PatientDocumentDeletionStatus operation)
     {
-        UUID consultation = operation.consultationId();
-        String sql = "SELECT EXISTS (SELECT 1 FROM " + db.schema() + ".patient_documents d WHERE d.patient_id=?"
-            + (consultation == null ? "" : " AND d.consultation_id=?")
-            + " AND (NOT EXISTS (SELECT 1 FROM " + table() + " p WHERE p.document_id=d.id"
+        String sql = "SELECT EXISTS (SELECT 1 FROM " + db.schema() + ".patient_documents d JOIN "
+            + db.schema() + ".patient_document_target_ids(?) t(id) ON t.id=d.id"
+            + " WHERE (NOT EXISTS (SELECT 1 FROM " + table() + " p WHERE p.document_id=d.id"
             + " AND p.storage_provider=d.storage_provider AND p.storage_key=d.storage_key)"
             + " OR EXISTS (SELECT 1 FROM " + table() + " a WHERE a.document_id=d.id AND NOT a.erased"
             + " AND (a.single_dispatch AND a.reserved_by IS NOT NULL AND a.owner_id IS NOT NULL"
@@ -364,13 +353,9 @@ class PatientDocumentAttemptRepository
             + " IS NOT TRUE)))";
         return db.execute(c ->
         {
-            try (var s = c.prepareStatement(sql, operation.patientId(), consultation))
+            try (var s = c.prepareStatement(sql, operation.id()))
             {
-                s.setObject(1, operation.patientId());
-                if (consultation != null)
-                {
-                    s.setObject(2, consultation);
-                }
+                s.setObject(1, operation.id());
                 try (var rows = s.executeQuery())
                 {
                     rows.next();

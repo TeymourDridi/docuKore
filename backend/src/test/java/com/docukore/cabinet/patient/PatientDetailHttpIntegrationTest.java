@@ -161,12 +161,14 @@ class PatientDetailHttpIntegrationTest extends SharedSpringBootTest
             "phone", "  25 123-456  ", "dateOfBirth", "1990-02-28", "initialNote", "Fictional creation note.");
         HttpResponse<String> created = browser.post(request);
         assertEquals(201, created.statusCode(), "Creation must succeed before exercising detail");
-        UUID id = UUID.fromString(JSON.readTree(created.body()).get("id").asString());
+        JsonNode createdBody = JSON.readTree(created.body());
+        assertEquals(request.get("phone"), createdBody.get("phone").asString());
+        UUID id = UUID.fromString(createdBody.get("id").asString());
         Map<String, Object> stored = jdbc.queryForMap("SELECT id, cabinet_id, patient_number, legal_given_name,"
             + " legal_family_name, birth_precision, birth_year, birth_month, birth_day, initial_note, created_at"
             + " FROM " + table(first, "patients") + " WHERE id = ?", id);
-        String storedPhone = jdbc.queryForObject("SELECT value_normalized FROM " + table(first, "patient_contacts")
-            + " WHERE patient_id = ? AND contact_type = 'PHONE' AND is_current = true", String.class, id);
+        String contactSql = "SELECT * FROM " + table(first, "patient_contacts") + " WHERE patient_id = ?";
+        Map<String, Object> storedContact = jdbc.queryForMap(contactSql, id);
         assertEquals(first.cabinetId(), stored.get("cabinet_id"));
         assertEquals("Fictional", stored.get("legal_given_name"));
         assertEquals("Created", stored.get("legal_family_name"));
@@ -175,14 +177,17 @@ class PatientDetailHttpIntegrationTest extends SharedSpringBootTest
         assertEquals(2, stored.get("birth_month"));
         assertEquals(28, stored.get("birth_day"));
         assertEquals("Fictional creation note.", stored.get("initial_note"));
-        assertEquals("+21625123456", storedPhone);
+        assertEquals(request.get("phone"), storedContact.get("value"));
+        assertEquals("+21625123456", storedContact.get("value_normalized"));
+        assertEquals("PHONE", storedContact.get("contact_type"));
+        assertEquals(Boolean.TRUE, storedContact.get("is_current"));
 
         JsonNode body = detail(browser.get(path(id)));
         assertEquals(stored.get("id").toString(), body.get("id").asString());
         assertEquals(stored.get("patient_number"), body.get("patientNumber").asString());
         assertEquals(stored.get("legal_given_name"), body.get("firstName").asString());
         assertEquals(stored.get("legal_family_name"), body.get("familyName").asString());
-        assertEquals(storedPhone, body.get("phone").asString());
+        assertEquals(storedContact.get("value"), body.get("phone").asString());
         assertEquals("1990-02-28", body.get("dateOfBirth").asString());
         assertEquals(stored.get("initial_note"), body.get("initialNote").asString());
         assertEquals(((Timestamp) stored.get("created_at")).toInstant(),
@@ -232,13 +237,13 @@ class PatientDetailHttpIntegrationTest extends SharedSpringBootTest
 
     @ParameterizedTest(name = "phone ordering: {0}")
     @MethodSource("phoneSelections")
-    void phoneMatchesCurrentPrimaryTypeNewestAndIdListingOrder(String ordering, UUID id, String expected)
-        throws Exception
+    void detailAndDirectoryReturnLiteralAndLookupKeyOfSameContact(String ordering, UUID id, String literal,
+                                                                  String normalized) throws Exception
     {
         Browser browser = login(owner);
         JsonNode body = detail(browser.get(path(id)));
         assertEquals(id.toString(), body.get("id").asString());
-        assertEquals(expected, body.get("phone").asString(), ordering);
+        assertEquals(literal, body.get("phone").asString(), ordering);
         HttpResponse<String> listing = browser.get("/api/patients?search="
             + encode("PHONE-DETAIL-" + id.getLeastSignificantBits()));
         assertEquals(200, listing.statusCode());
@@ -246,16 +251,17 @@ class PatientDetailHttpIntegrationTest extends SharedSpringBootTest
         JsonNode rows = JSON.readTree(listing.body()).get("content");
         assertEquals(1, rows.size());
         assertEquals(id.toString(), rows.get(0).get("id").asString());
-        assertEquals(expected, rows.get(0).get("phone").asString(), "Both contracts use the literal expected winner");
+        assertEquals(normalized, rows.get(0).get("phone").asString(), ordering);
     }
 
     static Stream<Arguments> phoneSelections()
     {
-        return Stream.of(Arguments.of("primary mobile beats nonprimary phone", new UUID(0, 105), "+21621111002"),
-            Arguments.of("phone beats newer mobile when primary ties", new UUID(0, 106), "+21622222001"),
-            Arguments.of("newest phone wins when primary and type tie", new UUID(0, 107), "+21623333002"),
-            Arguments.of("descending UUID breaks equal timestamps", new UUID(0, 108), "+21624444002"),
-            Arguments.of("false primary sorts before null", new UUID(0, 109), "+21625555001"));
+        return Stream.of(
+            Arguments.of("primary mobile beats nonprimary phone", new UUID(0, 105), "21 111-002", "+21621111002"),
+            Arguments.of("phone beats newer mobile when primary ties", new UUID(0, 106), "22 222-001", "+21622222001"),
+            Arguments.of("newest phone wins on a primary/type tie", new UUID(0, 107), "23 333-002", "+21623333002"),
+            Arguments.of("descending UUID breaks equal timestamps", new UUID(0, 108), "24 444-002", "+21624444002"),
+            Arguments.of("false primary sorts before null", new UUID(0, 109), "25 555-001", "+21625555001"));
     }
 
     @Test
@@ -529,7 +535,7 @@ class PatientDetailHttpIntegrationTest extends SharedSpringBootTest
         assertEquals("LEGACY-DETAIL-101", body.get("patientNumber").asString());
         assertEquals("Marielle", body.get("firstName").asString());
         assertEquals("Vellmont", body.get("familyName").asString());
-        assertEquals("+21620444001", body.get("phone").asString());
+        assertEquals("20 444-001", body.get("phone").asString());
         assertEquals("1988-02-29", body.get("dateOfBirth").asString());
         assertEquals(LEGACY_NOTE, body.get("initialNote").asString());
         assertEquals(CREATED, Instant.parse(body.get("createdAt").asString()));

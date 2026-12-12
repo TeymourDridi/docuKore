@@ -49,6 +49,8 @@ describe('PatientDocumentViewer', () => {
       '/api/protected/download'
     );
     expect(fixture.nativeElement.querySelector('dialog').open).toBe(true);
+    expect(fixture.nativeElement.querySelector('h2').textContent).toContain(image.originalFilename);
+    expect(fixture.nativeElement.querySelector('dl')).toBeNull();
     img.dispatchEvent(new Event('error'));
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[role=alert]')).not.toBeNull();

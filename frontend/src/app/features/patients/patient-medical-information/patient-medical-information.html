@@ -25,6 +25,40 @@
     <p class="field-error" role="alert">{{ i18n.text(error) }}</p>
   }
 
+  @if (loaded() && active().length) {
+    <ul class="active-summary" role="list" [attr.aria-labelledby]="kind() + '-heading'">
+      @for (entry of active(); track entry.id) {
+        @if (asAllergy(entry); as allergy) {
+          <li class="clinical-label" [attr.data-severity]="allergy.reactionSeverity">
+            <div class="clinical-description">
+              <strong><bdi>{{ allergy.allergenName }}</bdi></strong>
+              @if (allergy.reactionDescription; as reaction) {
+                <strong class="recorded-text" dir="auto">{{ reaction }}</strong>
+              }
+            </div>
+            <div class="clinical-meta">
+              <span>
+                {{ i18n.text('medicalAllergenType') }}:
+                {{ i18n.text(typeLabels[allergy.allergenType]) }}
+              </span>
+              <span class="severity">
+                {{ i18n.text('medicalSeverity') }}:
+                {{ i18n.text(severityLabels[allergy.reactionSeverity]) }}
+              </span>
+            </div>
+          </li>
+        } @else {
+          <li class="clinical-label condition">
+            <strong><bdi>{{ entryName(entry) }}</bdi></strong>
+            @if (entryText(entry); as note) {
+              <strong class="recorded-text" dir="auto">{{ note }}</strong>
+            }
+          </li>
+        }
+      }
+    </ul>
+  }
+
   @if (drafts().length) {
     <form
       novalidate
@@ -188,32 +222,39 @@
   }
 
   @if (loaded()) {
-    @if (active().length) {
-      <ul class="entry-list">
-        @for (entry of active(); track entry.id) {
-          <ng-container
-            [ngTemplateOutlet]="savedEntry"
-            [ngTemplateOutletContext]="{ $implicit: entry }"
-          />
+    @if (active().length || inactive().length) {
+      <details class="entry-details">
+        <summary>
+          {{ i18n.text(isAllergy() ? 'medicalAllergyDetails' : 'medicalConditionDetails') }}
+        </summary>
+        @if (active().length) {
+          <ul class="entry-list">
+            @for (entry of active(); track entry.id) {
+              <ng-container
+                [ngTemplateOutlet]="savedEntry"
+                [ngTemplateOutletContext]="{ $implicit: entry }"
+              />
+            }
+          </ul>
         }
-      </ul>
-    } @else if (!inactive().length) {
+        @if (inactive().length) {
+          <details class="inactive-history">
+            <summary>{{ i18n.text('medicalInactiveHistory') }}</summary>
+            <ul class="entry-list">
+              @for (entry of inactive(); track entry.id) {
+                <ng-container
+                  [ngTemplateOutlet]="savedEntry"
+                  [ngTemplateOutletContext]="{ $implicit: entry }"
+                />
+              }
+            </ul>
+          </details>
+        }
+      </details>
+    } @else {
       <p class="muted">
         {{ i18n.text(isAllergy() ? 'medicalNoAllergies' : 'medicalNoConditions') }}
       </p>
-    }
-    @if (inactive().length) {
-      <details class="inactive-history">
-        <summary>{{ i18n.text('medicalInactiveHistory') }}</summary>
-        <ul class="entry-list">
-          @for (entry of inactive(); track entry.id) {
-            <ng-container
-              [ngTemplateOutlet]="savedEntry"
-              [ngTemplateOutletContext]="{ $implicit: entry }"
-            />
-          }
-        </ul>
-      </details>
     }
   }
 </section>
@@ -238,13 +279,7 @@
           ><bdi>{{ entryName(entry) }}</bdi></strong
         >
         @if (asAllergy(entry); as allergy) {
-          <span
-            class="severity"
-            [class.high-severity]="
-              allergy.reactionSeverity === 'SEVERE' ||
-              allergy.reactionSeverity === 'LIFE_THREATENING'
-            "
-          >
+          <span class="severity" [attr.data-severity]="allergy.reactionSeverity">
             {{ i18n.text('medicalSeverity') }}:
             {{ i18n.text(severityLabels[allergy.reactionSeverity]) }}
           </span>
@@ -265,7 +300,7 @@
         }
       </div>
       @if (entryText(entry); as text) {
-        <p class="entry-text" dir="auto">{{ text }}</p>
+        <p class="entry-text" dir="auto"><strong>{{ text }}</strong></p>
       }
     </div>
     <div class="entry-actions">

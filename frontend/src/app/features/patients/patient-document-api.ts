@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { switchMap } from 'rxjs';
+import { Subject, filter, switchMap } from 'rxjs';
 import {
   DocumentCategory,
   DocumentDeletionStatus,
@@ -9,6 +9,20 @@ import {
   PatientDocument,
   PatientDocumentPage,
 } from './patient-document.model';
+
+/** Transient invalidation only: mounted views of the same patient reload their own filtered pages. */
+@Injectable({ providedIn: 'root' })
+export class PatientDocumentChanges {
+  private readonly patients = new Subject<string>();
+
+  forPatient(patientId: string) {
+    return this.patients.pipe(filter((patient) => patient === patientId));
+  }
+
+  notify(patientId: string): void {
+    this.patients.next(patientId);
+  }
+}
 
 @Injectable({ providedIn: 'root' })
 export class PatientDocumentApi {
@@ -24,6 +38,8 @@ export class PatientDocumentApi {
         page: query.page,
         size: 20,
         ...(query.consultationId ? { consultationId: query.consultationId } : {}),
+        ...(query.category ? { category: query.category } : {}),
+        ...(query.excludedCategory ? { excludedCategory: query.excludedCategory } : {}),
       },
     });
   }
@@ -65,6 +81,11 @@ export class PatientDocumentApi {
   }
   downloadUrl(patientId: string, id: string): string {
     return `${this.base(patientId)}/documents/${encodeURIComponent(id)}/download`;
+  }
+  deleteDocument(patientId: string, documentId: string) {
+    return this.http.delete<DocumentDeletionStatus>(
+      `${this.base(patientId)}/documents/${encodeURIComponent(documentId)}`
+    );
   }
   deletionStatus(patientId: string, operationId: string) {
     return this.http.get<DocumentDeletionStatus>(

@@ -21,8 +21,6 @@ import java.util.function.Supplier;
 @Service
 class PatientDocumentService
 {
-    /** Supported clinical metadata categories. */
-    static final Set<String> CATEGORIES = Set.of("PRIOR_RECORD", "LAB_RESULT", "IMAGING", "REPORT", "OTHER");
     /** Authenticated cabinet resolution. */
     private final CabinetAuthorizationService authorization;
     /** Current authenticated actor. */
@@ -59,7 +57,7 @@ class PatientDocumentService
     }
 
     PatientDocumentPageResponse list(UUID patient, UUID consultation, String scope, boolean inactive,
-        int page, int size)
+        Category category, Category excludedCategory, int page, int size)
     {
         if (page < 0 || size < 1 || size > 100 || !Set.of("all", "general", "consultation").contains(scope)
             || ("general".equals(scope) && consultation != null))
@@ -69,7 +67,7 @@ class PatientDocumentService
         return metadata("LIST", false, patient, null, consultation, () ->
         {
             documents.requireAssociation(patient, consultation);
-            var result = documents.page(patient, consultation, scope, inactive, page, size);
+            var result = documents.page(patient, consultation, scope, inactive, category, excludedCategory, page, size);
             audit.recordEvent(TenantContext.requireCabinetId(), "medical_record", patient, "VIEW", null);
             return result;
         });
@@ -181,9 +179,15 @@ class PatientDocumentService
 
     static void category(String value)
     {
-        if (value != null && !CATEGORIES.contains(value))
+        if (value != null)
         {
-            throw new PatientDocumentFailure("INVALID_INPUT", 400);
+            try
+            {
+                Category.valueOf(value);
+            } catch (IllegalArgumentException invalid)
+            {
+                throw new PatientDocumentFailure("INVALID_INPUT", 400);
+            }
         }
     }
 
@@ -225,6 +229,12 @@ class PatientDocumentService
         {
             throw new PatientDocumentFailure("DOCUMENT_RANGE_INVALID", 416, size);
         }
+    }
+
+    /** Supported clinical metadata categories for document updates and list filters. */
+    enum Category
+    {
+        PRIOR_RECORD, LAB_RESULT, IMAGING, REPORT, OTHER
     }
 
     record Patch(String category, Boolean active)

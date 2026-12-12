@@ -103,6 +103,7 @@ class PatientDocumentUploadService
                 {
                     throw new PatientDocumentFailure("DOCUMENT_REPLAY_CONFLICT", 409);
                 }
+                existing.requireNotDeleting();
                 var reserved = attempts.reservation(documentId, actor);
                 if (reserved != null)
                 {
@@ -280,6 +281,7 @@ class PatientDocumentUploadService
     {
         lock.beforeDeletion(patient);
         var stored = documents.find(patient, attempt.documentId());
+        stored.requireNotDeleting();
         lock.requireNoPendingDeletion(patient, stored.consultationId());
         documents.requireWritable(patient, stored.consultationId());
         return stored;

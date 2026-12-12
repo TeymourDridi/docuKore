@@ -1,5 +1,6 @@
 package com.docukore.cabinet.patient;
 
+import com.docukore.cabinet.patient.PatientDocumentService.Category;
 import com.docukore.cabinet.patient.document.DocumentStorageException;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.ContentDisposition;
@@ -42,11 +43,12 @@ class PatientDocumentController
     @GetMapping("/documents")
     ResponseEntity<PatientDocumentPageResponse> list(@PathVariable UUID patientId,
         @RequestParam(defaultValue = "all") String scope, @RequestParam(required = false) UUID consultationId,
-        @RequestParam(defaultValue = "false") boolean inactive, @RequestParam(defaultValue = "0") int page,
+        @RequestParam(defaultValue = "false") boolean inactive, @RequestParam(required = false) Category category,
+        @RequestParam(required = false) Category excludedCategory, @RequestParam(defaultValue = "0") int page,
         @RequestParam(defaultValue = "20") int size)
     {
         return ResponseEntity.ok().header("Cache-Control", "private, no-store")
-            .body(documents.list(patientId, consultationId, scope, inactive, page, size));
+            .body(documents.list(patientId, consultationId, scope, inactive, category, excludedCategory, page, size));
     }
 
     @PostMapping(value = "/documents/uploads", consumes = "application/json")

@@ -1,18 +1,16 @@
 <section>
-  <h3>{{ i18n.text('documentAdd') }}</h3>
-  <p>
-    {{ i18n.text(consultationId() ? 'documentConsultation' : 'documentGeneral') }}
-    <bdi>{{ consultationId() || patientId() }}</bdi>
-  </p>
+  <h3>{{ i18n.text(initialCategory() === 'PRIOR_RECORD' ? 'documentPaperAdd' : 'documentAdd') }}</h3>
   <p>{{ i18n.text('documentUploadHelp') }}</p>
-  <label
-    >{{ i18n.text('documentCategory') }}
-    <select [formControl]="category" [disabled]="!canWrite()">
-      @for (value of categories; track value) {
-        <option [value]="value">{{ i18n.text(value) }}</option>
-      }
-    </select>
-  </label>
+  @if (initialCategory() !== 'PRIOR_RECORD') {
+    <label>
+      {{ i18n.text('documentCategory') }}
+      <select [formControl]="category">
+        @for (value of categories; track value) {
+          <option [value]="value">{{ i18n.text(value) }}</option>
+        }
+      </select>
+    </label>
+  }
   <label
     >{{ i18n.text('documentChoose') }}
     <input

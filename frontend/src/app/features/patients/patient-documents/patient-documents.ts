@@ -1,137 +1,172 @@
-import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
-  DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
   computed,
   inject,
   input,
   linkedSignal,
-  signal,
+  viewChild,
 } from '@angular/core';
-import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
-import { FormControl, ReactiveFormsModule } from '@angular/forms';
-import { Subject, catchError, map, of, startWith, switchMap } from 'rxjs';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { EMPTY, switchMap } from 'rxjs';
 import { LanguageService } from '../../../i18n/language.service';
-import { PatientDocumentApi } from '../patient-document-api';
-import {
-  DocumentCategory,
-  DocumentScope,
-  PatientDocument,
-  documentCategories,
-} from '../patient-document.model';
+import { CabinetDeletionAccess } from '../../deletion-permissions/cabinet-deletion-access';
+import { createDossierFeed } from '../dossier-feed';
+import { DossierScrollEnd } from '../dossier-scroll-end';
+import { PatientDocumentApi, PatientDocumentChanges } from '../patient-document-api';
+import { DocumentQuery, PatientDocument } from '../patient-document.model';
 import { PatientDocumentUpload } from '../patient-document-upload/patient-document-upload';
 import { PatientDocumentViewer } from '../patient-document-viewer/patient-document-viewer';
+import {
+  RecordDeletion,
+  RecordDeletionDialog,
+} from '../record-deletion-dialog/record-deletion-dialog';
 
 @Component({
   selector: 'app-patient-documents',
-  imports: [ReactiveFormsModule, PatientDocumentUpload, PatientDocumentViewer],
+  imports: [DossierScrollEnd, PatientDocumentUpload, PatientDocumentViewer, RecordDeletionDialog],
   templateUrl: './patient-documents.html',
   styleUrl: './patient-documents.scss',
 })
 export class PatientDocuments {
   readonly patientId = input.required<string>();
   readonly consultationId = input<string | null>(null);
+  readonly mode = input<'documents' | 'paper'>('documents');
   readonly canWrite = input(true);
   protected readonly i18n = inject(LanguageService);
   private readonly api = inject(PatientDocumentApi);
-  private readonly destroyRef = inject(DestroyRef);
-  protected readonly categories = documentCategories;
-  protected readonly scope = new FormControl<DocumentScope>('all', { nonNullable: true });
-  protected readonly inactive = new FormControl(false, { nonNullable: true });
-  private readonly scopeValue = toSignal(this.scope.valueChanges, {
-    initialValue: 'all' as DocumentScope,
+  private readonly changes = inject(PatientDocumentChanges);
+  private readonly injector = inject(Injector);
+  private readonly deletionAccess = inject(CabinetDeletionAccess, { optional: true });
+  protected readonly canDeleteRecords = computed(
+    () => this.deletionAccess?.canDeleteRecords() === true
+  );
+  private readonly heading = viewChild.required<ElementRef<HTMLHeadingElement>>('heading');
+  protected readonly paper = computed(() => this.mode() === 'paper');
+  protected readonly association = computed(() => (this.paper() ? null : this.consultationId()));
+  private readonly context = computed(() => {
+    const consultationId = this.association();
+    const query: Omit<DocumentQuery, 'inactive' | 'page'> = this.paper()
+      ? { scope: 'all', category: 'PRIOR_RECORD' }
+      : consultationId
+        ? { scope: 'consultation', consultationId, excludedCategory: 'PRIOR_RECORD' }
+        : { scope: 'general', excludedCategory: 'PRIOR_RECORD' };
+    return { patientId: this.patientId(), query };
   });
-  private readonly inactiveValue = toSignal(this.inactive.valueChanges, { initialValue: false });
-  protected readonly filters = computed(() => ({
-    patient: this.patientId(),
-    scope: this.consultationId() ? ('consultation' as const) : this.scopeValue(),
-    consultation: this.consultationId(),
-    inactive: this.inactiveValue(),
-  }));
-  private readonly pages = new Subject<number>();
-  protected readonly selected = linkedSignal({
-    source: this.filters,
-    computation: (): { document: PatientDocument; trigger: HTMLElement } | null => null,
-  });
-  protected readonly uploading = linkedSignal({ source: this.filters, computation: () => false });
-  protected readonly writeDenied = linkedSignal({
-    source: () => this.patientId(),
+  protected readonly feed = createDossierFeed(this.context, ({ patientId, query }, page) =>
+    this.api.list(patientId, { ...query, inactive: false, page })
+  );
+  protected readonly uploading = linkedSignal({
+    source: () => (this.canWrite() ? this.context() : null),
     computation: () => false,
   });
-  protected readonly writable = computed(() => this.canWrite() && !this.writeDenied());
-  protected readonly mutation = signal(false);
-  protected readonly mutationError = signal(false);
-  private readonly response = toSignal(
-    toObservable(this.filters).pipe(
-      switchMap((filter) =>
-        this.pages.pipe(
-          startWith(0),
-          switchMap((page) => {
-            return this.api
-              .list(filter.patient, {
-                scope: filter.scope,
-                consultationId: filter.consultation || undefined,
-                inactive: filter.inactive,
-                page,
-              })
-              .pipe(
-                map((result) => ({ status: 'ready' as const, result, filter })),
-                catchError(() => of({ status: 'error' as const, filter })),
-                startWith({ status: 'loading' as const, filter })
-              );
-          })
-        )
-      )
-    )
-  );
-  protected readonly state = computed(() => {
-    const result = this.response();
-    return result?.filter === this.filters() ? result : { status: 'loading' as const };
+  protected readonly selected = linkedSignal({
+    source: this.context,
+    computation: (): { document: PatientDocument; trigger: HTMLElement } | null => null,
   });
-  protected refresh(page = 0): void {
-    this.pages.next(page);
-  }
-  protected open(document: PatientDocument, trigger: HTMLElement): void {
-    if (document.patientId === this.patientId()) this.selected.set({ document, trigger });
-  }
-  protected patch(
-    document: PatientDocument,
-    patch: { active?: boolean; category?: DocumentCategory }
-  ): void {
-    if (!this.writable() || this.mutation() || document.patientId !== this.patientId()) return;
-    const patient = this.patientId();
-    this.mutation.set(true);
-    this.mutationError.set(false);
-    this.api
-      .patch(patient, document.id, patch)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: () => {
-          if (this.patientId() === patient) this.refresh();
-        },
-        error: (error: unknown) => {
-          if (this.patientId() === patient) {
-            this.mutationError.set(true);
-            if (error instanceof HttpErrorResponse && error.status === 403)
-              this.writeDenied.set(true);
-          }
-          this.mutation.set(false);
-        },
-        complete: () => this.mutation.set(false),
+  protected readonly deletion = linkedSignal({
+    source: () => (this.canDeleteRecords() ? this.context() : null),
+    computation: (): RecordDeletion | null => null,
+  });
+
+  constructor() {
+    toObservable(this.patientId)
+      .pipe(
+        switchMap((patientId) => this.changes.forPatient(patientId)),
+        takeUntilDestroyed()
+      )
+      .subscribe((patientId) => {
+        if (patientId === this.patientId()) this.feed.refresh();
       });
   }
-  protected categoryChanged(document: PatientDocument, event: Event): void {
-    const value = (event.target as HTMLSelectElement).value;
-    if (documentCategories.includes(value as DocumentCategory))
-      this.patch(document, { category: value as DocumentCategory });
+
+  protected documentsChanged(): void {
+    this.changes.notify(this.patientId());
   }
-  protected download(document: PatientDocument): string {
+
+  protected contentUrl(document: PatientDocument): string {
+    return this.api.contentUrl(this.patientId(), document.id);
+  }
+
+  protected downloadUrl(document: PatientDocument): string {
     return this.api.downloadUrl(this.patientId(), document.id);
   }
-  protected date(value: string): string {
-    return new Intl.DateTimeFormat(this.i18n.language(), {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    }).format(new Date(value));
+
+  private listedDocument(id: string): PatientDocument | undefined {
+    const { patientId, query } = this.context();
+    return this.feed.state().items.find(
+      (item) =>
+        item.id === id &&
+        item.patientId === patientId &&
+        item.active &&
+        (!query.category || item.category === query.category) &&
+        item.category !== query.excludedCategory &&
+        (query.scope === 'all' || item.consultationId === (query.consultationId ?? null))
+    );
+  }
+
+  protected open(document: PatientDocument, trigger: HTMLElement): void {
+    if (!this.selected() && !this.deletion() && this.listedDocument(document.id) === document) {
+      this.selected.set({ document, trigger });
+    }
+  }
+
+  protected closeViewer(): void {
+    const trigger = this.selected()?.trigger;
+    this.selected.set(null);
+    if (trigger && !trigger.isConnected) this.heading().nativeElement.focus();
+  }
+
+  protected openDeletion(document: PatientDocument, trigger: HTMLButtonElement): void {
+    if (
+      !this.canDeleteRecords() ||
+      this.deletion() ||
+      this.selected() ||
+      this.listedDocument(document.id) !== document
+    ) {
+      return;
+    }
+    const context = this.context();
+    const isCurrent = (): boolean =>
+      this.canDeleteRecords() && this.context() === context && this.deletion() === request;
+    const request: RecordDeletion = {
+      title: 'documentDeleteTitle',
+      recordLabel: document.originalFilename,
+      trigger,
+      delete: () => {
+        if (!isCurrent()) return EMPTY;
+        if (!this.listedDocument(document.id)) {
+          this.closeDeletion(request, false);
+          return EMPTY;
+        }
+        return this.api.deleteDocument(context.patientId, document.id);
+      },
+      // Once admitted, the journal remains authoritative even if a refresh drops the row.
+      acceptsOperation: (operation) =>
+        isCurrent() &&
+        operation.patientId === context.patientId &&
+        operation.targetKind === 'DOCUMENT' &&
+        Boolean(operation.id),
+    };
+    this.deletion.set(request);
+  }
+
+  protected closeDeletion(request: RecordDeletion, completed: boolean): void {
+    if (this.deletion() !== request) return;
+    const context = this.context();
+    this.deletion.set(null);
+    if (completed) this.changes.notify(context.patientId);
+    afterNextRender(
+      {
+        write: () => {
+          if (this.context() !== context || this.deletion() || this.selected()) return;
+          if (!completed && request.trigger.isConnected) request.trigger.focus();
+          else this.heading().nativeElement.focus();
+        },
+      },
+      { injector: this.injector }
+    );
   }
 }

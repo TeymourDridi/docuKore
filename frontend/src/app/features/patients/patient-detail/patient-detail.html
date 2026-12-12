@@ -1,10 +1,12 @@
 <section class="record" aria-labelledby="patient-record-title">
-  <a class="directory-link" routerLink="/workspace/patients">{{
-    i18n.text('patientBackToDirectory')
-  }}</a>
-  <h1 #recordTitle id="patient-record-title" tabindex="-1">
-    {{ i18n.text('patientDetailTitle') }}
-  </h1>
+  <div class="record-context">
+    <a class="directory-link" routerLink="/workspace/patients">{{
+      i18n.text('patientBackToDirectory')
+    }}</a>
+    <h1 #recordTitle id="patient-record-title" tabindex="-1">
+      {{ i18n.text('patientDetailTitle') }}
+    </h1>
+  </div>
 
   @if (editSucceeded()) {
     <p class="success" role="status">{{ i18n.text('patientEditSuccess') }}</p>
@@ -38,33 +40,14 @@
         @let patient = detail.patient;
         @let unavailable = i18n.text('patientFieldUnavailable');
         <header class="record-overview">
-          <dl class="patient-identity">
-            <div class="patient-name">
-              <dt class="visually-hidden">
-                {{ i18n.text('patientFirstNameLabel') }} / {{ i18n.text('patientFamilyNameLabel') }}
-              </dt>
-              <dd>
-                <bdi>{{ patient.firstName }} {{ patient.familyName }}</bdi>
-              </dd>
-            </div>
-            <div class="patient-number">
-              <dt>{{ i18n.text('patientNumberLabel') }}</dt>
-              <dd>
-                <bdi dir="ltr">{{ patient.patientNumber }}</bdi>
-              </dd>
-            </div>
-          </dl>
           <div class="record-actions">
             <a
-              class="secondary"
+              class="secondary schedule"
               routerLink="/workspace/appointments"
               [queryParams]="{ patientId: patient.id }"
             >
               {{ i18n.text('appointments.patient.schedule') }}
             </a>
-            <button #editButton class="secondary" type="button" (click)="openEdit(patient)">
-              {{ i18n.text('patientEditLabel') }}
-            </button>
             @if (canDeleteRecords()) {
               <button
                 #deleteButton
@@ -76,57 +59,63 @@
               </button>
             }
           </div>
+          <dl class="patient-identity">
+            <div class="patient-name">
+              <dt class="visually-hidden">
+                {{ i18n.text('patientFirstNameLabel') }} / {{ i18n.text('patientFamilyNameLabel') }}
+              </dt>
+              <dd>
+                <bdi>{{ patient.firstName }} {{ patient.familyName }}</bdi>
+              </dd>
+            </div>
+            <div>
+              <dt>{{ i18n.text('patientPhoneLabel') }}</dt>
+              <dd>
+                @if (patient.phone !== null) {
+                  <bdi class="patient-phone" dir="ltr">{{ patient.phone }}</bdi>
+                } @else {
+                  {{ unavailable }}
+                }
+              </dd>
+            </div>
+            <div>
+              <dt>{{ i18n.text('patientDateOfBirthLabel') }}</dt>
+              <dd>
+                @if (patient.dateOfBirth !== null) {
+                  <time [attr.datetime]="patient.dateOfBirth">{{
+                    formatDate(patient.dateOfBirth)
+                  }}</time>
+                } @else {
+                  {{ unavailable }}
+                }
+              </dd>
+            </div>
+            <div class="initial-note">
+              <dt>{{ i18n.text('patientInitialNote') }}</dt>
+              <dd dir="auto">{{ patient.initialNote ?? unavailable }}</dd>
+            </div>
+          </dl>
+          <div class="anatomy-slot">{{ i18n.text('patientAnatomyLater') }}</div>
         </header>
-        <dl class="patient-fields">
-          <div>
-            <dt>{{ i18n.text('patientPhoneLabel') }}</dt>
-            <dd>
-              @if (patient.phone !== null) {
-                <bdi dir="ltr">{{ patient.phone }}</bdi>
-              } @else {
-                {{ unavailable }}
-              }
-            </dd>
-          </div>
-          <div>
-            <dt>{{ i18n.text('patientDateOfBirthLabel') }}</dt>
-            <dd>
-              @if (patient.dateOfBirth !== null) {
-                <time [attr.datetime]="patient.dateOfBirth">{{
-                  formatDate(patient.dateOfBirth)
-                }}</time>
-              } @else {
-                {{ unavailable }}
-              }
-            </dd>
-          </div>
-          <div>
-            <dt>{{ i18n.text('patientCreatedAtLabel') }}</dt>
-            <dd>
-              <time [attr.datetime]="patient.createdAt">{{ formatDate(patient.createdAt) }}</time>
-            </dd>
-          </div>
-          <div class="initial-note">
-            <dt>{{ i18n.text('patientInitialNote') }}</dt>
-            <dd dir="auto">{{ patient.initialNote ?? unavailable }}</dd>
-          </div>
-        </dl>
       }
     }
   }
-  @if (confirmedPatientId(); as patientId) {
+  @if (confirmedPatient(); as confirmed) {
+    @let patientId = confirmed.id;
     @for (recordId of [patientId]; track recordId) {
       <div [hidden]="editingPatient() !== null || state().status !== 'ready'">
-        <app-patient-medical-information
-          [patientId]="recordId"
-          [canDeleteRecords]="canDeleteRecords()"
-          kind="allergy"
-        />
-        <app-patient-medical-information
-          [patientId]="recordId"
-          [canDeleteRecords]="canDeleteRecords()"
-          kind="condition"
-        />
+        <div class="medical-overview">
+          <app-patient-medical-information
+            [patientId]="recordId"
+            [canDeleteRecords]="canDeleteRecords()"
+            kind="allergy"
+          />
+          <app-patient-medical-information
+            [patientId]="recordId"
+            [canDeleteRecords]="canDeleteRecords()"
+            kind="condition"
+          />
+        </div>
         @if (canDeleteRecords()) {
           <app-patient-medical-alerts
             [patientId]="recordId"
@@ -135,20 +124,50 @@
         }
       </div>
     }
-    @if (editingPatient() === null && state().status === 'ready') {
-      <app-patient-documents [patientId]="patientId" />
+    @let detail = state();
+    @if (editingPatient() === null && detail.status === 'ready') {
+      <nav class="record-navigation" [attr.aria-label]="i18n.text('patientDetailTitle')">
+        <button
+          type="button"
+          aria-controls="patient-consultations"
+          (click)="focusSection('consultations')"
+        >
+          {{ i18n.text('patientConsultationsNav') }}
+        </button>
+        <button type="button" aria-controls="patient-documents" (click)="focusSection('documents')">
+          {{ i18n.text('documentTitle') }}
+        </button>
+        <button #editButton type="button" (click)="openEdit(detail.patient)">
+          {{ i18n.text('patientEditLabel') }}
+        </button>
+      </nav>
     }
-    @let prescriptionDetail = state();
-    <app-patient-consultation-history
-      [patientId]="patientId"
-      [prescriptionPatient]="
-        editingPatient() === null && prescriptionDetail.status === 'ready'
-          ? prescriptionDetail.patient.firstName + ' ' + prescriptionDetail.patient.familyName
-          : null
-      "
-      [canDeleteRecords]="canDeleteRecords()"
-      [hidden]="editingPatient() !== null || state().status !== 'ready'"
-    />
+    <div
+      #consultationSection
+      id="patient-consultations"
+      role="group"
+      aria-labelledby="consultation-history-title"
+      tabindex="-1"
+      [hidden]="editingPatient() !== null || detail.status !== 'ready'"
+    >
+      <app-patient-consultation-history
+        [patientId]="patientId"
+        [prescriptionPatient]="confirmed.name"
+        [canDeleteRecords]="canDeleteRecords()"
+      />
+    </div>
+    @if (editingPatient() === null && detail.status === 'ready') {
+      <app-patient-documents mode="paper" [patientId]="patientId" />
+      <div
+        #documentSection
+        id="patient-documents"
+        role="group"
+        [attr.aria-label]="i18n.text('documentTitle')"
+        tabindex="-1"
+      >
+        <app-patient-documents [patientId]="patientId" />
+      </div>
+    }
   }
 </section>
 

@@ -9,36 +9,30 @@ import {
   linkedSignal,
   viewChild,
 } from '@angular/core';
-import { toObservable, toSignal } from '@angular/core/rxjs-interop';
-import { EMPTY, Observable, Subject, catchError, map, of, startWith, switchMap } from 'rxjs';
+import { EMPTY, map } from 'rxjs';
 import { LanguageService } from '../../../i18n/language.service';
 import { TranslationKey } from '../../../i18n/translations';
-import { ConsultationApi } from '../consultation-api';
-import { PatientDocuments } from '../patient-documents/patient-documents';
 import { WorkspaceTeamAccess } from '../../../layout/workspace-shell/workspace-team-access';
 import { PrescriptionEncounter, PrescriptionJob } from '../../prescriptions/prescription-job';
-import { Consultation, ConsultationPage } from '../consultation.model';
+import { ConsultationApi } from '../consultation-api';
 import { consultationClinicalFields } from '../consultation-clinical-fields';
+import { Consultation } from '../consultation.model';
+import { createDossierFeed } from '../dossier-feed';
+import { DossierScrollEnd } from '../dossier-scroll-end';
+import { PatientConsultationCreate } from '../patient-consultation-create/patient-consultation-create';
+import { PatientConsultationEdit } from '../patient-consultation-edit/patient-consultation-edit';
+import { PatientDocumentChanges } from '../patient-document-api';
+import { PatientDocuments } from '../patient-documents/patient-documents';
 import { Instant, PatientId } from '../patient.model';
 import {
   RecordDeletion,
   RecordDeletionDialog,
 } from '../record-deletion-dialog/record-deletion-dialog';
-import { PatientConsultationCreate } from '../patient-consultation-create/patient-consultation-create';
-import { PatientConsultationEdit } from '../patient-consultation-edit/patient-consultation-edit';
 
 type FormState =
   | { readonly status: 'closed' | 'creating' | 'created' | 'updated' | 'deleted' }
   | { readonly status: 'editing'; readonly id: string };
 
-type PageRequest = { readonly page: number; readonly correctOutOfRange?: boolean };
-
-type HistoryState =
-  | { readonly status: 'loading' }
-  | { readonly status: 'error'; readonly request: PageRequest }
-  | { readonly status: 'ready'; readonly result: ConsultationPage };
-
-const loading: HistoryState = { status: 'loading' };
 const countKeys: Record<Intl.LDMLPluralRule, TranslationKey> = {
   zero: 'consultationCountZero',
   one: 'consultationCountOne',
@@ -51,6 +45,7 @@ const countKeys: Record<Intl.LDMLPluralRule, TranslationKey> = {
 @Component({
   selector: 'app-patient-consultation-history',
   imports: [
+    DossierScrollEnd,
     PatientConsultationCreate,
     PatientConsultationEdit,
     RecordDeletionDialog,
@@ -83,13 +78,14 @@ export class PatientConsultationHistory {
   }
   protected readonly deletion = linkedSignal<
     PatientId,
-    { patientId: PatientId; page: number; request: RecordDeletion } | null
+    { patientId: PatientId; request: RecordDeletion } | null
   >({
     source: this.patientId,
     computation: () => null,
   });
   protected readonly i18n = inject(LanguageService);
   private readonly api = inject(ConsultationApi);
+  private readonly documentChanges = inject(PatientDocumentChanges);
   private readonly injector = inject(Injector);
   private readonly newConsultation = viewChild<ElementRef<HTMLButtonElement>>('newConsultation');
   protected readonly formState = linkedSignal<PatientId, FormState>({
@@ -104,22 +100,11 @@ export class PatientConsultationHistory {
   protected readonly savingEdit = computed(() => this.editor()?.saving() ?? false);
   private readonly historyTitle =
     viewChild.required<ElementRef<HTMLHeadingElement>>('historyTitle');
-  private readonly pages = new Subject<PageRequest>();
-  private readonly response = toSignal(
-    toObservable(this.patientId).pipe(
-      switchMap((patientId) =>
-        this.pages.pipe(
-          startWith({ page: 0 }),
-          switchMap((request) => this.load(patientId, request)),
-          map((state) => ({ patientId, state }))
-        )
-      )
-    )
+  protected readonly feed = createDossierFeed(this.patientId, (patientId, page) =>
+    this.api
+      .listConsultations(patientId, page)
+      .pipe(map(({ content, ...pagination }) => ({ items: content, ...pagination })))
   );
-  protected readonly state = computed(() => {
-    const response = this.response();
-    return response?.patientId === this.patientId() ? response.state : loading;
-  });
   private readonly dateFormatter = computed(
     () =>
       new Intl.DateTimeFormat(this.i18n.language(), {
@@ -151,7 +136,7 @@ export class PatientConsultationHistory {
   protected consultationCreated(patientId: PatientId): void {
     if (patientId !== this.patientId() || this.formState().status !== 'creating') return;
     this.finishCreation('created');
-    this.pages.next({ page: 0 });
+    this.feed.refresh();
   }
 
   private finishCreation(status: 'closed' | 'created'): void {
@@ -189,19 +174,13 @@ export class PatientConsultationHistory {
   }
 
   protected consultationUpdated(saved: Consultation): void {
-    const history = this.state();
-    if (
-      saved.patientId !== this.patientId() ||
-      saved.id !== this.editingId() ||
-      history.status !== 'ready'
-    )
-      return;
+    if (saved.patientId !== this.patientId() || saved.id !== this.editingId()) return;
     this.formState.set({ status: 'updated' });
-    this.requestPage({ page: history.result.page, correctOutOfRange: true });
+    this.historyTitle().nativeElement.focus();
+    this.feed.refresh();
   }
 
   protected openDeletion(consultation: Consultation, trigger: HTMLButtonElement): void {
-    const history = this.state();
     const patientId = this.patientId();
     if (
       !this.canDeleteRecords() ||
@@ -209,8 +188,7 @@ export class PatientConsultationHistory {
       consultation.patientId !== patientId ||
       this.formState().status === 'creating' ||
       this.editingId() !== null ||
-      history.status !== 'ready' ||
-      !history.result.content.includes(consultation)
+      !this.feed.state().items.includes(consultation)
     )
       return;
     const date = this.formatDate(consultation.consultationDate);
@@ -218,7 +196,6 @@ export class PatientConsultationHistory {
     const snippet = note && note.length > 120 ? `${note.slice(0, 120)}…` : note;
     this.deletion.set({
       patientId,
-      page: history.result.page,
       request: {
         title: 'deletionConsultationTitle',
         recordLabel: snippet ? `${date} — ${snippet}` : date,
@@ -236,27 +213,9 @@ export class PatientConsultationHistory {
     if (!current || current.patientId !== this.patientId()) return;
     this.deletion.set(null);
     this.formState.set({ status: 'deleted' });
-    this.requestPage({ page: current.page, correctOutOfRange: true });
-  }
-
-  protected retry(): void {
-    const state = this.state();
-    if (state.status === 'error') this.requestPage(state.request);
-  }
-
-  protected previousPage(): void {
-    const state = this.state();
-    if (state.status !== 'ready' || this.editingId() !== null) return;
-    const { page, totalPages } = state.result;
-    // If a page no longer exists, go straight back to the last available page.
-    if (page > 0 && totalPages > 0) this.requestPage({ page: Math.min(page - 1, totalPages - 1) });
-  }
-
-  protected nextPage(): void {
-    const state = this.state();
-    if (state.status !== 'ready' || this.editingId() !== null) return;
-    const { page, totalPages } = state.result;
-    if (page + 1 < totalPages) this.requestPage({ page: page + 1 });
+    this.documentChanges.notify(current.patientId);
+    this.historyTitle().nativeElement.focus();
+    this.feed.refresh();
   }
 
   protected formatDate(value: Instant): string {
@@ -267,34 +226,5 @@ export class PatientConsultationHistory {
   protected formatCount(total: number): string {
     const key = countKeys[this.pluralRules().select(total)];
     return this.i18n.text(key).replace('{count}', this.numberFormatter().format(total));
-  }
-
-  protected formatPage(page: number, total: number): string {
-    const numbers = this.numberFormatter();
-    return this.i18n
-      .text('consultationPageSummary')
-      .replace('{page}', numbers.format(page + 1))
-      .replace('{total}', numbers.format(total));
-  }
-
-  private requestPage(request: PageRequest): void {
-    // The active button leaves the DOM during loading; keep focus in the history section.
-    this.historyTitle().nativeElement.focus();
-    this.pages.next(request);
-  }
-
-  private load(patientId: PatientId, request: PageRequest): Observable<HistoryState> {
-    return this.api.listConsultations(patientId, request.page, 20).pipe(
-      switchMap((result) => {
-        const lastPage = Math.max(result.totalPages - 1, 0);
-        if (request.correctOutOfRange && request.page > lastPage) {
-          // Retry at a strictly lower page rather than chasing the edited row.
-          return this.load(patientId, { page: lastPage, correctOutOfRange: true });
-        }
-        return of<HistoryState>({ status: 'ready', result });
-      }),
-      catchError(() => of<HistoryState>({ status: 'error', request })),
-      startWith(loading)
-    );
   }
 }

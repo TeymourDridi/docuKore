@@ -201,7 +201,7 @@ class PatientDocumentRecoveryDiagnosticsTest
         var account = mock(CurrentAccount.class);
         var access = mock(AuthorizedCabinetAccessWithPermissions.class);
         var operation = new PatientDocumentDeletionStatus(UUID.randomUUID(), patient, UUID.randomUUID(),
-            "CONSULTATION", "FAILED", 1, "STORAGE", "fictional-private-url");
+            PatientDocumentDeletionStatus.Target.CONSULTATION, "FAILED", 1, "STORAGE", "fictional-private-url");
         when(account.requireId()).thenReturn(actor);
         when(auth.requireSoleAvailableCabinet(actor)).thenReturn(cabinet);
         when(access.executeDelete(eq(cabinet), any())).thenAnswer(c -> c.<Supplier<?>>getArgument(1).get());
@@ -230,8 +230,8 @@ class PatientDocumentRecoveryDiagnosticsTest
     void unknownSettlementDefersDeletionWithoutReportingAnActiveWriter()
     {
         var row = attempt(attempt);
-        var operation = new PatientDocumentDeletionStatus(UUID.randomUUID(), patient, null, "PATIENT", "PENDING",
-            1, null, "fictional-private-url");
+        var operation = new PatientDocumentDeletionStatus(UUID.randomUUID(), patient, null,
+            PatientDocumentDeletionStatus.Target.PATIENT, "PENDING", 1, null, "fictional-private-url");
         var claim = UUID.randomUUID();
         when(manager.getTransaction(any())).thenAnswer(c -> new SimpleTransactionStatus());
         when(physical.owner()).thenReturn(owner);
@@ -263,8 +263,8 @@ class PatientDocumentRecoveryDiagnosticsTest
     {
         var row = attempt(attempt);
         var claim = UUID.randomUUID();
-        var operation = new PatientDocumentDeletionStatus(UUID.randomUUID(), patient, null, "PATIENT", "PENDING",
-            1, null, "fictional-private-url");
+        var operation = new PatientDocumentDeletionStatus(UUID.randomUUID(), patient, null,
+            PatientDocumentDeletionStatus.Target.PATIENT, "PENDING", 1, null, "fictional-private-url");
         when(manager.getTransaction(any())).thenAnswer(c -> new SimpleTransactionStatus());
         when(deletions.claim(operation.id(), owner, Provider.S3)).thenReturn(claim);
         when(deletions.owns(operation.id(), claim)).thenReturn(true);

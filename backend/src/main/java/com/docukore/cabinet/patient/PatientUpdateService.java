@@ -79,14 +79,13 @@ public class PatientUpdateService
         return cabinetAccess.executeWrite(cabinets.getFirst(), () ->
         {
             CreatePatientRequest values = patch.normalized();
-            String phone = values.phone() == null ? null : PatientCreationService.normalizePhone(values.phone());
             LocalDate birth = PatientCreationService.parseBirthDate(values.dateOfBirth(), clock);
-            return writes.execute(status -> persist(patientId, actor, patch, values, phone, birth));
+            return writes.execute(status -> persist(patientId, actor, patch, values, birth));
         });
     }
 
     private PatientDetailResponse persist(UUID patientId, UUID actor, UpdatePatientRequest patch,
-                                         CreatePatientRequest values, String phone, LocalDate birth)
+                                         CreatePatientRequest values, LocalDate birth)
     {
         EntityManager entityManager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
         if (entityManager == null || !entityManager.isJoinedToTransaction())
@@ -108,9 +107,14 @@ public class PatientUpdateService
         Patient patient = patients.findById(patientId).orElseThrow(PatientDetailService.NotFound::new);
         PatientDetailResponse before = patients.findDetail(patientId).orElseThrow(PatientDetailService.NotFound::new);
         boolean changed = applyIdentity(patient, patch, values, birth);
-        if (patch.has("phone") && !Objects.equals(phone, before.phone()))
+        String literal = values.phone();
+        if (patch.has("phone") && !Objects.equals(literal, before.phone()))
         {
-            replacePhone(entityManager, patientId, values.phone(), phone);
+            String phoneKey = literal == null ? null : PatientCreationService.normalizePhone(literal);
+            if (phoneKey == null || !patients.reformatSelectedPhone(patientId, literal, phoneKey))
+            {
+                replacePhone(entityManager, patientId, literal, phoneKey);
+            }
             changed = true;
         }
         if (!changed)

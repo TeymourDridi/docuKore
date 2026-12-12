@@ -140,7 +140,7 @@ class PatientCreationHttpIntegrationTest extends SharedSpringBootTest
         assertTrue(body.get("patientNumber").asString().matches("PAT-[0-9]{6,}"));
         assertEquals("Fictional", body.get("firstName").asString());
         assertEquals("Patient", body.get("familyName").asString());
-        assertEquals("+21620123456", body.get("phone").asString());
+        assertEquals(request.get("phone"), body.get("phone").asString());
         assertEquals("1990-02-28", body.get("dateOfBirth").asString());
         assertEquals("Fictional initial note.", body.get("initialNote").asString());
         Instant created = Instant.parse(body.get("createdAt").asString());
@@ -165,7 +165,7 @@ class PatientCreationHttpIntegrationTest extends SharedSpringBootTest
         Map<String, Object> contact = jdbc.queryForMap("SELECT * FROM " + table(first, "patient_contacts")
             + " WHERE patient_id = ?", patientId);
         assertEquals("PHONE", contact.get("contact_type"));
-        assertEquals("20 123-456", contact.get("value"));
+        assertEquals(request.get("phone"), contact.get("value"));
         assertEquals("+21620123456", contact.get("value_normalized"));
         assertEquals(Boolean.TRUE, contact.get("is_current"));
         assertEquals(Boolean.TRUE, contact.get("is_primary_for_type"));
@@ -251,6 +251,7 @@ class PatientCreationHttpIntegrationTest extends SharedSpringBootTest
             new InvalidField("phone", "+21620++123456", false),
             new InvalidField("phone", "٢١٦٢٠١٢٣٤٥٦", false),
             new InvalidField("phone", "2".repeat(256), false),
+            new InvalidField("phone", " ".repeat(248) + "22123456", false),
             new InvalidField("dateOfBirth", LocalDate.now().plusDays(1).toString(), false),
             new InvalidField("dateOfBirth", "2023-02-29", false),
             new InvalidField("dateOfBirth", "not-a-date", false),
@@ -278,27 +279,30 @@ class PatientCreationHttpIntegrationTest extends SharedSpringBootTest
             new InvalidField("initialNote", 123, false));
     }
 
-    @ParameterizedTest(name = "normalizes {0}")
+    @ParameterizedTest(name = "literal phone and lookup key: {0}")
     @MethodSource("validPhones")
-    void normalizesSupportedPhoneForms(String raw, String canonical) throws Exception
+    void preservesSupportedPhoneFormsAndTheirLookupKeys(String raw, String canonical) throws Exception
     {
         Map<String, Integer> before = rowCounts(second);
         var response = login(otherOwner).post(patient(raw));
         assertEquals(201, response.statusCode());
         JsonNode body = JSON.readTree(response.body());
-        assertEquals(canonical, body.get("phone").asString());
+        assertEquals(raw, body.get("phone").asString());
         UUID id = UUID.fromString(body.get("id").asString());
-        assertEquals(raw.strip(), jdbc.queryForObject("SELECT value FROM " + table(second, "patient_contacts")
-            + " WHERE patient_id = ?", String.class, id));
+        Map<String, Object> contact = jdbc.queryForMap("SELECT value, value_normalized FROM "
+            + table(second, "patient_contacts") + " WHERE patient_id = ?", id);
+        assertEquals(raw, contact.get("value"));
+        assertEquals(canonical, contact.get("value_normalized"));
         assertCreationCounts(before, second, 1);
     }
 
     static Stream<Object[]> validPhones()
     {
         return Stream.of(
+            new Object[]{"20765043", "+21620765043"},
             new Object[]{"  22.345.678  ", "+21622345678"},
             new Object[]{"00 33 (1) 23-45-67-89", "+33123456789"},
-            new Object[]{"+1 (202) 555-0147", "+12025550147"},
+            new Object[]{"  +1 (202)  555-0147  ", "+12025550147"},
             new Object[]{"+1234567", "+1234567"},
             new Object[]{"+123456789012345", "+123456789012345"});
     }

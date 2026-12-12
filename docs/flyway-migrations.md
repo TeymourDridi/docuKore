@@ -48,6 +48,12 @@ The runtime can update the new step, but cannot supply it on insert. The two-arg
 
 **Verification:** Six focused PostgreSQL migration cases passed on the existing `docukore_test`, including a fresh tenant and a V21→V22 upgrade with an outstanding S3 part and an already-erased filesystem attempt. The test checked preserved evidence, grants and the refusal to finalize without all receipts. These are test-database results, not a production migration or live erasure certification.
 
+## Single-document erasure — tenant V23
+
+`V23__support_single_document_deletion.sql` adds an immutable document target to the existing tenant erasure journal. `DELETE /api/patients/{patientId}/documents/{documentId}` accepts work for exactly that file. Its `202` receipt is not confirmation of erasure. Only `COMPLETED` means that the target's original and all its upload attempts have erasure evidence and that its metadata removal and DELETE audit committed. Neither its patient nor its consultation is deleted.
+
+**Rollout:** Apply V23 to the affected tenants first. Before accepting single-document requests, drain old mutation requests and ensure only updated instances handle admissions. V23 excludes file intents from old workers' discovery and claim calls, but old request handlers do not check for overlapping file and parent intents. No platform migration, storage migration or historical document backfill is required.
+
 The remainder of this document is the historical audit snapshot described above.
 
 ## Findings at a glance

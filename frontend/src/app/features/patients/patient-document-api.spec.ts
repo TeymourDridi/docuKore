@@ -23,7 +23,20 @@ describe('PatientDocumentApi', () => {
     expect(req.request.params.get('inactive')).toBe('true');
     expect(req.request.params.get('page')).toBe('2');
     expect(req.request.params.get('size')).toBe('20');
+    expect(req.request.params.has('category')).toBe(false);
+    expect(req.request.params.has('excludedCategory')).toBe(false);
     req.flush({ items: [], page: 2, size: 20, totalElements: 0, totalPages: 0 });
+  });
+  it.each(['category', 'excludedCategory'] as const)('sends the requested %s filter', (key) => {
+    api
+      .list('patient', { scope: 'all', inactive: false, page: 1, [key]: 'PRIOR_RECORD' })
+      .subscribe();
+    const req = http.expectOne((r) => r.url === '/api/patients/patient/documents');
+    expect(req.request.params.get(key)).toBe('PRIOR_RECORD');
+    expect(req.request.params.has(key === 'category' ? 'excludedCategory' : 'category')).toBe(
+      false
+    );
+    req.flush({ items: [], page: 1, size: 20, totalElements: 0, totalPages: 0 });
   });
   it('reserves the upload before sending any file bytes', () => {
     const file = new File(['original'], 'نتيجة.pdf', { type: 'application/pdf' });
@@ -98,7 +111,10 @@ describe('PatientDocumentApi', () => {
 
     const reservation = http.expectOne('/api/patients/patient/documents/uploads');
     expect(reservation.request.body.consultationId).toBeNull();
-    reservation.flush({ message: 'reservation failed' }, { status: 400, statusText: 'Bad Request' });
+    reservation.flush(
+      { message: 'reservation failed' },
+      { status: 400, statusText: 'Bad Request' }
+    );
 
     expect(uploadError).toBeInstanceOf(HttpErrorResponse);
     expect(uploadError).toMatchObject({ status: 400, error: { message: 'reservation failed' } });
@@ -146,6 +162,15 @@ describe('PatientDocumentApi', () => {
   it('uses only same-origin protected routes for content and audited original download', () => {
     expect(api.contentUrl('a/b', 'c/d')).toBe('/api/patients/a%2Fb/documents/c%2Fd/content');
     expect(api.downloadUrl('patient', 'doc')).toBe('/api/patients/patient/documents/doc/download');
+  });
+  it('requests erasure of the selected document only and returns the journal operation', () => {
+    let state: string | undefined;
+    api.deleteDocument('a/b', 'd/e').subscribe((operation) => (state = operation.state));
+    const req = http.expectOne('/api/patients/a%2Fb/documents/d%2Fe');
+    expect(req.request.method).toBe('DELETE');
+    expect(req.request.body).toBeNull();
+    req.flush({ state: 'PENDING', id: 'operation' }, { status: 202, statusText: 'Accepted' });
+    expect(state).toBe('PENDING');
   });
   it('patches only metadata and retries the accepted deletion operation', () => {
     api.patch('patient', 'doc', { active: false }).subscribe();

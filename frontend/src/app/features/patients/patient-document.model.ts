@@ -47,6 +47,8 @@ export interface PatientDocumentPage {
 export interface DocumentQuery {
   readonly scope: DocumentScope;
   readonly consultationId?: string;
+  readonly category?: DocumentCategory;
+  readonly excludedCategory?: DocumentCategory;
   readonly inactive: boolean;
   readonly page: number;
 }

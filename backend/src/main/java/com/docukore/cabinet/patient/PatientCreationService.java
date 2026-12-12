@@ -79,7 +79,7 @@ public class PatientCreationService
         {
             throw new CabinetSelectionRequired();
         }
-        String phone = normalizePhone(request.phone());
+        String phoneKey = normalizePhone(request.phone());
         LocalDate birth = parseBirthDate(request.dateOfBirth(), clock);
         return cabinetAccess.executeWrite(cabinets.getFirst(), () ->
         {
@@ -90,13 +90,13 @@ public class PatientCreationService
                 return writes.execute(status ->
                 {
                     diagnostic.stage = "TRANSACTION_JOIN";
-                    var response = persist(request, actor, phone, birth, diagnostic);
+                    var response = persist(request, actor, phoneKey, birth, diagnostic);
                     diagnostic.stage = "TRANSACTION_COMMIT";
                     return response;
                 });
             } catch (DataAccessException | PersistenceException | TransactionException failure)
             {
-                if (diagnostic.failed(request, phone, failure))
+                if (diagnostic.failed(request, phoneKey, failure))
                 {
                     throw new NumberConflict(failure);
                 }
@@ -105,7 +105,7 @@ public class PatientCreationService
         });
     }
 
-    private PatientCreationResponse persist(CreatePatientRequest request, UUID actor, String phone, LocalDate birth,
+    private PatientCreationResponse persist(CreatePatientRequest request, UUID actor, String phoneKey, LocalDate birth,
         PatientCreationDiagnostics diagnostic)
     {
         EntityManager entityManager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
@@ -147,7 +147,7 @@ public class PatientCreationService
         diagnostic.sql = contactSql;
         int inserted = entityManager.createNativeQuery(contactSql)
             .setParameter("id", UUID.randomUUID()).setParameter("patient", saved.getId())
-            .setParameter("value", request.phone()).setParameter("normalized", phone)
+            .setParameter("value", request.phone()).setParameter("normalized", phoneKey)
             .setParameter("created", saved.getCreatedAt()).executeUpdate();
         if (inserted != 1)
         {
@@ -157,16 +157,17 @@ public class PatientCreationService
         diagnostic.sql = null;
         audit.recordEvent(cabinet, "patient", saved.getId(), "CREATE", null);
         return new PatientCreationResponse(saved.getId(), saved.getPatientNumber(), saved.getLegalGivenName(),
-            saved.getLegalFamilyName(), phone, birth, saved.getInitialNote(), saved.getCreatedAt());
+            saved.getLegalFamilyName(), request.phone(), birth, saved.getInitialNote(), saved.getCreatedAt());
     }
 
     static String normalizePhone(String raw)
     {
-        if (raw == null || !raw.matches("\\+?[0-9 ().-]+"))
+        String stripped = raw == null ? "" : raw.strip();
+        if (!stripped.matches("\\+?[0-9 ().-]+"))
         {
             throw new InvalidInput("phone");
         }
-        String digits = raw.replaceAll("[ ().-]", "");
+        String digits = stripped.replaceAll("[ ().-]", "");
         String normalized;
         if (digits.startsWith("+"))
         {

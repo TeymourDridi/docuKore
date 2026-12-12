@@ -75,14 +75,20 @@ export class PatientDetail {
   protected readonly deletion = signal<{ patientId: PatientId; request: RecordDeletion } | null>(
     null
   );
+  private readonly consultationSection = viewChild<ElementRef<HTMLElement>>('consultationSection');
+  private readonly documentSection = viewChild<ElementRef<HTMLElement>>('documentSection');
   private readonly editButton = viewChild<ElementRef<HTMLButtonElement>>('editButton');
   private readonly recordTitle = viewChild.required<ElementRef<HTMLHeadingElement>>('recordTitle');
   private readonly reloads = new Subject<void>();
   protected readonly deleted = signal(false);
   protected readonly editingPatient = signal<PatientRecord | null>(null);
   protected readonly editSucceeded = signal(false);
-  // Keep patient-level sections mounted during a same-patient refresh, but clear them on navigation or read failure.
-  protected readonly confirmedPatientId = signal<PatientId | null>(null);
+  // Keep the mounted clinical sections and their drafts through a same-patient refresh only.
+  protected readonly confirmedPatient = signal<{
+    readonly id: PatientId;
+    readonly name: string;
+  } | null>(null);
+  protected readonly confirmedPatientId = computed(() => this.confirmedPatient()?.id ?? null);
   private readonly dateFormatter = computed(() => patientDateFormatter(this.i18n.language()));
 
   protected readonly state = toSignal(
@@ -90,7 +96,7 @@ export class PatientDetail {
       map((params) => params.get('patientId')?.toLowerCase() ?? null),
       distinctUntilChanged(),
       tap(() => {
-        this.confirmedPatientId.set(null);
+        this.confirmedPatient.set(null);
         this.deletion.set(null);
         this.deleted.set(false);
         this.editingPatient.set(null);
@@ -129,7 +135,7 @@ export class PatientDetail {
   protected patientDeleted(patientId: PatientId): void {
     if (!this.isDeletionTarget(patientId)) return;
     this.deletion.set(null);
-    this.confirmedPatientId.set(null);
+    this.confirmedPatient.set(null);
     this.editSucceeded.set(false);
     this.deleted.set(true);
     if (this.router.currentNavigation() === null) {
@@ -150,6 +156,13 @@ export class PatientDetail {
       detail.status === 'ready' &&
       detail.patient.id === patientId
     );
+  }
+
+  protected focusSection(target: 'consultations' | 'documents'): void {
+    const section = target === 'consultations' ? this.consultationSection() : this.documentSection();
+    if (!section) return;
+    section.nativeElement.focus({ preventScroll: true });
+    section.nativeElement.scrollIntoView?.({ block: 'start' });
   }
 
   protected retry(): void {
@@ -190,7 +203,13 @@ export class PatientDetail {
           status: error instanceof HttpErrorResponse && error.status === 404 ? 'notFound' : 'error',
         })
       ),
-      tap((detail) => this.confirmedPatientId.set(detail.status === 'ready' ? patientId : null)),
+      tap((detail) =>
+        this.confirmedPatient.set(
+          detail.status === 'ready'
+            ? { id: patientId, name: `${detail.patient.firstName} ${detail.patient.familyName}` }
+            : null
+        )
+      ),
       startWith(loading)
     );
   }

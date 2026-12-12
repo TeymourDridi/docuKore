@@ -124,8 +124,7 @@ class PatientDocumentAttemptCleanup
                     throw busy();
                 }
             } else if (!"DELETING".equals(doc.state()) || !operation.patientId().equals(doc.patientId())
-                || (operation.consultationId() != null && !operation.consultationId().equals(doc.consultationId()))
-                || !state.attempt().cancelled() || !deletions.owns(operation.id(), claim))
+                || !current.cancelled() || !deletions.ownsTarget(operation.id(), claim, doc.id()))
             {
                 throw busy();
             }

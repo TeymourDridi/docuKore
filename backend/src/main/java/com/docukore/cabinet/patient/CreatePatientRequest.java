@@ -15,7 +15,7 @@ import tools.jackson.databind.annotation.JsonDeserialize;
  *
  * @param firstName the required given name, stripped of surrounding whitespace
  * @param familyName the required family name, stripped of surrounding whitespace
- * @param phone the required phone input, stripped of surrounding whitespace
+ * @param phone the required phone exactly as entered, including surrounding whitespace
  * @param dateOfBirth an optional positive-year ISO date, or {@code null} when absent or blank
  * @param initialNote an optional initial note, or {@code null} when absent or blank
  */
@@ -35,7 +35,6 @@ public record CreatePatientRequest(
     {
         firstName = strip(firstName);
         familyName = strip(familyName);
-        phone = strip(phone);
         dateOfBirth = optional(dateOfBirth);
         initialNote = optional(initialNote);
     }

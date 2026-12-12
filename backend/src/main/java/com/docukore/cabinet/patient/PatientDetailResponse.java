@@ -11,7 +11,7 @@ import java.util.UUID;
  * @param patientNumber the cabinet-local patient number
  * @param firstName the persisted legal given name
  * @param familyName the persisted legal family name
- * @param phone the preferred current canonical PHONE/MOBILE contact, or null when absent
+ * @param phone the stored literal of the preferred current PHONE/MOBILE contact, or null when absent
  * @param dateOfBirth the complete birth date, or null when unknown or only partially known
  * @param initialNote the unmodified persisted initial note, or null when absent
  * @param createdAt the persisted patient creation instant

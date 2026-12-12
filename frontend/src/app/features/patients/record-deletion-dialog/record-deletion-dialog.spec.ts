@@ -28,6 +28,30 @@ describe('RecordDeletionDialog document cleanup', () => {
       providers: [{ provide: PatientDocumentApi, useValue: { deletionStatus, retryDeletion } }],
     });
   });
+  it('does not treat an empty admission response as completed for a journal-only deletion', async () => {
+    const i18n = TestBed.inject(LanguageService);
+    const fixture = TestBed.createComponent(RecordDeletionDialog);
+    const request: RecordDeletion = {
+      title: 'documentDeleteTitle',
+      recordLabel: 'example.pdf',
+      trigger: document.createElement('button'),
+      acceptsOperation: (operation) => operation.targetKind === 'DOCUMENT',
+      delete: () => of(null),
+    };
+    fixture.componentRef.setInput('request', request);
+    const deleted = vi.fn();
+    fixture.componentInstance.deleted.subscribe(deleted);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const root = fixture.nativeElement as HTMLElement;
+    root.querySelector<HTMLButtonElement>('button.danger')!.click();
+    fixture.detectChanges();
+    expect(deleted).not.toHaveBeenCalled();
+    expect(root.querySelector('dialog')?.open).toBe(true);
+    expect(root.querySelector('[role=alert]')?.textContent).toContain(i18n.text('deletionWriteError'));
+    expect(deletionStatus).not.toHaveBeenCalled();
+  });
+
   it('shows complete and unfinished document impact, and never reports 202 as successful erasure', async () => {
     TestBed.inject(LanguageService).select('fr');
     const trigger = document.createElement('button');

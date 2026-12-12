@@ -387,6 +387,55 @@ class PatientDocumentHttpIntegrationTest extends SharedSpringBootTest
     }
 
     @Test
+    void filtersDocumentCategoriesBeforeCountingAndPaging() throws Exception
+    {
+        Browser doctor = login(owner);
+        UUID patient = patient(first);
+        UUID visit = consultation(patient);
+        UUID generalScan = uploaded(doctor, patient, null);
+        UUID generalDocument = uploaded(doctor, patient, null);
+        UUID visitScan = uploaded(doctor, patient, visit);
+        UUID visitDocument = uploaded(doctor, patient, visit);
+        UUID inactiveScan = uploaded(doctor, patient, null);
+        json(doctor.patch(docPath(patient, generalScan), Map.of("category", "PRIOR_RECORD")), 200);
+        json(doctor.patch(docPath(patient, visitScan), Map.of("category", "PRIOR_RECORD")), 200);
+        json(doctor.patch(docPath(patient, visitDocument), Map.of("category", "REPORT")), 200);
+        json(doctor.patch(docPath(patient, inactiveScan), Map.of("category", "PRIOR_RECORD", "active", false)), 200);
+
+        Browser readonly = login(reader);
+        String list = base(patient) + "/documents";
+        assertDocumentPage(readonly.get(list), 4, 1, visitDocument, visitScan, generalDocument, generalScan);
+        assertDocumentPage(readonly.get(list + "?category=PRIOR_RECORD&size=1"), 2, 2, visitScan);
+        assertDocumentPage(readonly.get(list + "?category=PRIOR_RECORD&size=1&page=1"), 2, 2, generalScan);
+        assertDocumentPage(readonly.get(list + "?excludedCategory=PRIOR_RECORD&size=1"), 2, 2, visitDocument);
+        assertDocumentPage(readonly.get(list + "?excludedCategory=PRIOR_RECORD&size=1&page=1"), 2, 2, generalDocument);
+        assertDocumentPage(readonly.get(list + "?excludedCategory=PRIOR_RECORD&size=1&page=2"), 2, 2);
+        assertDocumentPage(readonly.get(list + "?scope=general&category=PRIOR_RECORD"), 1, 1, generalScan);
+        assertDocumentPage(readonly.get(list + "?scope=consultation&consultationId=" + visit
+            + "&category=PRIOR_RECORD&excludedCategory=OTHER"), 1, 1, visitScan);
+        assertDocumentPage(readonly.get(list + "?category=PRIOR_RECORD&excludedCategory=PRIOR_RECORD"), 0, 0);
+        assertDocumentPage(readonly.get(list + "?inactive=true&category=PRIOR_RECORD"), 1, 1, inactiveScan);
+        assertDocumentPage(readonly.get(list + "?inactive=true&excludedCategory=PRIOR_RECORD"), 0, 0);
+        assertDocumentPage(readonly.get(base(patient(first)) + "/documents?category=PRIOR_RECORD"), 0, 0);
+        error(login(otherOwner).get(list + "?category=PRIOR_RECORD"), 404, "DOCUMENT_NOT_FOUND");
+        error(readonly.get(list + "?category=UNSUPPORTED"), 400, "INVALID_INPUT");
+        error(readonly.get(list + "?excludedCategory=UNSUPPORTED"), 400, "INVALID_INPUT");
+    }
+
+    private static void assertDocumentPage(HttpResponse<byte[]> response, int total, int pages, UUID... expected)
+    {
+        var page = json(response, 200);
+        assertEquals(total, page.get("totalElements").asInt());
+        assertEquals(pages, page.get("totalPages").asInt());
+        var items = page.get("items");
+        assertEquals(expected.length, items.size());
+        for (int i = 0; i < expected.length; i++)
+        {
+            assertEquals(expected[i].toString(), items.get(i).get("id").asString());
+        }
+    }
+
+    @Test
     void enforcesAuthenticationCsrfMembershipAssociationAndArchivedReadOnly() throws Exception
     {
         UUID patient = patient(first);
@@ -447,6 +496,7 @@ class PatientDocumentHttpIntegrationTest extends SharedSpringBootTest
             JsonNode accepted = json(browser.delete(base(patient), preview.get("confirmationToken").asString()), 202);
             String location = accepted.get("statusUrl").asString();
             assertEquals(accepted.get("id"), json(browser.delete(base(patient), null), 202).get("id"));
+            error(browser.delete(docPath(patient, document), null), 409, "DOCUMENT_DELETION_PENDING");
             recover();
             JsonNode failed = json(browser.get(location), 200);
             assertEquals("FAILED", failed.get("state").asString());
@@ -830,6 +880,82 @@ class PatientDocumentHttpIntegrationTest extends SharedSpringBootTest
     }
 
     @Test
+    void singleDocumentErasurePreservesItsConsultationPatientAndSiblingOriginals() throws Exception
+    {
+        Browser doctor = login(owner);
+        UUID patient = patient(first);
+        UUID visit = consultation(patient);
+        UUID request = UUID.randomUUID();
+        byte[] bytes = png(0);
+        UUID document = UUID.fromString(json(doctor.upload(patient, visit, request, bytes, true), 201)
+            .get("id").asString());
+        UUID sibling = uploaded(doctor, patient, visit);
+        UUID general = uploaded(doctor, patient, null);
+        UUID appointment = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + table(first, "appointments")
+            + " (id,patient_id,starts_at,ends_at,duration_minutes,status,created_at,updated_at,created_by,updated_by)"
+            + " VALUES (?,?,now(),now()+interval '30 minutes',30,'CANCELLED',now(),now(),?,?)",
+            appointment, patient, owner, owner);
+        String path = docPath(patient, document);
+        var candidate = primary(document);
+        error(login(writer).delete(path, null), 403, "ACCESS_DENIED");
+        error(login(reader).delete(path, null), 403, "ACCESS_DENIED");
+        UUID foreign = patient(second);
+        error(login(otherOwner).delete(docPath(foreign, document), null), 404, "DOCUMENT_NOT_FOUND");
+        error(doctor.delete(docPath(patient(first), document), null), 404, "DOCUMENT_NOT_FOUND");
+        assertEquals(403, doctor.send(doctor.request(path).DELETE()).statusCode());
+
+        JsonNode accepted = json(doctor.delete(path, null), 202);
+        String location = accepted.get("statusUrl").asString();
+        assertEquals("DOCUMENT", accepted.get("targetKind").asString());
+        assertEquals("PENDING", accepted.get("state").asString());
+        assertEquals(1, accepted.get("remainingDocuments").asInt());
+        UUID operation = UUID.fromString(accepted.get("id").asString());
+        assertFalse(deletionDue(operation, candidate.ownerId()), "Legacy workers must never claim a file intent");
+        assertEquals(accepted.get("id"), json(doctor.delete(path, null), 202).get("id"));
+        error(doctor.delete(base(patient), null), 409, "DOCUMENT_DELETION_PENDING");
+        error(doctor.delete(base(patient) + "/consultations/" + visit, null), 409, "DOCUMENT_DELETION_PENDING");
+        error(doctor.get(path + "/download"), 409, "DOCUMENT_DELETION_PENDING");
+        error(doctor.reserve(patient, visit, request, bytes.length, true), 409, "DOCUMENT_DELETION_PENDING");
+        json(doctor.patch(base(patient), Map.of("firstName", "Fictional updated name")), 200);
+        assertEquals(0, deleteAudits(document));
+        assertTrue(Files.exists(storage.original(candidate)));
+        UUID later = uploaded(doctor, patient, visit);
+        assertArrayEquals(png(0), doctor.get(docPath(patient, sibling) + "/download").body());
+
+        storage.failCleanup = candidate;
+        try
+        {
+            recover();
+            assertEquals("FAILED", json(doctor.get(location), 200).get("state").asString());
+            assertTrue(Files.exists(storage.original(candidate)));
+            assertEquals(0, deleteAudits(document));
+        } finally
+        {
+            storage.failCleanup = null;
+        }
+        json(doctor.post(location + "/retry"), 200);
+        recover();
+        var done = json(doctor.get(location), 200);
+        assertEquals("COMPLETED", done.get("state").asString());
+        assertEquals(0, done.get("remainingDocuments").asInt());
+        assertFalse(Files.exists(storage.original(candidate)));
+        assertFalse(Files.exists(storage.scratch(candidate)));
+        error(doctor.get(path + "/download"), 404, "DOCUMENT_NOT_FOUND");
+        assertEquals(0, count(document, "patient_document_upload_attempts", "document_id"));
+        assertEquals(1, count(patient, "patients", "id"));
+        assertEquals(1, count(visit, "consultations", "id"));
+        assertEquals(1, count(appointment, "appointments", "id"));
+        assertEquals(1, deleteAudits(document));
+        assertAudit(document, "DELETE", owner, "OWNER");
+        for (var kept : List.of(sibling, general, later))
+        {
+            assertArrayEquals(png(0), doctor.get(docPath(patient, kept) + "/download").body());
+            assertEquals(0, deleteAudits(kept));
+        }
+    }
+
+    @Test
     void consultationErasureLeavesGeneralAndOtherConsultationOriginalsAndParentIntact() throws Exception
     {
         Browser browser = login(owner);
@@ -847,6 +973,7 @@ class PatientDocumentHttpIntegrationTest extends SharedSpringBootTest
         assertEquals(1, json(browser.get(base(patient) + "/documents?scope=consultation&consultationId=" + firstVisit),
             200).get("totalElements").asInt());
         JsonNode accepted = json(browser.delete(base(patient) + "/consultations/" + firstVisit, null), 202);
+        error(browser.delete(docPath(patient, removed), null), 409, "DOCUMENT_DELETION_PENDING");
         byte[] laterBytes = png(0xff1199);
         error(browser.reserve(patient, firstVisit, UUID.randomUUID(), laterBytes.length, true),
             409, "DOCUMENT_DELETION_PENDING");

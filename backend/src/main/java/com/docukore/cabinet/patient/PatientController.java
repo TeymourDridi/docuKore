@@ -47,6 +47,14 @@ public class PatientController
         this.deletion = deletion;
     }
 
+    @DeleteMapping("/{patientId}/documents/{documentId}")
+    ResponseEntity<PatientDocumentDeletionStatus> deleteDocument(@PathVariable UUID patientId,
+        @PathVariable UUID documentId)
+    {
+        return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
+            .body(deletion.deleteDocument(patientId, documentId));
+    }
+
     @GetMapping("/{patientId}/deletion-impact")
     ResponseEntity<PatientDeletionImpact> deletionImpact(@PathVariable UUID patientId)
     {

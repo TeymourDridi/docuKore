@@ -19,16 +19,6 @@ h2 {
   overflow-wrap: anywhere;
   margin-block-start: 0;
 }
-dl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0.4rem 1rem;
-  font-size: 0.9rem;
-}
-dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
 button,
 a {
   font: inherit;
@@ -60,9 +50,4 @@ img {
 :focus-visible {
   outline: 3px solid #2563eb;
   outline-offset: 3px;
-}
-@media (max-width: 40rem) {
-  dl {
-    grid-template-columns: 1fr;
-  }
 }

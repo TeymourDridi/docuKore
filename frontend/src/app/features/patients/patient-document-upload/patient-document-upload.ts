@@ -2,6 +2,7 @@ import {
   Component,
   DestroyRef,
   OnChanges,
+  SimpleChanges,
   computed,
   inject,
   input,
@@ -13,7 +14,11 @@ import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { Subscription } from 'rxjs';
 import { LanguageService } from '../../../i18n/language.service';
 import { PatientDocumentApi } from '../patient-document-api';
-import { DocumentCategory, documentCategories, documentTypeFromName } from '../patient-document.model';
+import {
+  DocumentCategory,
+  documentCategories,
+  documentTypeFromName,
+} from '../patient-document.model';
 
 export interface DocumentUploadItem {
   readonly file: File;
@@ -38,6 +43,7 @@ export class PatientDocumentUpload implements OnChanges {
   readonly patientId = input.required<string>();
   readonly consultationId = input<string | null>(null);
   readonly canWrite = input(true);
+  readonly initialCategory = input<DocumentCategory>('OTHER');
   readonly changed = output<void>();
   protected readonly i18n = inject(LanguageService);
   private readonly api = inject(PatientDocumentApi);
@@ -55,8 +61,9 @@ export class PatientDocumentUpload implements OnChanges {
   constructor() {
     this.destroyRef.onDestroy(() => this.transfer?.unsubscribe());
   }
-  ngOnChanges(): void {
+  ngOnChanges(changes: SimpleChanges<PatientDocumentUpload>): void {
     this.transfer?.unsubscribe();
+    if (changes.initialCategory) this.category.setValue(this.initialCategory());
   }
 
   protected select(event: Event): void {
@@ -67,7 +74,7 @@ export class PatientDocumentUpload implements OnChanges {
       ...Array.from(chooser.files ?? []).map((file) => ({
         file,
         requestId: crypto.randomUUID(),
-        category: this.category.value,
+        category: this.initialCategory() === 'PRIOR_RECORD' ? 'PRIOR_RECORD' as const : this.category.value,
         status: acceptableDocument(file) ? ('pending' as const) : ('invalid' as const),
       })),
     ]);

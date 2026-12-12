@@ -77,10 +77,4 @@ export class PatientDocumentViewer {
     this.scale.set(1);
     this.enlarged.set(false);
   }
-  protected date(value: string): string {
-    return new Intl.DateTimeFormat(this.i18n.language(), {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    }).format(new Date(value));
-  }
 }

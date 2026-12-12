@@ -14,6 +14,20 @@ describe('PatientDocumentUpload', () => {
     expect(acceptableDocument(large)).toBe(true);
     expect(acceptableDocument(new File(['bytes'], 'image.jpeg', { type: '' }))).toBe(true);
   });
+  it('sends scans from the dedicated paper uploader to PRIOR_RECORD without a category picker', () => {
+    const upload = vi.fn<PatientDocumentApi['upload']>().mockReturnValue(of({} as PatientDocument));
+    TestBed.configureTestingModule({ providers: [{ provide: PatientDocumentApi, useValue: { upload } }] });
+    const fixture = TestBed.createComponent(PatientDocumentUpload);
+    fixture.componentRef.setInput('patientId', 'patient');
+    fixture.componentRef.setInput('initialCategory', 'PRIOR_RECORD');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('select')).toBeNull();
+    const input = fixture.nativeElement.querySelector('input[type=file]') as HTMLInputElement;
+    const file = new File(['scan'], 'paper.png', { type: 'image/png' });
+    Object.defineProperty(input, 'files', { value: [file] });
+    input.dispatchEvent(new Event('change'));
+    expect(upload).toHaveBeenCalledWith('patient', file, expect.any(String), 'PRIOR_RECORD', null);
+  });
   it('uploads sequentially and retries the identical request after an uncertain cancellation', async () => {
     const first = new Subject<PatientDocument>();
     const upload = vi
@@ -36,6 +50,7 @@ describe('PatientDocumentUpload', () => {
     fixture.detectChanges();
     expect(upload).toHaveBeenCalledTimes(1);
     const originalArgs = upload.mock.calls[0];
+    expect(originalArgs[3]).toBe('OTHER');
     expect(originalArgs[4]).toBe('saved-visit');
     const cancel = fixture.nativeElement.querySelector('li button') as HTMLButtonElement;
     cancel.click();

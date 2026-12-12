@@ -12,7 +12,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { NonNullableFormBuilder, ReactiveFormsModule, ValidatorFn } from '@angular/forms';
+import { NonNullableFormBuilder, ReactiveFormsModule, ValidatorFn, Validators } from '@angular/forms';
 import { LanguageService } from '../../../i18n/language.service';
 import { TranslationKey } from '../../../i18n/translations';
 import { PatientApi } from '../patient-api';
@@ -84,7 +84,7 @@ export class PatientEdit implements OnInit {
   protected readonly form = inject(NonNullableFormBuilder).group({
     firstName: ['', textValidator(255, true)],
     familyName: ['', textValidator(255, true)],
-    phone: ['', textValidator(255)],
+    phone: ['', Validators.maxLength(255)],
     dateOfBirth: ['', this.validateBirthDate],
     initialNote: ['', textValidator(10_000)],
   });
@@ -138,12 +138,12 @@ export class PatientEdit implements OnInit {
     const { firstName, familyName, phone } = this.form.controls;
     const name = values.firstName.trim();
     const family = values.familyName.trim();
-    const number = values.phone.trim();
+    const number = values.phone.trim() ? values.phone : null;
     const note = values.initialNote.trim() ? values.initialNote : null;
     const request: UpdatePatientRequest = {
       ...(firstName.dirty && name !== original.firstName.trim() ? { firstName: name } : {}),
       ...(familyName.dirty && family !== original.familyName.trim() ? { familyName: family } : {}),
-      ...(phone.dirty && number !== original.phone.trim() ? { phone: number || null } : {}),
+      ...(phone.dirty && number !== patient.phone ? { phone: number } : {}),
       // A blank date from the API may represent a stored partial date, so leave it alone.
       ...(values.dateOfBirth !== original.dateOfBirth
         ? { dateOfBirth: values.dateOfBirth || null }

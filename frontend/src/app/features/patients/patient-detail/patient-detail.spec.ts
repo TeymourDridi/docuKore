@@ -3,12 +3,16 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { provideLocationMocks } from '@angular/common/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { NavigationEnd, provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { Subject, filter, finalize, firstValueFrom, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
-import { CabinetDeletionAccess } from '../../deletion-permissions/cabinet-deletion-access';
+import { AuthService } from '../../../auth/auth.service';
 import { LanguageService } from '../../../i18n/language.service';
+import { WorkspaceTeamAccess } from '../../../layout/workspace-shell/workspace-team-access';
+import { CabinetDeletionAccess } from '../../deletion-permissions/cabinet-deletion-access';
+import { PrescriptionApi } from '../../prescriptions/prescription-api';
 import { supplyNativeDialogMethods } from '../record-deletion-dialog/native-dialog.testing';
 import { ConsultationApi } from '../consultation-api';
 import {
@@ -16,6 +20,7 @@ import {
   ConsultationPage,
   emptyConsultationClinicalFields,
 } from '../consultation.model';
+import { DossierScrollEnd } from '../dossier-scroll-end';
 import { PatientApi } from '../patient-api';
 import { PatientDocumentApi } from '../patient-document-api';
 import { PatientMedicalInformationApi } from '../patient-medical-information-api';
@@ -93,6 +98,8 @@ describe('Patient detail', () => {
   const deletePatient = vi.fn<PatientApi['deletePatient']>();
   const listMedicalAlerts = vi.fn<PatientMedicalInformationApi['listMedicalAlerts']>();
   const canDeleteRecords = signal(false);
+  const canManageTeam = signal(false);
+  const getConsultationContext = vi.fn<PrescriptionApi['getConsultationContext']>();
   const listConsultations = vi.fn<ConsultationApi['listConsultations']>();
   const createConsultation = vi.fn<ConsultationApi['createConsultation']>();
   const listAllergies = vi.fn<PatientMedicalInformationApi['listAllergies']>();
@@ -106,6 +113,8 @@ describe('Patient detail', () => {
     deletePatient.mockReset().mockReturnValue(of(undefined));
     listMedicalAlerts.mockReset().mockReturnValue(of([]));
     canDeleteRecords.set(false);
+    canManageTeam.set(false);
+    getConsultationContext.mockReset().mockReturnValue(of({ savedDesign: null, doctorFullName: 'Fictional doctor' }));
     listConsultations.mockReset().mockReturnValue(of(emptyHistory));
     createConsultation.mockReset();
     listAllergies.mockReset().mockReturnValue(of([]));
@@ -279,22 +288,127 @@ describe('Patient detail', () => {
     pending.next(impact);
     harness.detectChanges();
     expect(view(harness).querySelector('dialog')).toBeNull();
-    expect(view(harness).textContent).toContain(otherPatient.patientNumber);
+    expect(view(harness).textContent).toContain(`${otherPatient.firstName} ${otherPatient.familyName}`);
     expect(deletePatient).not.toHaveBeenCalled();
   });
 
-  it('places patient allergies and chronic conditions before consultation history', async () => {
+  it('keeps the medical sections, consultations, original scans and general documents in reading order', async () => {
     const harness = await RouterTestingHarness.create(patientUrl);
-    const headings = Array.from(view(harness).querySelectorAll('h2'), (heading) =>
+    const page = view(harness);
+    const headings = Array.from(page.querySelectorAll('h2'), (heading) =>
       heading.textContent?.trim()
     );
-
     expect(headings).toEqual([
       'Allergies',
       'Chronic conditions',
-      'Documents',
       'Consultation history',
+      'Original paper record',
+      'Documents',
     ]);
+    expect(page.querySelector('[role="tablist"], [role="tabpanel"], aside')).toBeNull();
+    expect(page.querySelector('.active-summary')).toBeNull();
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+    const header = page.querySelector('header.record-overview')!;
+    const slot = header.querySelector('.anatomy-slot');
+    expect(slot?.textContent).toContain('Anatomical view coming later');
+    expect(slot?.querySelector('button, img, svg, canvas')).toBeNull();
+
+    const topActions = () =>
+      Array.from(header.querySelectorAll('a, button'), (action) => action.textContent?.trim());
+    expect(topActions()).toEqual(['Schedule appointment']);
+    canDeleteRecords.set(true);
+    harness.detectChanges();
+    expect(topActions()).toEqual(['Schedule appointment', 'Delete patient record']);
+  });
+
+  it('jumps within the dossier without routing, reloading or discarding an in-progress consultation', async () => {
+    const harness = await RouterTestingHarness.create(patientUrl);
+    const page = view(harness);
+    const nav = page.querySelector('nav')!;
+    expect(Array.from(nav.querySelectorAll('button'), (action) => action.textContent?.trim())).toEqual([
+      'Consultations',
+      'Documents',
+      'Edit information',
+    ]);
+    click(harness, 'New consultation');
+    const note = consultationField(harness, 'note');
+    note.value = 'Fictional unfinished consultation';
+    note.dispatchEvent(new Event('input', { bubbles: true }));
+    for (const [action, id] of [
+      ['Documents', 'patient-documents'],
+      ['Consultations', 'patient-consultations'],
+    ]) {
+      const target = page.querySelector<HTMLElement>(`#${id}`)!;
+      target.scrollIntoView = vi.fn();
+      click(harness, action);
+      expect(document.activeElement).toBe(target);
+      expect(target.scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+    }
+    expect(consultationField(harness, 'note')).toBe(note);
+    expect(note.value).toBe('Fictional unfinished consultation');
+    expect(TestBed.inject(Router).url).toBe(patientUrl);
+    expect(listConsultations).toHaveBeenCalledExactlyOnceWith(patient.id, 0);
+    expect(getPatient).toHaveBeenCalledExactlyOnceWith(patient.id);
+  });
+
+  it('summarizes only active clinical records for a reader, without a second fetch or stored alerts', async () => {
+    const base = {
+      patientId: patient.id,
+      createdAt: patient.createdAt,
+      updatedAt: patient.createdAt,
+    };
+    const allergy = {
+      ...base,
+      id: 'a',
+      isActive: true,
+      allergenType: 'FOOD' as const,
+      allergenName: 'Example food',
+      reactionSeverity: 'LIFE_THREATENING' as const,
+      reactionDescription: 'Example reaction',
+      onsetDate: null,
+      notes: null,
+      verifiedAt: null,
+      verifiedBy: null,
+    };
+    const condition = {
+      ...base,
+      id: 'c',
+      isActive: true,
+      conditionName: 'Example condition',
+      note: null,
+    };
+    listAllergies.mockReturnValue(
+      of([allergy, { ...allergy, id: 'b', isActive: false, allergenName: 'Inactive food' }])
+    );
+    listConditions.mockReturnValue(
+      of([
+        condition,
+        { ...condition, id: 'd', isActive: false, conditionName: 'Inactive condition' },
+      ])
+    );
+    const harness = await RouterTestingHarness.create(patientUrl);
+    const page = view(harness);
+    const summaries = page.querySelectorAll('.active-summary');
+    expect(summaries).toHaveLength(2);
+    for (const label of ['Example food', 'Food', 'Life-threatening', 'Example reaction']) {
+      expect(summaries[0].textContent).toContain(label);
+    }
+    expect(summaries[0].textContent).not.toContain('Inactive food');
+    expect(summaries[1].textContent).toContain(condition.conditionName);
+    expect(summaries[1].textContent).not.toContain('Inactive condition');
+    expect(summaries[1].querySelector('[data-severity]')).toBeNull();
+    const language = TestBed.inject(LanguageService);
+    language.select('fr');
+    harness.detectChanges();
+    expect(summaries[0].textContent).toContain('Risque vital');
+    language.select('ar');
+    harness.detectChanges();
+    expect(summaries[0].textContent).toContain('تهدد الحياة');
+    expect(summaries[0].textContent).toContain(allergy.allergenName);
+    expect(listAllergies).toHaveBeenCalledExactlyOnceWith(patient.id);
+    expect(listConditions).toHaveBeenCalledExactlyOnceWith(patient.id);
+    expect(listMedicalAlerts).not.toHaveBeenCalled();
+    expect(page.querySelector('button.danger-outline')).toBeNull();
   });
 
   it('cancels medical reads and waits for the next patient to be confirmed on navigation', async () => {
@@ -406,25 +520,25 @@ describe('Patient detail', () => {
     return harness;
   }
 
-  it('loads the patient from the route ID and displays the API values and unmodified date attributes', async () => {
+  it('shows the patient name, raw phone, date of birth and plain-text note, without record metadata', async () => {
+    const phone = ' 22  34 56 78 ';
+    getPatient.mockReturnValue(of({ ...patient, phone }));
     const harness = await RouterTestingHarness.create(patientUrl);
     const page = view(harness);
 
     expect(getPatient).toHaveBeenCalledExactlyOnceWith(patient.id);
     expect(listPatients).not.toHaveBeenCalled();
     expect(page.querySelector('h1')?.textContent?.trim()).toBe('Patient record');
-    const values = Array.from(page.querySelectorAll('dd'), (field) => field.textContent?.trim());
-    expect(values).toEqual(
-      expect.arrayContaining([
-        `${patient.firstName} ${patient.familyName}`,
-        patient.patientNumber,
-        patient.phone,
-        'February 29, 1988',
-        'June 16, 2024',
-        patient.initialNote,
-      ])
-    );
-    expect(values).toHaveLength(6);
+    const identity = page.querySelector('.patient-identity')!;
+    expect(Array.from(identity.querySelectorAll('dd'), (field) => field.textContent?.trim())).toEqual([
+      `${patient.firstName} ${patient.familyName}`,
+      phone.trim(),
+      'February 29, 1988',
+      patient.initialNote,
+    ]);
+    expect(identity.querySelector('.patient-phone')?.textContent).toBe(phone);
+    expect(page.querySelector('header.record-overview')?.textContent).not.toContain(patient.patientNumber);
+    expect(identity.textContent).not.toContain('Date created');
     expect(page.querySelector('h1')?.getAttribute('tabindex')).toBe('-1');
     expect(page.querySelector('.patient-name bdi')?.textContent?.trim()).toBe(
       `${patient.firstName} ${patient.familyName}`
@@ -433,7 +547,6 @@ describe('Patient detail', () => {
     expect(page.querySelector('dd b')).toBeNull();
     expect(Array.from(page.querySelectorAll('time'), (time) => time.dateTime)).toEqual([
       patient.dateOfBirth,
-      patient.createdAt,
     ]);
   });
 
@@ -455,7 +568,7 @@ describe('Patient detail', () => {
     expect(
       page.querySelector('dl')!.compareDocumentPosition(history!) & Node.DOCUMENT_POSITION_FOLLOWING
     ).not.toBe(0);
-    expect(listConsultations).toHaveBeenCalledExactlyOnceWith(patient.id, 0, 20);
+    expect(listConsultations).toHaveBeenCalledExactlyOnceWith(patient.id, 0);
   });
 
   it('allows creating a consultation only after confirming the patient and submits its UUID', async () => {
@@ -471,7 +584,7 @@ describe('Patient detail', () => {
     detail.next(patient);
     detail.complete();
     harness.detectChanges();
-    expect(view(harness).textContent).toContain(patient.patientNumber);
+    expect(view(harness).textContent).toContain(`${patient.firstName} ${patient.familyName}`);
     click(harness, 'New consultation');
     submitConsultation(harness);
 
@@ -507,7 +620,7 @@ describe('Patient detail', () => {
     nextDetail.next(otherPatient);
     nextDetail.complete();
     harness.detectChanges();
-    expect(view(harness).textContent).toContain(otherPatient.patientNumber);
+    expect(view(harness).textContent).toContain(`${otherPatient.firstName} ${otherPatient.familyName}`);
     expect(view(harness).querySelector(consultationFormSelector)).toBeNull();
     click(harness, 'New consultation');
 
@@ -520,8 +633,8 @@ describe('Patient detail', () => {
     expect(view(harness).textContent).not.toContain(consultationNote);
     expect(createConsultation).toHaveBeenCalledTimes(1);
     expect(listConsultations.mock.calls).toEqual([
-      [patient.id, 0, 20],
-      [otherPatient.id, 0, 20],
+      [patient.id, 0],
+      [otherPatient.id, 0],
     ]);
   });
 
@@ -555,10 +668,11 @@ describe('Patient detail', () => {
       );
     const harness = await RouterTestingHarness.create(patientUrl);
     const page = view(harness);
-    const historyNext = Array.from(
-      page.querySelectorAll<HTMLButtonElement>('app-patient-consultation-history button')
-    ).find((button) => button.textContent?.trim() === 'Next page')!;
-    historyNext.click();
+    const scrollEnd = harness.routeDebugElement!
+      .query(By.css('app-patient-consultation-history'))
+      .query(By.directive(DossierScrollEnd));
+    expect(scrollEnd).not.toBeNull();
+    scrollEnd.triggerEventHandler('dossierScrollEnd');
     harness.detectChanges();
     const history = page.querySelector('app-patient-consultation-history')!;
     expect(history.textContent).toContain(consultation.note);
@@ -579,8 +693,8 @@ describe('Patient detail', () => {
     expect(history.closest('[hidden]')).toBeNull();
     expect(history.textContent).toContain(consultation.note);
     expect(listConsultations.mock.calls).toEqual([
-      [patient.id, 0, 20],
-      [patient.id, 1, 20],
+      [patient.id, 0],
+      [patient.id, 1],
     ]);
   });
 
@@ -604,7 +718,7 @@ describe('Patient detail', () => {
     click(harness, 'Save changes');
 
     expect(view(harness).querySelector('app-patient-consultation-history')).toBeNull();
-    expect(listConsultations).toHaveBeenCalledExactlyOnceWith(patient.id, 0, 20);
+    expect(listConsultations).toHaveBeenCalledExactlyOnceWith(patient.id, 0);
   });
 
   it('cancels the old consultation request and waits for the next patient detail before requesting history', async () => {
@@ -622,7 +736,7 @@ describe('Patient detail', () => {
 
     expect(historyCancelled).toHaveBeenCalledTimes(1);
     expect(view(harness).querySelector('app-patient-consultation-history')).toBeNull();
-    expect(listConsultations).toHaveBeenCalledExactlyOnceWith(patient.id, 0, 20);
+    expect(listConsultations).toHaveBeenCalledExactlyOnceWith(patient.id, 0);
 
     nextDetail.next(otherPatient);
     nextDetail.complete();
@@ -632,8 +746,8 @@ describe('Patient detail', () => {
     expect(nextHistory).not.toBeNull();
     expect(nextHistory).not.toBe(priorHistory);
     expect(listConsultations.mock.calls).toEqual([
-      [patient.id, 0, 20],
-      [otherPatient.id, 0, 20],
+      [patient.id, 0],
+      [otherPatient.id, 0],
     ]);
   });
 
@@ -644,13 +758,11 @@ describe('Patient detail', () => {
     const values = Array.from(page.querySelectorAll('dd'), (field) => field.textContent?.trim());
     expect(values).toEqual([
       `${otherPatient.firstName} ${otherPatient.familyName}`,
-      otherPatient.patientNumber,
       'Not provided',
       'Not provided',
-      'June 16, 2024',
       'Not provided',
     ]);
-    expect(page.querySelectorAll('time')).toHaveLength(1);
+    expect(page.querySelector('time')).toBeNull();
   });
 
   it('shows loading without rendering patient fields until the API responds', async () => {
@@ -664,7 +776,7 @@ describe('Patient detail', () => {
     response.next(patient);
     response.complete();
     harness.detectChanges();
-    expect(page.textContent).toContain(patient.patientNumber);
+    expect(page.textContent).toContain(`${patient.firstName} ${patient.familyName}`);
     expect(page.querySelector('[role="status"]')).toBeNull();
     expect(getPatient).toHaveBeenCalledTimes(1);
   });
@@ -676,20 +788,20 @@ describe('Patient detail', () => {
     const harness = await RouterTestingHarness.create(patientUrl);
     firstResponse.next(patient);
     harness.detectChanges();
-    expect(view(harness).textContent).toContain(patient.patientNumber);
+    expect(view(harness).textContent).toContain(`${patient.firstName} ${patient.familyName}`);
 
     await harness.navigateByUrl(otherPatientUrl);
     firstResponse.next(patient);
     harness.detectChanges();
     expect(view(harness).querySelector('[role="status"]')).not.toBeNull();
-    expect(view(harness).textContent).not.toContain(patient.patientNumber);
+    expect(view(harness).textContent).not.toContain(`${patient.firstName} ${patient.familyName}`);
 
     otherResponse.next(otherPatient);
     otherResponse.complete();
     firstResponse.complete();
     harness.detectChanges();
-    expect(view(harness).textContent).toContain(otherPatient.patientNumber);
-    expect(view(harness).textContent).not.toContain(patient.patientNumber);
+    expect(view(harness).textContent).toContain(`${otherPatient.firstName} ${otherPatient.familyName}`);
+    expect(view(harness).textContent).not.toContain(`${patient.firstName} ${patient.familyName}`);
     expect(getPatient.mock.calls).toEqual([[patient.id], [otherPatient.id]]);
   });
 
@@ -729,7 +841,7 @@ describe('Patient detail', () => {
     harness.detectChanges();
     expect(getPatient.mock.calls).toEqual([[patient.id], [patient.id]]);
     expect(page.querySelector('[role="alert"]')).toBeNull();
-    expect(page.textContent).toContain(patient.patientNumber);
+    expect(page.textContent).toContain(`${patient.firstName} ${patient.familyName}`);
   });
 
   it('opens the selected patient by name and supports browser back and forward', async () => {
@@ -744,7 +856,7 @@ describe('Patient detail', () => {
     expect(links[1].textContent?.trim()).toBe(otherPatient.firstName);
     await expectRoute(harness, () => links[1].click(), otherPatientUrl, 'app-patient-detail');
     expect(getPatient).toHaveBeenCalledExactlyOnceWith(otherPatient.id);
-    expect(view(harness).textContent).toContain(otherPatient.patientNumber);
+    expect(view(harness).textContent).toContain(`${otherPatient.firstName} ${otherPatient.familyName}`);
     expect(view(harness).querySelector(`a[href="${directoryUrl}"]`)).not.toBeNull();
 
     const location = TestBed.inject(Location);
@@ -759,12 +871,14 @@ describe('Patient detail', () => {
     const harness = await RouterTestingHarness.create(patientUrl);
     const page = view(harness);
     expect(page.querySelector('h1')?.textContent?.trim()).toBe('Dossier patient');
+    expect(page.querySelector('.anatomy-slot')?.textContent).toContain('Vue anatomique à venir');
     expect(page.querySelector('time')?.textContent?.trim()).toBe('29 février 1988');
 
     language.select('ar');
     harness.detectChanges();
     expect(document.documentElement.dir).toBe('rtl');
     expect(page.querySelector('h1')?.textContent?.trim()).toBe('ملف المريض');
+    expect(page.querySelector('.anatomy-slot')?.textContent).toContain('العرض التشريحي');
     expect(page.querySelector('time')?.textContent?.trim()).toBe(
       new Intl.DateTimeFormat('ar', {
         dateStyle: 'long',
@@ -818,7 +932,7 @@ describe('Patient detail', () => {
     const harness = await openEdit();
     enter(harness, 'firstName', 'A'.repeat(256));
     enter(harness, 'familyName', 'B'.repeat(256));
-    enter(harness, 'phone', '1'.repeat(256));
+    enter(harness, 'phone', ` ${'1'.repeat(254)} `);
     enter(harness, 'dateOfBirth', '9999-12-31');
     enter(harness, 'initialNote', 'N'.repeat(10_001));
     click(harness, 'Save changes');
@@ -840,10 +954,24 @@ describe('Patient detail', () => {
     click(harness, 'Save changes');
     expect(updatePatient).toHaveBeenCalledExactlyOnceWith(patient.id, {
       firstName: 'Revised',
-      phone: '+44 (20) 7946-0010',
+      phone: ' +44 (20) 7946-0010 ',
       dateOfBirth: '2000-02-29',
       initialNote: '  First line\n\nSecond line  ',
     });
+  });
+
+  it('preserves the stored phone literal and sends a change to its outside spacing alone', async () => {
+    const phone = '  +44 (20) 7946-0000  ';
+    getPatient.mockReturnValue(of({ ...patient, phone }));
+    const harness = await openEdit();
+    expect(field(harness, 'phone').value).toBe(phone);
+    enter(harness, 'phone', phone);
+    click(harness, 'Save changes');
+    expect(updatePatient).not.toHaveBeenCalled();
+
+    enter(harness, 'phone', phone.trim());
+    click(harness, 'Save changes');
+    expect(updatePatient).toHaveBeenCalledExactlyOnceWith(patient.id, { phone: phone.trim() });
   });
 
   it('clears previously populated optional fields with explicit nulls', async () => {

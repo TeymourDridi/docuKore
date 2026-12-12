@@ -11,7 +11,7 @@ import java.util.UUID;
  * @param patientNumber the generated cabinet-local patient number
  * @param firstName the patient's stripped given name
  * @param familyName the patient's stripped family name
- * @param phone the normalized phone number
+ * @param phone the phone exactly as entered, not its internal lookup key
  * @param dateOfBirth the optional complete birth date, or {@code null}
  * @param initialNote the optional initial note, or {@code null}
  * @param createdAt the creation timestamp

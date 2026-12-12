@@ -635,13 +635,13 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void freshSchemasHaveTwentyEightTablesAndIndependentTwentyTwoVersionHistories()
+    void freshSchemasHaveTwentyEightTablesAndIndependentTwentyThreeVersionHistories()
     {
         String first = tenant("latest");
         String second = tenant("latest");
         assertEquals(List.of(
             "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19",
-            "20", "21", "22"),
+            "20", "21", "22", "23"),
             history(first));
         assertEquals(history(first), history(second));
         assertEquals(28, jdbc.queryForObject(
