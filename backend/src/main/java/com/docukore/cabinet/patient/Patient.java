@@ -4,7 +4,11 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import jakarta.persistence.PostLoad;
+import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
+import org.springframework.data.domain.Persistable;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -17,12 +21,16 @@ import java.util.UUID;
  */
 @Entity
 @Table(name = "patients")
-public class Patient
+public class Patient implements Persistable<UUID>
 {
     /** Patient identifier. */
     @Id
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
+
+    /** Spring Data newness for a patient whose ID is assigned before persistence. */
+    @Transient
+    private boolean newPatient = true;
 
     /** Cabinet identifier. */
     @Column(name = "cabinet_id", nullable = false, updatable = false)
@@ -117,9 +125,23 @@ public class Patient
         this.updatedAt = now;
     }
 
+    @Override
     public UUID getId()
     {
         return id;
+    }
+
+    @Override
+    public boolean isNew()
+    {
+        return newPatient;
+    }
+
+    @PostPersist
+    @PostLoad
+    private void markNotNew()
+    {
+        newPatient = false;
     }
 
     public UUID getCabinetId()

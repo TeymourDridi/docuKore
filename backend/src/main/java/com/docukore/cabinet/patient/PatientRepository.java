@@ -1,7 +1,6 @@
 package com.docukore.cabinet.patient;
 
 import org.springframework.data.repository.Repository;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -22,7 +21,6 @@ public interface PatientRepository extends Repository<Patient, UUID>, PatientLis
      * @param <S>     patient subtype
      * @return saved patient
      */
-    @Transactional(transactionManager = "transactionManager")
     <S extends Patient> S save(S patient);
 
     /**
@@ -31,6 +29,5 @@ public interface PatientRepository extends Repository<Patient, UUID>, PatientLis
      * @param id patient ID
      * @return patient if found
      */
-    @Transactional(transactionManager = "transactionManager", readOnly = true)
     Optional<Patient> findById(UUID id);
 }

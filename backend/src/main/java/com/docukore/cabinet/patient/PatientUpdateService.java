@@ -122,7 +122,7 @@ public class PatientUpdateService
             return before;
         }
         patient.setUpdatedBy(actor, clock);
-        patients.save(patient);
+        // Flush the managed patient before recording the audit and reading the native detail projection.
         entityManager.flush();
         audit.recordEvent(cabinet, "patient", patientId, "UPDATE", null);
         return patients.findDetail(patientId).orElseThrow(PatientDetailService.NotFound::new);
