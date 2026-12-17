@@ -1,12 +1,11 @@
 package com.docukore.cabinet.patient;
 
 import com.docukore.audit.AuditService;
-import com.docukore.cabinet.access.CabinetMembershipRepository;
+import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
 import com.docukore.tenant.TenantContext;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -35,8 +34,8 @@ public class PatientMedicalInformationService
     /** Editable condition properties. */
     private static final Set<String> CONDITION_UPDATE = Set.of("conditionName", "note", "isActive");
 
-    /** Platform memberships used for cabinet discovery. */
-    private final CabinetMembershipRepository memberships;
+    /** Centralized server-side cabinet selection and authorization. */
+    private final CabinetAuthorizationService authorization;
     /** Existing entitlement checks and trusted tenant resolution. */
     private final AuthorizedCabinetAccessWithPermissions cabinetAccess;
     /** Trusted authenticated actor. */
@@ -54,12 +53,12 @@ public class PatientMedicalInformationService
     /** Consistent read snapshot for the patient check and list. */
     private final TransactionTemplate reads;
 
-    public PatientMedicalInformationService(CabinetMembershipRepository memberships,
+    public PatientMedicalInformationService(CabinetAuthorizationService authorization,
             AuthorizedCabinetAccessWithPermissions cabinetAccess, CurrentAccount currentAccount,
             PatientMedicalInformationRepository records, PatientRecordLock patientLock, AuditService audit, Clock clock,
             @Qualifier("transactionManager") PlatformTransactionManager transactionManager)
     {
-        this.memberships = memberships;
+        this.authorization = authorization;
         this.cabinetAccess = cabinetAccess;
         this.currentAccount = currentAccount;
         this.records = records;
@@ -93,7 +92,7 @@ public class PatientMedicalInformationService
                 request.name("allergenName"), request.requiredEnum("reactionSeverity", ReactionSeverity.class),
                 request.text("reactionDescription"), request.onsetDate(), true, request.text("notes"));
             var allergy = new PatientAllergy(patientId, details, currentAccount.requireId(), now());
-            records.insert(allergy);
+            records.insertAllergy(allergy);
             var saved = allergy.toResponse();
             recordEvent("patient_allergy", saved.id(), "CREATE");
             return saved;
@@ -148,7 +147,7 @@ public class PatientMedicalInformationService
             patientLock.beforeClinicalWrite(patientId);
             var condition = new PatientCondition(patientId, request.name("conditionName"), request.shortNote(),
                 currentAccount.requireId(), now());
-            records.insert(condition);
+            records.insertCondition(condition);
             var saved = condition.toResponse();
             recordEvent("patient_condition", saved.id(), "CREATE");
             return saved;
@@ -210,16 +209,7 @@ public class PatientMedicalInformationService
 
     private UUID soleCabinet()
     {
-        var cabinets = memberships.findAvailableCabinets(currentAccount.requireId());
-        if (cabinets.isEmpty())
-        {
-            throw new AccessDeniedException("Cabinet access is denied");
-        }
-        if (cabinets.size() != 1)
-        {
-            throw new PatientCreationService.CabinetSelectionRequired();
-        }
-        return cabinets.getFirst();
+        return authorization.requireSoleAvailableCabinet(currentAccount.requireId());
     }
 
     private Instant now()

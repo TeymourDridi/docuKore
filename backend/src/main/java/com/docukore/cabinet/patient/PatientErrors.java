@@ -1,6 +1,5 @@
 package com.docukore.cabinet.patient;
 
-import com.docukore.cabinet.access.AccessDeniedException;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.tenant.TenantDeletionReadiness;
 import jakarta.persistence.PersistenceException;
@@ -8,6 +7,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -76,14 +76,13 @@ public class PatientErrors
         return error(HttpStatus.BAD_REQUEST, "INVALID_INPUT", "Check the entered information.");
     }
 
-    @ExceptionHandler({AccessDeniedException.class, org.springframework.security.access.AccessDeniedException.class})
+    @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<ApiError> accessDenied()
     {
         return error(HttpStatus.FORBIDDEN, "ACCESS_DENIED", "Request denied.");
     }
 
-    @ExceptionHandler({PatientCreationService.CabinetSelectionRequired.class,
-                       CabinetAuthorizationService.CabinetSelectionRequired.class})
+    @ExceptionHandler(CabinetAuthorizationService.CabinetSelectionRequired.class)
     ResponseEntity<ApiError> cabinetSelectionRequired()
     {
         return error(HttpStatus.CONFLICT, "CABINET_SELECTION_REQUIRED", "Select a cabinet before accessing patients.");

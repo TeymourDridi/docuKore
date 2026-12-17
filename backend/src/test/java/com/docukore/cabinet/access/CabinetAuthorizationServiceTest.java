@@ -2,17 +2,20 @@ package com.docukore.cabinet.access;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.access.AccessDeniedException;
 
 import com.docukore.cabinet.membership.CabinetMembership;
 import com.docukore.cabinet.membership.MembershipPermission;
@@ -204,5 +207,34 @@ class CabinetAuthorizationServiceTest
         when(membershipRepo.findActiveMembership(cabinetId, userAccountId)).thenReturn(Optional.empty());
 
         assertFalse(service.isOwner(cabinetId, userAccountId));
+    }
+
+    @Test
+    @DisplayName("sole available cabinet is returned")
+    void soleAvailableCabinetIsReturned()
+    {
+        when(membershipRepo.findAvailableCabinets(userAccountId)).thenReturn(List.of(cabinetId));
+
+        assertEquals(cabinetId, service.requireSoleAvailableCabinet(userAccountId));
+    }
+
+    @Test
+    @DisplayName("no available cabinet is denied")
+    void noAvailableCabinetIsDenied()
+    {
+        when(membershipRepo.findAvailableCabinets(userAccountId)).thenReturn(List.of());
+
+        assertThrows(AccessDeniedException.class, () -> service.requireSoleAvailableCabinet(userAccountId));
+    }
+
+    @Test
+    @DisplayName("multiple available cabinets require explicit selection")
+    void multipleAvailableCabinetsRequireSelection()
+    {
+        when(membershipRepo.findAvailableCabinets(userAccountId))
+            .thenReturn(List.of(cabinetId, UUID.randomUUID()));
+
+        assertThrows(CabinetAuthorizationService.CabinetSelectionRequired.class,
+            () -> service.requireSoleAvailableCabinet(userAccountId));
     }
 }

@@ -1,13 +1,13 @@
 package com.docukore.cabinet.appointment;
 
 import com.docukore.audit.AuditService;
-import com.docukore.cabinet.access.AccessDeniedException;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.cabinet.access.Permission;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
 import com.docukore.tenant.TenantContext;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;

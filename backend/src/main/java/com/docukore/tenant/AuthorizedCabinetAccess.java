@@ -95,7 +95,7 @@ public final class AuthorizedCabinetAccess
             try
             {
                 return operation.get();
-            } catch (AccessDeniedException | com.docukore.cabinet.access.AccessDeniedException failure)
+            } catch (AccessDeniedException failure)
             {
                 // A downstream authorization failure may carry document/provider detail. Never render that exception.
                 INTERNAL.warn("event=CABINET_OPERATION_DENIED stage=DOWNSTREAM actorId={} cabinetId={} schema={}",

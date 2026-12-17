@@ -4,7 +4,6 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import com.docukore.cabinet.access.AccessDeniedException;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.cabinet.access.CabinetMembershipRepository;
 import com.docukore.cabinet.access.Permission;
@@ -24,6 +23,7 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.sql.DataSource;
@@ -209,22 +209,20 @@ class CabinetAccessDiagnosticsTest
     void inactiveMembershipDoesNotResolveOrReportTheUntrustedCandidate()
     {
         when(accounts.requireId()).thenReturn(ACTOR);
-        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+        assertThrows(AccessDeniedException.class,
             () -> access.execute(OTHER, () -> fail("Denied membership")));
         event("CABINET_ACCESS_DENIED", "stage=MEMBERSHIP", "actorId=" + ACTOR);
         absent("CABINET_OPERATION_DENIED");
         verifyNoInteractions(source, grants);
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void downstreamDenialIsNotAMembershipFailureAndCannotForwardAProviderCause(boolean spring) throws SQLException
+    @Test
+    void downstreamDenialIsNotAMembershipFailureAndCannotForwardAProviderCause() throws SQLException
     {
         rows(SCHEMA, true);
         when(accounts.requireId()).thenReturn(ACTOR);
         when(members.hasActiveMembership(CABINET, ACTOR)).thenReturn(true);
-        RuntimeException denial = spring ? new org.springframework.security.access.AccessDeniedException(EXCLUDED)
-            : new AccessDeniedException(EXCLUDED);
+        RuntimeException denial = new AccessDeniedException(EXCLUDED);
         denial.initCause(new IllegalStateException(EXCLUDED));
         var actual = assertThrows(RuntimeException.class, () -> access.execute(CABINET, () ->
         {

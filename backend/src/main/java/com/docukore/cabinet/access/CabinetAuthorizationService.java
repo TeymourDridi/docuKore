@@ -3,6 +3,7 @@ package com.docukore.cabinet.access;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
 import com.docukore.cabinet.membership.CabinetMembership;

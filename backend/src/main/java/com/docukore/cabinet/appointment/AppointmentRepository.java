@@ -1,6 +1,6 @@
 package com.docukore.cabinet.appointment;
 
-import com.docukore.cabinet.access.AccessDeniedException;
+import org.springframework.security.access.AccessDeniedException;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.TenantContext;

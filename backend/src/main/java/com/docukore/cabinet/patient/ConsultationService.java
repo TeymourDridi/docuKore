@@ -1,14 +1,13 @@
 package com.docukore.cabinet.patient;
 
 import com.docukore.audit.AuditService;
-import com.docukore.cabinet.access.CabinetMembershipRepository;
+import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.cabinet.prescription.PrescriptionDesignContext;
 import com.docukore.cabinet.prescription.PrescriptionDesignService;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
 import com.docukore.tenant.TenantContext;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -31,8 +30,8 @@ public class ConsultationService
     private static final Pattern OFFSET_DATE_TIME = Pattern.compile(
         "(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?(Z|[+-][0-9]{2}:[0-9]{2})");
 
-    /** Platform memberships used for bounded cabinet discovery. */
-    private final CabinetMembershipRepository memberships;
+    /** Centralized server-side cabinet selection and authorization. */
+    private final CabinetAuthorizationService authorization;
     /** Existing permission and trusted tenant gateway. */
     private final AuthorizedCabinetAccessWithPermissions cabinetAccess;
     /** Authenticated account, never supplied by the request. */
@@ -52,14 +51,14 @@ public class ConsultationService
     /** A read-only snapshot keeps the existence, page and count queries consistent. */
     private final TransactionTemplate reads;
 
-    public ConsultationService(CabinetMembershipRepository memberships,
+    public ConsultationService(CabinetAuthorizationService authorization,
                                AuthorizedCabinetAccessWithPermissions cabinetAccess,
                                CurrentAccount currentAccount, ConsultationRepository consultations,
                                PatientRecordLock patientLock, AuditService audit,
                                PrescriptionDesignService prescriptions, Clock clock,
                                @Qualifier("transactionManager") PlatformTransactionManager transactionManager)
     {
-        this.memberships = memberships;
+        this.authorization = authorization;
         this.cabinetAccess = cabinetAccess;
         this.currentAccount = currentAccount;
         this.consultations = consultations;
@@ -152,16 +151,7 @@ public class ConsultationService
 
     private UUID soleCabinet()
     {
-        var cabinets = memberships.findAvailableCabinets(currentAccount.requireId());
-        if (cabinets.isEmpty())
-        {
-            throw new AccessDeniedException("Cabinet access is denied");
-        }
-        if (cabinets.size() != 1)
-        {
-            throw new PatientCreationService.CabinetSelectionRequired();
-        }
-        return cabinets.getFirst();
+        return authorization.requireSoleAvailableCabinet(currentAccount.requireId());
     }
 
     private static Instant parseConsultationDate(String raw, Instant now)

@@ -1,12 +1,12 @@
 package com.docukore.cabinet.appointment;
 
-import com.docukore.cabinet.access.AccessDeniedException;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import jakarta.persistence.PersistenceException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -47,7 +47,7 @@ public class AppointmentErrors
      *
      * @return fixed access-denied response
      */
-    @ExceptionHandler({AccessDeniedException.class, org.springframework.security.access.AccessDeniedException.class})
+    @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<ApiError> accessDenied()
     {
         return error(HttpStatus.FORBIDDEN, "ACCESS_DENIED", "Request denied.");

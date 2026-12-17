@@ -1,7 +1,7 @@
 package com.docukore.cabinet.patient;
 
 import com.docukore.audit.AuditService;
-import com.docukore.cabinet.access.CabinetMembershipRepository;
+import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.support.AuditFailureLogCapture;
 import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
@@ -21,7 +21,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.sql.SQLException;
 import java.time.Clock;
-import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -52,10 +51,10 @@ class PatientCreationDiagnosticsTest
         UUID cabinet = UUID.randomUUID();
         UUID actor = UUID.randomUUID();
         var account = mock(CurrentAccount.class);
-        var memberships = mock(CabinetMembershipRepository.class);
+        var authorization = mock(CabinetAuthorizationService.class);
         var gateway = mock(AuthorizedCabinetAccessWithPermissions.class);
         when(account.requireId()).thenReturn(actor);
-        when(memberships.findAvailableCabinets(actor)).thenReturn(List.of(cabinet));
+        when(authorization.requireSoleAvailableCabinet(actor)).thenReturn(cabinet);
         when(gateway.executeWrite(eq(cabinet), any(Supplier.class)))
             .thenAnswer(call -> ((Supplier<?>) call.getArgument(1)).get());
         var transactions = mock(PlatformTransactionManager.class);
@@ -70,7 +69,7 @@ class PatientCreationDiagnosticsTest
         var patients = mock(PatientRepository.class);
         when(patients.save(any(Patient.class))).thenAnswer(call -> call.getArgument(0));
         var audit = mock(AuditService.class);
-        var service = new PatientCreationService(memberships, gateway, account, patients, audit, factory,
+        var service = new PatientCreationService(authorization, gateway, account, patients, audit, factory,
             transactions, Clock.systemUTC());
         String state = numberConflict ? "23505" : "23514";
         var driver = new SQLException("Fictional rejected patient tuple", state, 17);

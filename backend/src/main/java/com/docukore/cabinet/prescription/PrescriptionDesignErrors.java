@@ -27,7 +27,7 @@ public class PrescriptionDesignErrors
         return error(HttpStatus.UNAUTHORIZED, "AUTHENTICATION_FAILED", "Authentication failed.");
     }
 
-    @ExceptionHandler({AccessDeniedException.class, com.docukore.cabinet.access.AccessDeniedException.class})
+    @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<ApiError> accessDenied()
     {
         return error(HttpStatus.FORBIDDEN, "ACCESS_DENIED", "Request denied.");

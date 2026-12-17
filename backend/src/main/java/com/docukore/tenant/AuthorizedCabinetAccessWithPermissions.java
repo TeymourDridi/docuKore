@@ -5,9 +5,9 @@ import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.springframework.dao.DataAccessException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 
-import com.docukore.cabinet.access.AccessDeniedException;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.cabinet.access.Permission;
 import com.docukore.identity.CurrentAccount;
@@ -26,7 +26,7 @@ import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
  * 3. Query the user's active permissions for that membership
  * 4. Check if the required permission level is satisfied
  * 5. If authorized, open tenant context and execute operation
- * 6. If not authorized, throw AccessDeniedException (not Spring's)
+ * 6. If not authorized, throw AccessDeniedException
  *
  * Tenant isolation is mandatory: permission enforcement respects tenant boundaries.
  */
@@ -73,7 +73,7 @@ public class AuthorizedCabinetAccessWithPermissions
      * @param operation the operation to execute
      * @param <T> the result type
      * @return the operation's result
-     * @throws com.docukore.cabinet.access.AccessDeniedException if permission check fails
+     * @throws AccessDeniedException if permission check fails
      * @throws IllegalStateException if tenant context is already present
      */
     public <T> T execute(UUID cabinetId, Permission requiredPermission, Supplier<T> operation)

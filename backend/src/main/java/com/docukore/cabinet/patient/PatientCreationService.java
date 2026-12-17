@@ -1,7 +1,7 @@
 package com.docukore.cabinet.patient;
 
 import com.docukore.audit.AuditService;
-import com.docukore.cabinet.access.CabinetMembershipRepository;
+import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
 import com.docukore.tenant.TenantContext;
@@ -11,7 +11,6 @@ import jakarta.persistence.PersistenceException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataAccessException;
 import org.springframework.orm.jpa.EntityManagerFactoryUtils;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionException;
@@ -27,8 +26,8 @@ import java.util.UUID;
 @Service
 public class PatientCreationService
 {
-    /** Platform memberships used for server-side cabinet discovery. */
-    private final CabinetMembershipRepository memberships;
+    /** Centralized server-side cabinet selection and authorization. */
+    private final CabinetAuthorizationService authorization;
     /** Existing operation permission and trusted tenant gateway. */
     private final AuthorizedCabinetAccessWithPermissions cabinetAccess;
     /** Authenticated creator, never supplied by the request. */
@@ -44,14 +43,14 @@ public class PatientCreationService
     /** Existing application clock for date policy and timestamps. */
     private final Clock clock;
 
-    public PatientCreationService(CabinetMembershipRepository memberships,
+    public PatientCreationService(CabinetAuthorizationService authorization,
                                   AuthorizedCabinetAccessWithPermissions cabinetAccess,
                                   CurrentAccount currentAccount, PatientRepository patients, AuditService audit,
                                   EntityManagerFactory entityManagers,
                                   @Qualifier("transactionManager") PlatformTransactionManager transactionManager,
                                   Clock clock)
     {
-        this.memberships = memberships;
+        this.authorization = authorization;
         this.cabinetAccess = cabinetAccess;
         this.currentAccount = currentAccount;
         this.patients = patients;
@@ -70,18 +69,10 @@ public class PatientCreationService
     public PatientCreationResponse create(CreatePatientRequest request)
     {
         UUID actor = currentAccount.requireId();
-        var cabinets = memberships.findAvailableCabinets(actor);
-        if (cabinets.isEmpty())
-        {
-            throw new AccessDeniedException("Cabinet access is denied");
-        }
-        if (cabinets.size() != 1)
-        {
-            throw new CabinetSelectionRequired();
-        }
+        UUID cabinet = authorization.requireSoleAvailableCabinet(actor);
         String phoneKey = normalizePhone(request.phone());
         LocalDate birth = parseBirthDate(request.dateOfBirth(), clock);
-        return cabinetAccess.executeWrite(cabinets.getFirst(), () ->
+        return cabinetAccess.executeWrite(cabinet, () ->
         {
             var diagnostic = new PatientCreationDiagnostics(TenantContext.requireCabinetId(),
                 TenantContext.getSchemaName(), actor);
@@ -225,11 +216,6 @@ public class PatientCreationService
         {
             return field;
         }
-    }
-
-    /** Multiple available memberships cannot silently select a cabinet. */
-    static final class CabinetSelectionRequired extends RuntimeException
-    {
     }
 
     /** The existing tenant phone uniqueness rule rejected the contact. */

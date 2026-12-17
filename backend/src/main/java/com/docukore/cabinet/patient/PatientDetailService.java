@@ -1,10 +1,9 @@
 package com.docukore.cabinet.patient;
 
-import com.docukore.cabinet.access.CabinetMembershipRepository;
+import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -16,8 +15,8 @@ import java.util.UUID;
 @Service
 public class PatientDetailService
 {
-    /** Existing bounded server-side cabinet discovery. */
-    private final CabinetMembershipRepository memberships;
+    /** Centralized server-side cabinet selection and authorization. */
+    private final CabinetAuthorizationService authorization;
     /** Existing READ permission and trusted tenant gateway. */
     private final AuthorizedCabinetAccessWithPermissions cabinetAccess;
     /** Authenticated account, never accepted as request input. */
@@ -27,12 +26,12 @@ public class PatientDetailService
     /** Read-only snapshot opened only after cabinet authorization. */
     private final TransactionTemplate reads;
 
-    public PatientDetailService(CabinetMembershipRepository memberships,
+    public PatientDetailService(CabinetAuthorizationService authorization,
                                 AuthorizedCabinetAccessWithPermissions cabinetAccess,
                                 CurrentAccount currentAccount, PatientRepository patients,
                                 @Qualifier("transactionManager") PlatformTransactionManager transactionManager)
     {
-        this.memberships = memberships;
+        this.authorization = authorization;
         this.cabinetAccess = cabinetAccess;
         this.currentAccount = currentAccount;
         this.patients = patients;
@@ -49,17 +48,8 @@ public class PatientDetailService
      */
     public PatientDetailResponse get(UUID patientId)
     {
-        var cabinets = memberships.findAvailableCabinets(currentAccount.requireId());
-        if (cabinets.isEmpty())
-        {
-            throw new AccessDeniedException("Cabinet access is denied");
-        }
-        if (cabinets.size() != 1)
-        {
-            throw new PatientCreationService.CabinetSelectionRequired();
-        }
-        return cabinetAccess.executeRead(cabinets.getFirst(), () -> reads.execute(status ->
-            patients.findDetail(patientId).orElseThrow(NotFound::new)));
+        return cabinetAccess.executeRead(authorization.requireSoleAvailableCabinet(currentAccount.requireId()),
+            () -> reads.execute(status -> patients.findDetail(patientId).orElseThrow(NotFound::new)));
     }
 
     /** Indistinguishable missing/foreign patient failure without retaining the supplied identifier. */

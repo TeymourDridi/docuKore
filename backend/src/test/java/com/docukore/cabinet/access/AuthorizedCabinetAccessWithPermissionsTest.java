@@ -15,6 +15,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.access.AccessDeniedException;
 
 import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.AuthorizedCabinetAccess;
@@ -93,7 +94,7 @@ class AuthorizedCabinetAccessWithPermissionsTest
         when(authorizationService.resolvePermission(firstCabinetId, userAccountId))
             .thenReturn(Permission.NONE);
 
-        assertThrows(com.docukore.cabinet.access.AccessDeniedException.class,
+        assertThrows(AccessDeniedException.class,
                 () -> service.executeRead(firstCabinetId, () -> "success"));
 
         verify(baseAccess, never()).execute(any(), any());
@@ -128,7 +129,7 @@ class AuthorizedCabinetAccessWithPermissionsTest
             .thenReturn(false);
         when(authorizationService.resolvePermission(firstCabinetId, userAccountId)).thenReturn(Permission.READ);
 
-        assertThrows(com.docukore.cabinet.access.AccessDeniedException.class,
+        assertThrows(AccessDeniedException.class,
                 () -> service.executeWrite(firstCabinetId, () -> "created"));
 
         verify(baseAccess, never()).execute(any(), any());
@@ -146,7 +147,7 @@ class AuthorizedCabinetAccessWithPermissionsTest
         when(authorizationService.resolvePermission(secondCabinetId, userAccountId)).thenReturn(Permission.NONE);
 
         // User has READ in firstCabinetId, but not in secondCabinetId
-        assertThrows(com.docukore.cabinet.access.AccessDeniedException.class,
+        assertThrows(AccessDeniedException.class,
                 () -> service.executeRead(secondCabinetId, () -> "data"));
 
         // Should not access secondCabinetId
@@ -181,8 +182,8 @@ class AuthorizedCabinetAccessWithPermissionsTest
             .thenReturn(false);
         when(authorizationService.resolvePermission(firstCabinetId, userAccountId)).thenReturn(Permission.READ);
 
-        com.docukore.cabinet.access.AccessDeniedException ex = assertThrows(
-                com.docukore.cabinet.access.AccessDeniedException.class,
+        AccessDeniedException ex = assertThrows(
+                AccessDeniedException.class,
                 () -> service.executeWrite(firstCabinetId, () -> null));
 
         assertTrue(ex.getMessage().contains("READ"), "Error should mention actual permission");

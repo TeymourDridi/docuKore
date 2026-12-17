@@ -18,9 +18,11 @@ public class PatientMedicalInformationRepository
 {
     /** Scope resource lookups to the patient and the trusted cabinet. */
     private static final String PATIENT_SCOPE = """
-        WHERE r.patientId = :patient AND EXISTS (
-            SELECT p.id FROM Patient p WHERE p.id = r.patientId AND p.cabinetId = :cabinet
-        )
+        WHERE r.patientId = :patient
+            AND EXISTS (
+                SELECT p.id FROM Patient p
+                WHERE p.id = r.patientId AND p.cabinetId = :cabinet
+            )
         """;
     /** Active first (including legacy null as inactive), then newest, then stable UUID ties. */
     private static final String RECORD_ORDER = """
@@ -56,19 +58,30 @@ public class PatientMedicalInformationRepository
     void requirePatient(UUID patientId)
     {
         var matches = entityManager().createQuery("""
-            SELECT p.id FROM Patient p WHERE p.id = :patient AND p.cabinetId = :cabinet
-            """, UUID.class).setParameter("patient", patientId)
-            .setParameter("cabinet", TenantContext.requireCabinetId()).getResultList();
+            SELECT p.id FROM Patient p
+            WHERE p.id = :patient AND p.cabinetId = :cabinet
+            """, UUID.class)
+            .setParameter("patient", patientId)
+            .setParameter("cabinet", TenantContext.requireCabinetId())
+            .getResultList();
         if (matches.isEmpty())
         {
             throw new PatientDetailService.NotFound();
         }
     }
 
-    void insert(Object record)
+    void insertAllergy(PatientAllergy allergy)
     {
-        entityManager().persist(record);
-        flush();
+        EntityManager entityManager = entityManager();
+        entityManager.persist(allergy);
+        entityManager.flush();
+    }
+
+    void insertCondition(PatientCondition condition)
+    {
+        EntityManager entityManager = entityManager();
+        entityManager.persist(condition);
+        entityManager.flush();
     }
 
     void flush()
@@ -79,7 +92,8 @@ public class PatientMedicalInformationRepository
     List<PatientAllergyResponse> listAllergies(UUID patientId)
     {
         return entityManager().createQuery("SELECT r FROM PatientAllergy r " + PATIENT_SCOPE + RECORD_ORDER,
-            PatientAllergy.class).setParameter("patient", patientId)
+            PatientAllergy.class)
+            .setParameter("patient", patientId)
             .setParameter("cabinet", TenantContext.requireCabinetId())
             .getResultList().stream().map(PatientAllergy::toResponse).toList();
     }
@@ -87,7 +101,8 @@ public class PatientMedicalInformationRepository
     List<PatientConditionResponse> listConditions(UUID patientId)
     {
         return entityManager().createQuery("SELECT r FROM PatientCondition r " + PATIENT_SCOPE + RECORD_ORDER,
-            PatientCondition.class).setParameter("patient", patientId)
+            PatientCondition.class)
+            .setParameter("patient", patientId)
             .setParameter("cabinet", TenantContext.requireCabinetId())
             .getResultList().stream().map(PatientCondition::toResponse).toList();
     }
@@ -95,33 +110,40 @@ public class PatientMedicalInformationRepository
     PatientAllergy allergyForUpdate(UUID patientId, UUID allergyId)
     {
         return entityManager().createQuery("SELECT r FROM PatientAllergy r " + PATIENT_SCOPE + "AND r.id = :id",
-            PatientAllergy.class).setParameter("patient", patientId).setParameter("id", allergyId)
-            .setParameter("cabinet", TenantContext.requireCabinetId()).setLockMode(LockModeType.PESSIMISTIC_WRITE)
+            PatientAllergy.class)
+            .setParameter("patient", patientId)
+            .setParameter("id", allergyId)
+            .setParameter("cabinet", TenantContext.requireCabinetId())
+            .setLockMode(LockModeType.PESSIMISTIC_WRITE)
             .getResultList().stream().findFirst().orElseThrow(AllergyNotFound::new);
     }
 
     PatientCondition conditionForUpdate(UUID patientId, UUID conditionId)
     {
         return entityManager().createQuery("SELECT r FROM PatientCondition r " + PATIENT_SCOPE + "AND r.id = :id",
-            PatientCondition.class).setParameter("patient", patientId).setParameter("id", conditionId)
-            .setParameter("cabinet", TenantContext.requireCabinetId()).setLockMode(LockModeType.PESSIMISTIC_WRITE)
+            PatientCondition.class)
+            .setParameter("patient", patientId)
+            .setParameter("id", conditionId)
+            .setParameter("cabinet", TenantContext.requireCabinetId())
+            .setLockMode(LockModeType.PESSIMISTIC_WRITE)
             .getResultList().stream().findFirst().orElseThrow(ConditionNotFound::new);
     }
 
     List<String> suggestAllergens(AllergenType type, List<String> builtIns, String query)
     {
-        String schema = '"' + TenantContext.getSchemaName() + '"';
+        String schema = quotedSchema();
         return suggestionQuery("""
             SELECT a.allergen_name, 0 FROM %s.patient_allergies a
             JOIN %s.patients p ON p.id = a.patient_id
             WHERE p.cabinet_id = :cabinet AND a.allergen_type = :type
             """.formatted(schema, schema), builtIns, query)
-            .setParameter("type", type.name()).getResultList();
+            .setParameter("type", type.name())
+            .getResultList();
     }
 
     List<String> suggestConditions(List<String> builtIns, String query)
     {
-        String schema = '"' + TenantContext.getSchemaName() + '"';
+        String schema = quotedSchema();
         return suggestionQuery("""
             SELECT c.condition_name, 0 FROM %s.patient_conditions c
             JOIN %s.patients p ON p.id = c.patient_id
@@ -134,7 +156,14 @@ public class PatientMedicalInformationRepository
         return entityManager().unwrap(Session.class)
             .createNativeQuery(SUGGEST_NAMES.formatted(source), String.class)
             .setParameter("cabinet", TenantContext.requireCabinetId())
-            .setParameter("built_ins", String.join("\n", builtIns)).setParameter("query", query).setMaxResults(8);
+            .setParameter("built_ins", String.join("\n", builtIns))
+            .setParameter("query", query)
+            .setMaxResults(8);
+    }
+
+    private static String quotedSchema()
+    {
+        return '"' + TenantContext.getSchemaName() + '"';
     }
 
     private EntityManager entityManager()
