@@ -3,16 +3,15 @@ package com.docukore.cabinet.patient;
 import com.docukore.audit.AuditService;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
-import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
+import com.docukore.cabinet.access.AuthorizedCabinetAccessWithPermissions;
 import com.docukore.tenant.TenantContext;
+import com.docukore.tenant.TenantPersistenceGuard;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.PersistenceException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataAccessException;
-import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -47,7 +46,7 @@ public class PatientCreationService
                                   AuthorizedCabinetAccessWithPermissions cabinetAccess,
                                   CurrentAccount currentAccount, PatientRepository patients, AuditService audit,
                                   EntityManagerFactory entityManagers,
-                                  @Qualifier("transactionManager") PlatformTransactionManager transactionManager,
+                                  @Qualifier("tenantWriteTransactions") TransactionTemplate writes,
                                   Clock clock)
     {
         this.authorization = authorization;
@@ -56,7 +55,7 @@ public class PatientCreationService
         this.patients = patients;
         this.audit = audit;
         this.entityManagers = entityManagers;
-        this.writes = new TransactionTemplate(transactionManager);
+        this.writes = writes;
         this.clock = clock;
     }
 
@@ -99,13 +98,9 @@ public class PatientCreationService
     private PatientCreationResponse persist(CreatePatientRequest request, UUID actor, String phoneKey, LocalDate birth,
         PatientCreationDiagnostics diagnostic)
     {
-        EntityManager entityManager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
-        if (entityManager == null || !entityManager.isJoinedToTransaction())
-        {
-            throw new IllegalStateException("Patient creation requires a tenant transaction");
-        }
+        EntityManager entityManager = TenantPersistenceGuard.requireEntityManager(entityManagers);
         UUID cabinet = TenantContext.requireCabinetId();
-        String schema = '"' + TenantContext.getSchemaName() + '"';
+        String schema = TenantPersistenceGuard.quotedSchema();
         String sequenceSql = "SELECT nextval(CAST(:sequence AS regclass))";
         diagnostic.stage = "PATIENT_NUMBER";
         diagnostic.sql = sequenceSql;
@@ -156,7 +151,7 @@ public class PatientCreationService
         String stripped = raw == null ? "" : raw.strip();
         if (!stripped.matches("\\+?[0-9 ().-]+"))
         {
-            throw new InvalidInput("phone");
+            throw new InvalidPatientInput("phone");
         }
         String digits = stripped.replaceAll("[ ().-]", "");
         String normalized;
@@ -171,11 +166,11 @@ public class PatientCreationService
             normalized = "+216" + digits;
         } else
         {
-            throw new InvalidInput("phone");
+            throw new InvalidPatientInput("phone");
         }
         if (!normalized.matches("\\+[1-9][0-9]{6,14}"))
         {
-            throw new InvalidInput("phone");
+            throw new InvalidPatientInput("phone");
         }
         return normalized;
     }
@@ -191,44 +186,13 @@ public class PatientCreationService
             LocalDate date = LocalDate.parse(raw);
             if (date.getYear() <= 0 || date.isAfter(LocalDate.now(clock)))
             {
-                throw new InvalidInput("dateOfBirth");
+                throw new InvalidPatientInput("dateOfBirth");
             }
             return date;
         } catch (DateTimeParseException failure)
         {
-            throw new InvalidInput("dateOfBirth");
+            throw new InvalidPatientInput("dateOfBirth");
         }
     }
 
-    /** Safe field category for invalid input, without its supplied value. */
-    static final class InvalidInput extends RuntimeException
-    {
-        /** Public contract field name, never a request value. */
-        private final String field;
-
-        InvalidInput(String field)
-        {
-            super("Invalid patient input");
-            this.field = field;
-        }
-
-        String field()
-        {
-            return field;
-        }
-    }
-
-    /** The existing tenant phone uniqueness rule rejected the contact. */
-    static final class PhoneConflict extends RuntimeException
-    {
-    }
-
-    /** The existing cabinet-local patient number constraint rejected the number. */
-    static final class NumberConflict extends RuntimeException
-    {
-        NumberConflict(RuntimeException failure)
-        {
-            super("Patient number conflict", failure);
-        }
-    }
 }

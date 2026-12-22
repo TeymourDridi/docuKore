@@ -1,16 +1,15 @@
 package com.docukore.cabinet.access;
 
 import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
+import com.docukore.tenant.TenantPersistenceGuard;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
-import org.hibernate.Session;
 import org.slf4j.Logger;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 
@@ -50,9 +49,9 @@ public class PermissionManagementReadiness
     /** Trusted platform schema; never inferred from the current search path. */
     private final String schema;
 
-    public PermissionManagementReadiness(DataSource dataSource, PlatformProperties platform)
+    public PermissionManagementReadiness(JdbcTemplate jdbc, PlatformProperties platform)
     {
-        this.jdbc = new JdbcTemplate(dataSource);
+        this.jdbc = jdbc;
         this.schema = platform.schema();
     }
 
@@ -91,11 +90,7 @@ public class PermissionManagementReadiness
 
     private boolean isReady(EntityManager entityManager, String view)
     {
-        if (!entityManager.isJoinedToTransaction())
-        {
-            throw new IllegalStateException("Permission readiness requires a joined transaction");
-        }
-        return entityManager.unwrap(Session.class).doReturningWork(connection ->
+        return TenantPersistenceGuard.requireJoinedSession(entityManager).doReturningWork(connection ->
         {
             try
             {

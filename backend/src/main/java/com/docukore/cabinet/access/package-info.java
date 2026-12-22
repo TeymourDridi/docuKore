@@ -1,17 +1,21 @@
 /**
- * Cabinet access control and membership management.
+ * Cabinet access control, team permission management and authorized tenant-context gateways.
  *
- * <p>This package handles authorization and access control for medical cabinet members.
- * It defines the security model for doctor and secretary roles within a cabinet,
- * ensuring that secretary accounts never automatically inherit doctor permissions.
- *
- * <p>Key concepts:
- * <ul>
- *   <li>Cabinet membership and role assignment</li>
- *   <li>Permission validation for clinical operations</li>
- *   <li>Tenant-scoped access control</li>
- * </ul>
- *
- * @since 1.0.0
+ * <p>Enforces role and explicit-grant authorization for doctors and secretaries without leaking
+ * tenant context. Uses {@code cabinet.membership} for platform-schema membership and permission
+ * persistence, {@code tenant} for schema context and deletion readiness, {@code identity} for the
+ * authenticated actor, and {@code audit} to record permission changes.
  */
+@org.springframework.modulith.ApplicationModule(
+    displayName = "Cabinet Access",
+    allowedDependencies = {
+        "audit",
+        "cabinet.membership",
+        "identity",
+        "tenant",
+        "infrastructure::configuration",
+        "infrastructure::diagnostics",
+        "infrastructure::web"
+    }
+)
 package com.docukore.cabinet.access;

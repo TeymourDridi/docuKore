@@ -7,6 +7,7 @@ import com.docukore.support.OwnedTestDatabase;
 import com.docukore.support.SharedSpringBootTest;
 import com.zaxxer.hikari.HikariDataSource;
 import com.docukore.support.TestFixtures;
+import com.docukore.cabinet.access.AuthorizedCabinetAccess;
 import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;

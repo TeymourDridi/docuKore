@@ -63,7 +63,7 @@ public final class TenantContext
         {
             throw new IllegalArgumentException("A valid cabinet UUID is required");
         }
-        if (schemaName == null || !schemaName.matches("[a-z_][a-z0-9_]{0,62}"))
+        if (schemaName == null || !schemaName.matches("[a-z][a-z0-9_]{0,62}"))
         {
             throw new IllegalArgumentException("A valid schema name is required");
         }
@@ -83,7 +83,12 @@ public final class TenantContext
         CURRENT.remove();
     }
 
-    static void requireMatches(UUID cabinetId)
+    /**
+     * Requires the trusted tenant binding to match the supplied cabinet.
+     *
+     * @param cabinetId the cabinet expected by the caller
+     */
+    public static void requireMatches(UUID cabinetId)
     {
         if (!requireCabinetId().equals(cabinetId))
         {
@@ -91,7 +96,8 @@ public final class TenantContext
         }
     }
 
-    static final class Scope implements AutoCloseable
+    /** Owner-thread scope for the established tenant binding; obtained from {@code CabinetTenantAccess.open}. */
+    public static final class Scope implements AutoCloseable
     {
 
         /** Owning thread for validation. */

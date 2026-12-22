@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
 import java.util.UUID;
@@ -44,7 +45,8 @@ class TenantContextTest
         assertThrows(IllegalStateException.class,
             () -> new CabinetTenantIdentifierResolver().resolveCurrentTenantIdentifier());
         DataSource dataSource = mock(DataSource.class);
-        assertThrows(IllegalStateException.class, () -> new CabinetTenantSchemaMapper(dataSource).schemaName(FIRST));
+        assertThrows(IllegalStateException.class,
+            () -> new CabinetTenantSchemaMapper(new JdbcTemplate(dataSource)).schemaName(FIRST));
         verifyNoInteractions(dataSource);
     }
 
@@ -52,7 +54,7 @@ class TenantContextTest
     void mapperAcceptsOnlyMatchingTrustedUuidWithoutResolvingAnotherSchema()
     {
         DataSource dataSource = mock(DataSource.class);
-        var mapper = new CabinetTenantSchemaMapper(dataSource);
+        var mapper = new CabinetTenantSchemaMapper(new JdbcTemplate(dataSource));
         var resolver = new CabinetTenantIdentifierResolver();
         try (var scope = TenantContext.open(FIRST, FIRST_SCHEMA))
         {

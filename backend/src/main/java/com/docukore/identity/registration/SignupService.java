@@ -1,6 +1,6 @@
 package com.docukore.identity.registration;
 
-import com.docukore.identity.DeploymentProperties;
+import com.docukore.infrastructure.configuration.DeploymentProperties;
 import com.docukore.platform.provisioning.CabinetProvisioningException;
 import com.docukore.platform.provisioning.CabinetProvisioningService;
 import org.slf4j.Logger;
@@ -9,7 +9,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
@@ -52,7 +51,7 @@ public class SignupService
     public SignupService(SignupRepository registrations, PasswordEncoder passwords,
             DeploymentProperties deployment, SignupProperties properties, VerificationTokens tokens,
             VerificationMailTransport mail, CabinetProvisioningService provisioner,
-            @Qualifier("platformTransactionManager") PlatformTransactionManager transactionManager, Clock clock)
+            @Qualifier("platformWriteTransactions") TransactionTemplate transactions, Clock clock)
     {
         this.registrations = registrations;
         this.passwords = passwords;
@@ -61,7 +60,7 @@ public class SignupService
         this.tokens = tokens;
         this.mail = mail;
         this.provisioner = provisioner;
-        this.transactions = new TransactionTemplate(transactionManager);
+        this.transactions = transactions;
         this.clock = clock;
     }
 

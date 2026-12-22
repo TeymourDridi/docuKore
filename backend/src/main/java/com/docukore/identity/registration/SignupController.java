@@ -1,6 +1,7 @@
 package com.docukore.identity.registration;
 
 import com.docukore.identity.CurrentAccount;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -41,7 +42,7 @@ public class SignupController
     ResponseEntity<AcceptedResponse> resend(@RequestBody ResendRequest request)
     {
         signup.resendVerification(request.email());
-        return ResponseEntity.accepted().header("Cache-Control", "no-store").body(new AcceptedResponse("ACCEPTED"));
+        return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(new AcceptedResponse("ACCEPTED"));
     }
 
     @PostMapping("/registration/retry")
@@ -55,7 +56,7 @@ public class SignupController
         HttpStatus status = response.status() == SignupResponse.Status.ACTIVE
                 ? HttpStatus.OK : HttpStatus.ACCEPTED;
         return ResponseEntity.status(status)
-                .header("Cache-Control", "no-store").body(response);
+                .cacheControl(CacheControl.noStore()).body(response);
     }
 
     public record VerificationRequest(String token)

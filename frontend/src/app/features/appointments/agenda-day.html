@@ -17,7 +17,7 @@
     }}</a>
   }
   @if (selectionLoading()) {
-    <p class="notice" role="status">{{ i18n.text('appointments.patient.loading') }}</p>
+    <p class="notice is-loading" role="status">{{ i18n.text('appointments.patient.loading') }}</p>
   }
   @if (selectionError(); as error) {
     <div class="notice error-banner">
@@ -43,7 +43,7 @@
       />
     }
   } @else if (checkingContext()) {
-    <p class="notice" role="status">{{ i18n.text('appointments.day.loading') }}</p>
+    <p class="notice is-loading" role="status">{{ i18n.text('appointments.day.loading') }}</p>
   }
 
   @if (date(); as selectedDate) {
@@ -86,7 +86,9 @@
         @let current = day();
         @switch (current.kind) {
           @case ('loading') {
-            <p class="notice" role="status">{{ i18n.text('appointments.day.loading') }}</p>
+            <p class="notice is-loading" role="status">
+              {{ i18n.text('appointments.day.loading') }}
+            </p>
           }
           @case ('error') {
             <div class="notice error-banner">
@@ -219,7 +221,9 @@
       @let currentDetail = detail();
       @switch (currentDetail.kind) {
         @case ('loading') {
-          <p class="notice" role="status">{{ i18n.text('appointments.day.detailLoading') }}</p>
+          <p class="notice is-loading" role="status">
+            {{ i18n.text('appointments.day.detailLoading') }}
+          </p>
         }
         @case ('error') {
           <div class="notice error-banner">

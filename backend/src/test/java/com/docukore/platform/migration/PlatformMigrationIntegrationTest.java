@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class PlatformMigrationIntegrationTest extends PostgresMigrationTest
 {
@@ -130,7 +129,7 @@ class PlatformMigrationIntegrationTest extends PostgresMigrationTest
                 + "VALUES (?, ?, 'fictional@example.invalid', 'fictional-token', "
                 + "'DOCTOR', now(), ?, now() + interval '1 day')",
             invitation, cabinet, creator);
-        assertDatabaseError("23001", "invitations_created_by_fkey",
+        assertDatabaseError("23001", "invitations_created_by_fk",
             () -> jdbc.update("DELETE FROM " + platformSchema + ".users WHERE id = ?", creator));
         assertEquals(1, jdbc.queryForObject(
             "SELECT count(*) FROM " + platformSchema
@@ -189,32 +188,9 @@ class PlatformMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void upgradingAnExistingInstallationPermanentlyClosesSetup()
+    void platformHasExactlySixSuccessfulVersionedMigrations()
     {
-        String existing = newSchema("existing");
-        org.flywaydb.core.Flyway.configure()
-            .dataSource(dataSource.getJdbcUrl(), dataSource.getUsername(), dataSource.getPassword())
-            .schemas(existing).locations("classpath:db/migration/platform").target("7").load().migrate();
-        UUID id = UUID.randomUUID();
-        jdbc.update(
-            "INSERT INTO " + existing + ".users (id,username,username_normalized,password_hash,created_at) "
-                + "VALUES (?, 'fictional', 'fictional', 'fixture', now())", id);
-        org.flywaydb.core.Flyway.configure()
-            .dataSource(dataSource.getJdbcUrl(), dataSource.getUsername(), dataSource.getPassword())
-            .schemas(existing).locations("classpath:db/migration/platform").load().migrate();
-        assertNotNull(jdbc.queryForObject(
-            "SELECT completed_at FROM " + existing
-                + ".installation_setup WHERE id=1", Object.class));
-        jdbc.update("DELETE FROM " + existing + ".users WHERE id=?", id);
-        assertNotNull(jdbc.queryForObject(
-            "SELECT completed_at FROM " + existing
-                + ".installation_setup WHERE id=1", Object.class));
-    }
-
-    @Test
-    void platformHasExactlyFifteenSuccessfulVersionedMigrations()
-    {
-        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"),
+        assertEquals(List.of("1", "2", "3", "4", "5", "6"),
             jdbc.queryForList("SELECT version FROM " + platformSchema
                 + ".flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank",
                 String.class));

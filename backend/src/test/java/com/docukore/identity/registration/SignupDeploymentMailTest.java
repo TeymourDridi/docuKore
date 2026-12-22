@@ -4,7 +4,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import com.docukore.identity.DeploymentProperties;
+import com.docukore.infrastructure.configuration.DeploymentProperties;
 import com.docukore.platform.provisioning.CabinetProvisioningException;
 import com.docukore.platform.provisioning.CabinetProvisioningService;
 import com.docukore.platform.provisioning.ProvisioningResult;
@@ -19,6 +19,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.URI;
 import java.time.Clock;
@@ -310,6 +311,6 @@ class SignupDeploymentMailTest
     {
         return new SignupService(repository, passwords, new DeploymentProperties(mode),
                 new SignupProperties(base, null, null), new VerificationTokens(), mail, provisioner,
-                transactionManager, Clock.fixed(now, ZoneOffset.UTC));
+                new TransactionTemplate(transactionManager), Clock.fixed(now, ZoneOffset.UTC));
     }
 }

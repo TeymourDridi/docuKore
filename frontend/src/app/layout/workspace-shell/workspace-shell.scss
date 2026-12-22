@@ -20,6 +20,16 @@
   background: linear-gradient(168deg, #163746, #0f2735 68%);
   border-inline-end: 1px solid #234350;
   color: #edf5f8;
+  box-shadow: 1px 0 0 rgb(15 39 53 / 6%);
+  scrollbar-color: #6d99aa transparent;
+
+  &::-webkit-scrollbar-thumb {
+    background: #6d99aa padding-box;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background: #88b5c4 padding-box;
+  }
 }
 
 .brand {
@@ -60,12 +70,18 @@ nav {
     }
 
     &.active {
-      background: #1f5450;
+      background: linear-gradient(90deg, #1f5450, #1c4a4c);
       border-color: #36736c;
       border-inline-start-color: #85d9c7;
       color: #fff;
       font-weight: 650;
       box-shadow: 0 3px 10px rgb(0 0 0 / 12%);
+    }
+
+    &:focus-visible {
+      outline: 2px solid #85d9c7;
+      outline-offset: 2px;
+      box-shadow: 0 0 0 4px rgb(133 217 199 / 22%);
     }
   }
 
@@ -88,12 +104,12 @@ nav {
       background: #2c5962;
       border-color: #85d9c7;
     }
-  }
 
-  :is(a, button):focus-visible {
-    outline: 2px solid #85d9c7;
-    outline-offset: 2px;
-    box-shadow: 0 0 0 4px rgb(133 217 199 / 22%);
+    &:focus-visible {
+      outline: 2px solid #85d9c7;
+      outline-offset: 2px;
+      box-shadow: 0 0 0 4px rgb(133 217 199 / 22%);
+    }
   }
 }
 
@@ -118,10 +134,16 @@ nav a svg,
   gap: 0.75rem 1.25rem;
   min-block-size: 4.35rem;
   padding: 0.75rem clamp(1rem, 2.5vw, 2rem);
-  background: rgb(255 255 255 / 94%);
+  background: rgb(255 255 255 / 96%);
   backdrop-filter: blur(8px);
   border-block-end: 1px solid var(--dk-border);
-  box-shadow: 0 2px 10px rgb(24 43 58 / 3%);
+  box-shadow: 0 2px 10px rgb(24 43 58 / 4%);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .workspace-header {
+    background: var(--dk-surface);
+  }
 }
 
 .account {
@@ -141,14 +163,14 @@ nav a svg,
 }
 
 .account-label {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.03em;
   color: var(--dk-muted);
 }
 
 .language select {
-  border-color: var(--dk-border);
+  border-color: var(--dk-border-strong);
   font-size: 0.875rem;
   font-weight: 500;
 }
@@ -161,7 +183,7 @@ main {
 
 .logout {
   gap: 0.5rem;
-  border-color: var(--dk-border);
+  border-color: var(--dk-border-strong);
   font-size: 0.875rem;
 
   &:hover:not(:disabled) {
@@ -244,7 +266,7 @@ main {
 
     a {
       flex: 0 0 auto;
-      min-block-size: 2.35rem;
+      min-block-size: 2.75rem;
       padding: 0.42rem 0.75rem;
       font-size: 0.85rem;
       white-space: nowrap;
@@ -281,6 +303,6 @@ main {
 
   .language select,
   .logout {
-    min-block-size: 2.45rem;
+    min-block-size: var(--dk-control-height);
   }
 }

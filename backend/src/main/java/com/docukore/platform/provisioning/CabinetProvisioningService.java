@@ -1,8 +1,8 @@
 package com.docukore.platform.provisioning;
 
-import com.docukore.identity.DeploymentProperties;
+import com.docukore.infrastructure.configuration.DeploymentProperties;
 import com.docukore.platform.DatabaseRoleVerifier;
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import com.docukore.platform.cabinet.CabinetRegistrationRepository;
 import org.flywaydb.core.Flyway;
 import org.slf4j.Logger;
@@ -439,13 +439,14 @@ public class CabinetProvisioningService
     private void validateTenantMigrations(Connection conn, String schemaName) throws SQLException
     {
         try (PreparedStatement history = conn.prepareStatement(
-            "SELECT COUNT(*) FROM \"" + schemaName
-                + "\".flyway_schema_history_tenant WHERE success = true "
-                + "AND type = 'SQL' AND version IN ('1', '2', '3', '4', '5', '6', '7', '8')"))
+            "SELECT COUNT(*), MIN(version::int), MAX(version::int) FROM \"" + schemaName
+                + "\".flyway_schema_history_tenant WHERE success = true AND type = 'SQL' "
+                + "AND version ~ '^[0-9]+$'"))
         {
             try (ResultSet rs = history.executeQuery())
             {
-                if (!rs.next() || rs.getInt(1) != 8)
+                if (!rs.next() || rs.getInt(1) != TenantFlyway.MIGRATION_COUNT
+                    || rs.getInt(2) != 1 || rs.getInt(3) != TenantFlyway.MIGRATION_COUNT)
                 {
                     throw new CabinetProvisioningException("TENANT_MIGRATIONS_INCOMPLETE");
                 }

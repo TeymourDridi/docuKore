@@ -1,10 +1,9 @@
 package com.docukore.tenant;
 
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-import javax.sql.DataSource;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -20,10 +19,10 @@ public final class DocumentRecoveryTenantAccess
     /** Fixed trusted platform lookup, not a client-supplied schema selector. */
     private final String readyQuery;
 
-    public DocumentRecoveryTenantAccess(DataSource dataSource, PlatformProperties properties,
+    public DocumentRecoveryTenantAccess(JdbcTemplate platform, PlatformProperties properties,
                                        CabinetTenantAccess tenants)
     {
-        this.platform = new JdbcTemplate(dataSource);
+        this.platform = platform;
         this.tenants = tenants;
         String schema = '"' + new PlatformProperties(properties.schema()).schema() + '"';
         this.readyQuery = "SELECT id FROM " + schema + ".cabinets WHERE provisioning_status = 'ACTIVE'"

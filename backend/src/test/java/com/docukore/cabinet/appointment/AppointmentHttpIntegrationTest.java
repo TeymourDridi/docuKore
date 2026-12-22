@@ -573,10 +573,10 @@ class AppointmentHttpIntegrationTest extends SharedSpringBootTest
 
     @Test
     @Order(18)
-    void freshV14CabinetFailsClosedAcrossAllAppointmentEndpoints() throws Exception
+    void incompleteCabinetFailsClosedAcrossAllAppointmentEndpoints() throws Exception
     {
         UUID owner = fixture.newOwner();
-        TestFixtures.CabinetFixture cabinet = fixture.newV14Cabinet(owner);
+        TestFixtures.CabinetFixture cabinet = fixture.newIncompleteCabinet(owner);
         UUID patient = fixture.insertPatient(cabinet);
         AppointmentHttpFixture.Browser browser = fixture.login(owner);
         String appointment = "/api/appointments/" + UUID.randomUUID();
@@ -591,7 +591,7 @@ class AppointmentHttpIntegrationTest extends SharedSpringBootTest
         error(browser.patch(appointment + "/status", "{\"version\":1,\"status\":\"CANCELLED\"}"),
             503, "APPOINTMENTS_UNAVAILABLE");
         error(browser.get(appointment + "/history"), 503, "APPOINTMENTS_UNAVAILABLE");
-        assertEquals("14", jdbc.queryForObject("SELECT version FROM "
+        assertEquals("7", jdbc.queryForObject("SELECT version FROM "
             + fixture.tenantTable(cabinet, "flyway_schema_history_tenant")
             + " WHERE success AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1", String.class));
     }

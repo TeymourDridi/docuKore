@@ -4,7 +4,7 @@ import com.docukore.support.OwnedTestDatabase;
 import com.docukore.support.SharedSpringBootTest;
 import com.docukore.support.TestFixtures;
 import com.docukore.support.TestSchemaAllocator;
-import com.docukore.tenant.AuthorizedCabinetAccess;
+import com.docukore.cabinet.access.AuthorizedCabinetAccess;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -141,21 +141,23 @@ class AppointmentRepositoryIntegrationTest extends SharedSpringBootTest
     }
 
     @Test
-    void v15ReadinessPassesAndFreshV14TenantFailsClosed()
+    void finalReadinessPassesAndIncompleteTenantFailsClosed()
     {
+        assertEquals("12", jdbc.queryForObject("SELECT version FROM " + table("flyway_schema_history_tenant")
+            + " WHERE success AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1", String.class));
         inTransaction(owner, () ->
         {
             repository.requireReady();
             return null;
         });
 
-        UUID v14Owner = TestFixtures.createUser(jdbc, PLATFORM.schema());
-        cabinet = TestSchemaAllocator.allocateSchema(jdbc, PLATFORM.schema(), resources, v14Owner, "14")
-            .toCabinetFixture(v14Owner);
-        ensureMembership(v14Owner, "OWNER", "DOCTOR");
-        assertEquals("14", jdbc.queryForObject("SELECT version FROM " + table("flyway_schema_history_tenant")
+        UUID incompleteOwner = TestFixtures.createUser(jdbc, PLATFORM.schema());
+        cabinet = TestSchemaAllocator.allocateSchema(jdbc, PLATFORM.schema(), resources, incompleteOwner, "7")
+            .toCabinetFixture(incompleteOwner);
+        ensureMembership(incompleteOwner, "OWNER", "DOCTOR");
+        assertEquals("7", jdbc.queryForObject("SELECT version FROM " + table("flyway_schema_history_tenant")
             + " WHERE success AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1", String.class));
-        assertThrows(AppointmentRepository.Unavailable.class, () -> inTransaction(v14Owner, () ->
+        assertThrows(AppointmentRepository.Unavailable.class, () -> inTransaction(incompleteOwner, () ->
         {
             repository.requireReady();
             return null;

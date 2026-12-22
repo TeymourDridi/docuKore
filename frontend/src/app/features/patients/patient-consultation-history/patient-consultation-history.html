@@ -131,7 +131,7 @@
       }
     </ol>
   }
-  <div role="status">
+  <div [attr.role]="history.loading ? 'status' : null" aria-live="polite">
     @if (history.loading) {
       <p class="status loading">{{ i18n.text('consultationHistoryLoading') }}</p>
     }
@@ -145,7 +145,12 @@
     </div>
   }
   @if (history.hasMore && !history.loading && !history.error && editingId() === null) {
-    <div class="scroll-end" dossierScrollEnd (dossierScrollEnd)="feed.loadMore()" aria-hidden="true"></div>
+    <div
+      class="scroll-end"
+      dossierScrollEnd
+      (dossierScrollEnd)="feed.loadMore()"
+      aria-hidden="true"
+    ></div>
   }
 </section>
 

@@ -1,8 +1,8 @@
 package com.docukore.audit;
 
-import com.docukore.cabinet.patient.document.DocumentFailureProjection;
-import com.docukore.cabinet.patient.document.PatientDocumentPersistenceFailure;
 import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
+import com.docukore.infrastructure.diagnostics.RedactedPersistenceFailure;
+import com.docukore.infrastructure.diagnostics.SafeFailureProjection;
 import org.hibernate.Session;
 import org.postgresql.util.PSQLException;
 import org.postgresql.util.ServerErrorMessage;
@@ -32,7 +32,7 @@ final class AuditInsertDiagnostics
     {
         boolean document = "document".equals(event.entityType());
         var rejection = new AuditInsertFailure("Audit insert failed at " + stage + ": " + reason,
-            document && driver != null ? new PatientDocumentPersistenceFailure(false, driver) : driver);
+            document && driver != null ? new RedactedPersistenceFailure(false, driver) : driver);
         Throwable original = driver == null ? rejection : driver;
         Boolean rollbackOnly = null;
         try
@@ -58,7 +58,7 @@ final class AuditInsertDiagnostics
                 + "transactionOutcome={} sql={} database={}", requestId, stage, event.cabinetId(), schema,
                 event.userId(), event.userRole(), event.id(), event.entityId(), event.operation(),
                 TransactionSynchronizationManager.isActualTransactionActive(), rollbackOnly,
-                observable ? "PENDING" : "UNKNOWN", sql, DocumentFailureProjection.render(original));
+                observable ? "PENDING" : "UNKNOWN", sql, SafeFailureProjection.render(original));
             return rejection;
         }
         ServerErrorMessage server = serverError(driver);

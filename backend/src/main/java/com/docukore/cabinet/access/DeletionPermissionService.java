@@ -6,17 +6,14 @@ import com.docukore.cabinet.membership.MembershipPermissionRepository;
 import com.docukore.cabinet.membership.MembershipPermissionRepository.DeletionTarget;
 import com.docukore.cabinet.membership.MembershipPermissionRepository.TeamMember;
 import com.docukore.identity.CurrentAccount;
-import com.docukore.tenant.AuthorizedCabinetAccess;
 import com.docukore.tenant.TenantContext;
 import com.docukore.tenant.TenantDeletionReadiness;
+import com.docukore.tenant.TenantPersistenceGuard;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
@@ -49,7 +46,7 @@ public class DeletionPermissionService
     public DeletionPermissionService(CurrentAccount currentAccount, CabinetAuthorizationService authorization,
         AuthorizedCabinetAccess access, TenantDeletionReadiness readiness, PermissionManagementReadiness management,
         MembershipPermissionRepository permissions, AuditService audit, EntityManagerFactory entityManagers,
-        @Qualifier("transactionManager") PlatformTransactionManager transactionManager)
+        @Qualifier("tenantReadCommittedWriteTransactions") TransactionTemplate writes)
     {
         this.currentAccount = currentAccount;
         this.authorization = authorization;
@@ -59,8 +56,7 @@ public class DeletionPermissionService
         this.permissions = permissions;
         this.audit = audit;
         this.entityManagers = entityManagers;
-        this.writes = new TransactionTemplate(transactionManager);
-        this.writes.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.writes = writes;
     }
 
     public DeletionCapabilities capabilities()
@@ -134,11 +130,7 @@ public class DeletionPermissionService
     private void persistGrant(UUID membershipId, boolean granted, boolean deletion)
     {
         UUID cabinet = TenantContext.requireCabinetId();
-        EntityManager manager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
-        if (manager == null || !manager.isJoinedToTransaction())
-        {
-            throw new IllegalStateException("Permission grants require a tenant transaction");
-        }
+        EntityManager manager = TenantPersistenceGuard.requireEntityManager(entityManagers);
         permissions.lockGrants(manager, membershipId);
         UUID actor = currentAccount.requireId();
         if (!authorization.requireSoleAvailableCabinet(actor).equals(cabinet))

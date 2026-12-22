@@ -25,12 +25,13 @@ import org.springframework.security.authentication.AuthenticationCredentialsNotF
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
 import org.springframework.transaction.support.DefaultTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.docukore.audit.AuditEvent;
 import com.docukore.audit.AuditEventBuilder;
 import com.docukore.audit.AuditEventRepository;
 import com.docukore.audit.AuditService;
-import com.docukore.cabinet.access.CabinetMembershipRepository;
+import com.docukore.cabinet.membership.CabinetMembershipRepository;
 import com.docukore.identity.CurrentAccount;
 
 /**
@@ -74,7 +75,11 @@ class AuditServiceTest
         currentAccount = mock(CurrentAccount.class);
         memberships = mock(CabinetMembershipRepository.class);
         when(memberships.findActiveRole(cabinetId, userId)).thenReturn(Optional.of("OWNER"));
-        service = new AuditService(auditRepository, currentAccount, memberships, new UnitTransactionManager());
+        var manager = new UnitTransactionManager();
+        var views = new TransactionTemplate(manager);
+        views.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        service = new AuditService(auditRepository, currentAccount, memberships,
+            new TransactionTemplate(manager), views);
     }
 
     @AfterEach

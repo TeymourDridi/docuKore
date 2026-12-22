@@ -29,10 +29,11 @@
   width: 4.5rem;
   height: 4.5rem;
   margin: 0 auto 1.5rem;
-  border: 1px solid var(--dk-border);
+  border: 1px solid var(--dk-accent-border);
   border-radius: 50%;
   background: var(--dk-accent-soft);
   color: var(--dk-accent);
+  box-shadow: var(--dk-shadow-sm);
 
   svg {
     width: 2.15rem;
@@ -47,19 +48,19 @@
 
 [data-state='active'] .state-emblem {
   background: var(--dk-success-soft);
-  border-color: #cde4d4;
+  border-color: var(--dk-success-border);
   color: var(--dk-success);
 }
 
 [data-state='pending'] .state-emblem {
-  background: #fff8e9;
-  border-color: #eadcba;
-  color: #806011;
+  background: var(--dk-warning-soft);
+  border-color: var(--dk-warning-border);
+  color: var(--dk-warning);
 }
 
 [data-state='invalid'] .state-emblem {
   background: var(--dk-danger-soft);
-  border-color: #efd3d0;
+  border-color: var(--dk-danger-border);
   color: var(--dk-danger);
 }
 
@@ -125,7 +126,7 @@
 .verification-card .card-footer {
   margin-top: 1.75rem;
   padding-top: 1.25rem;
-  border-top: 1px solid var(--dk-border);
+  border-top: 1px solid var(--dk-border-subtle);
   line-height: 1.65;
 }
 

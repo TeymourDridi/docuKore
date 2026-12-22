@@ -20,6 +20,7 @@ import org.springframework.security.access.AccessDeniedException;
 import com.docukore.cabinet.membership.CabinetMembership;
 import com.docukore.cabinet.membership.MembershipPermission;
 import com.docukore.cabinet.membership.MembershipPermissionRepository;
+import com.docukore.cabinet.membership.CabinetMembershipRepository;
 
 /**
  * Unit tests for CabinetAuthorizationService.
@@ -234,7 +235,7 @@ class CabinetAuthorizationServiceTest
         when(membershipRepo.findAvailableCabinets(userAccountId))
             .thenReturn(List.of(cabinetId, UUID.randomUUID()));
 
-        assertThrows(CabinetAuthorizationService.CabinetSelectionRequired.class,
+        assertThrows(CabinetSelectionRequired.class,
             () -> service.requireSoleAvailableCabinet(userAccountId));
     }
 }

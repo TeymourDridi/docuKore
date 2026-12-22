@@ -5,7 +5,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import com.docukore.support.PostgresMigrationTest;
+import com.docukore.infrastructure.configuration.DeploymentProperties;
 import org.flywaydb.core.Flyway;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -32,7 +34,7 @@ class LocalSetupValidationTest extends PostgresMigrationTest
                 .load()
                 .migrate();
 
-            var repository = new AccountRepository(dataSource, schema);
+            var repository = new AccountRepository(new JdbcTemplate(dataSource), new PlatformProperties(schema));
             var service = new LocalSetupService(
                     new DeploymentProperties(DeploymentProperties.Mode.LOCAL),
                     repository,
@@ -55,7 +57,7 @@ class LocalSetupValidationTest extends PostgresMigrationTest
                 .locations("classpath:db/migration/platform")
                 .load()
                 .migrate();
-        var repository = new AccountRepository(dataSource, schema);
+        var repository = new AccountRepository(new JdbcTemplate(dataSource), new PlatformProperties(schema));
         var service = new LocalSetupService(
                     new DeploymentProperties(DeploymentProperties.Mode.LOCAL),
                     repository,

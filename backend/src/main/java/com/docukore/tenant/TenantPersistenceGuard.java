@@ -1,5 +1,8 @@
 package com.docukore.tenant;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.Session;
 import org.hibernate.SessionEventListener;
 import org.hibernate.boot.Metadata;
 import org.hibernate.boot.spi.BootstrapContext;
@@ -28,6 +31,7 @@ import org.hibernate.event.spi.RefreshEventListener;
 import org.hibernate.integrator.spi.Integrator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 
 import java.util.UUID;
 
@@ -54,6 +58,62 @@ public final class TenantPersistenceGuard implements Integrator, LoadEventListen
         events.prependListeners(EventType.REFRESH, this);
         events.prependListeners(EventType.FLUSH, this);
         events.prependListeners(EventType.AUTO_FLUSH, this);
+    }
+
+    /**
+     * Returns the entity manager bound to the current tenant transaction, never creating one.
+     *
+     * @param entityManagers the tenant-aware entity manager factory
+     * @return the joined transactional entity manager
+     */
+    public static EntityManager requireEntityManager(EntityManagerFactory entityManagers)
+    {
+        var entityManager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
+        if (entityManager == null)
+        {
+            throw new IllegalStateException("Tenant persistence requires a transaction-bound entity manager");
+        }
+        if (!entityManager.isJoinedToTransaction())
+        {
+            throw new IllegalStateException("Tenant persistence requires a joined tenant transaction");
+        }
+        return entityManager;
+    }
+
+    /**
+     * Returns the Hibernate session of the current tenant transaction.
+     *
+     * @param entityManagers the tenant-aware entity manager factory
+     * @return the joined transactional session
+     */
+    public static Session requireSession(EntityManagerFactory entityManagers)
+    {
+        return requireEntityManager(entityManagers).unwrap(Session.class);
+    }
+
+    /**
+     * Verifies that a supplied entity manager belongs to the current joined tenant transaction.
+     *
+     * @param entityManager the tenant entity manager supplied by the caller
+     * @return the joined transactional Hibernate session
+     */
+    public static Session requireJoinedSession(EntityManager entityManager)
+    {
+        if (entityManager == null || !entityManager.isJoinedToTransaction())
+        {
+            throw new IllegalStateException("Tenant persistence requires a joined tenant transaction");
+        }
+        return entityManager.unwrap(Session.class);
+    }
+
+    /**
+     * Returns the trusted tenant schema quoted for a SQL identifier.
+     *
+     * @return the double-quoted tenant schema
+     */
+    public static String quotedSchema()
+    {
+        return '"' + TenantContext.getSchemaName() + '"';
     }
 
     private static void check(AbstractSessionEvent event)

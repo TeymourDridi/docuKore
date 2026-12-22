@@ -4,10 +4,9 @@ import org.springframework.security.access.AccessDeniedException;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.TenantContext;
+import com.docukore.tenant.TenantPersistenceGuard;
 import jakarta.persistence.EntityManagerFactory;
-import org.hibernate.Session;
 import org.hibernate.jdbc.ReturningWork;
-import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Connection;
@@ -833,7 +832,7 @@ class AppointmentRepository
 
     private static String schema()
     {
-        return '"' + TenantContext.getSchemaName() + '"';
+        return TenantPersistenceGuard.quotedSchema();
     }
 
     private <T> T inTransaction(ReturningWork<T> work)
@@ -844,12 +843,7 @@ class AppointmentRepository
     private <T> T inTransaction(String stage, String sql, ReturningWork<T> work)
     {
         TenantContext.requireCabinetId();
-        var manager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
-        if (manager == null || !manager.isJoinedToTransaction())
-        {
-            throw new IllegalStateException("Appointment persistence requires a tenant transaction");
-        }
-        return manager.unwrap(Session.class).doReturningWork(connection ->
+        return TenantPersistenceGuard.requireSession(entityManagers).doReturningWork(connection ->
         {
             try
             {

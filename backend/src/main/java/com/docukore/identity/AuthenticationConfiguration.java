@@ -1,6 +1,7 @@
 package com.docukore.identity;
 
-import com.docukore.ApiErrorResponses;
+import com.docukore.infrastructure.configuration.DeploymentProperties;
+import com.docukore.infrastructure.web.ApiErrorResponses;
 import io.micrometer.observation.ObservationRegistry;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;

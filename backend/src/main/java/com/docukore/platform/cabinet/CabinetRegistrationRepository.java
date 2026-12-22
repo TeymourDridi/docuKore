@@ -1,17 +1,18 @@
 package com.docukore.platform.cabinet;
 
+import com.docukore.infrastructure.configuration.PlatformProperties;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
+import org.springframework.stereotype.Repository;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import javax.sql.DataSource;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
-public final class CabinetRegistrationRepository
+@Repository
+public class CabinetRegistrationRepository
 {
 
     /** JdbcTemplate for platform schema access. */
@@ -23,20 +24,20 @@ public final class CabinetRegistrationRepository
     /** Validated, quoted SQL identifier; never supplied by a registration request. */
     private final String platformSchema;
 
-    public CabinetRegistrationRepository(DataSource dataSource,
-                                         PlatformTransactionManager transactionManager,
-                                         String platformSchema)
+    public CabinetRegistrationRepository(JdbcTemplate platformJdbc,
+                                         @Qualifier("platformRequiresNewTransactions")
+                                         TransactionTemplate transactions,
+                                         PlatformProperties platform)
     {
-        if (platformSchema == null || !platformSchema.matches("[a-z][a-z0-9_]{0,62}"))
+        String schema = Objects.requireNonNull(platform, "Platform properties are required").schema();
+        if (schema == null || !schema.matches("[a-z][a-z0-9_]{0,62}"))
         {
             throw new IllegalArgumentException("Invalid platform schema identifier");
         }
-        this.platformSchema = '"' + platformSchema + '"';
-        this.platformJdbc = new JdbcTemplate(Objects.requireNonNull(dataSource, "Data source is required"));
-        this.transactions = new TransactionTemplate(
-            Objects.requireNonNull(transactionManager, "Platform transaction manager is required"));
+        this.platformSchema = '"' + schema + '"';
+        this.platformJdbc = Objects.requireNonNull(platformJdbc, "JDBC template is required");
         // Permanent allocation commits before any caller's recoverable provisioning transaction.
-        this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.transactions = Objects.requireNonNull(transactions, "Platform transaction template is required");
     }
 
     public record Allocation(UUID cabinetId, UUID reservationId, long schemaNumber, String schemaName)

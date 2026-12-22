@@ -1,5 +1,7 @@
 package com.docukore.identity;
 
+import com.docukore.infrastructure.configuration.DeploymentProperties;
+
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;

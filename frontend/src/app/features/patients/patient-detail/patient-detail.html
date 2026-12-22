@@ -103,7 +103,10 @@
   @if (confirmedPatient(); as confirmed) {
     @let patientId = confirmed.id;
     @for (recordId of [patientId]; track recordId) {
-      <div [hidden]="editingPatient() !== null || state().status !== 'ready'">
+      <div
+        class="clinical-summary"
+        [hidden]="editingPatient() !== null || state().status !== 'ready'"
+      >
         <div class="medical-overview">
           <app-patient-medical-information
             [patientId]="recordId"

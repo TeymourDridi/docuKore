@@ -3,14 +3,13 @@ package com.docukore.cabinet.patient;
 import com.docukore.audit.AuditService;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
-import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
+import com.docukore.cabinet.access.AuthorizedCabinetAccessWithPermissions;
 import com.docukore.tenant.TenantContext;
+import com.docukore.tenant.TenantPersistenceGuard;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
@@ -34,6 +33,8 @@ public class PatientUpdateService
     private final AuditService audit;
     /** Factory for the already joined tenant entity manager. */
     private final EntityManagerFactory entityManagers;
+    /** Existing parent-first patient fence shared with supported clinical writers. */
+    private final PatientRecordLock recordLock;
     /** Writable boundary opened only after authorization. */
     private final TransactionTemplate writes;
     /** Existing clock for complete-date policy and update timestamps. */
@@ -42,8 +43,8 @@ public class PatientUpdateService
     public PatientUpdateService(CabinetAuthorizationService authorization,
                                 AuthorizedCabinetAccessWithPermissions cabinetAccess,
                                 CurrentAccount currentAccount, PatientRepository patients, AuditService audit,
-                                EntityManagerFactory entityManagers,
-                                @Qualifier("transactionManager") PlatformTransactionManager transactionManager,
+                                EntityManagerFactory entityManagers, PatientRecordLock recordLock,
+                                @Qualifier("tenantWriteTransactions") TransactionTemplate writes,
                                 Clock clock)
     {
         this.authorization = authorization;
@@ -52,7 +53,8 @@ public class PatientUpdateService
         this.patients = patients;
         this.audit = audit;
         this.entityManagers = entityManagers;
-        this.writes = new TransactionTemplate(transactionManager);
+        this.recordLock = recordLock;
+        this.writes = writes;
         this.clock = clock;
     }
 
@@ -78,13 +80,9 @@ public class PatientUpdateService
     private PatientDetailResponse persist(UUID patientId, UUID actor, UpdatePatientRequest patch,
                                          CreatePatientRequest values, LocalDate birth)
     {
-        EntityManager entityManager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
-        if (entityManager == null || !entityManager.isJoinedToTransaction())
-        {
-            throw new IllegalStateException("Patient update requires a tenant transaction");
-        }
+        var entityManager = TenantPersistenceGuard.requireEntityManager(entityManagers);
         UUID cabinet = TenantContext.requireCabinetId();
-        String schema = '"' + TenantContext.getSchemaName() + '"';
+        String schema = TenantPersistenceGuard.quotedSchema();
         // Lock a cabinet-scoped row inside the joined transaction, never during repository startup parsing.
         var locked = entityManager.createNativeQuery("""
             SELECT id FROM %s.patients WHERE cabinet_id = :cabinet AND id = :patient FOR UPDATE
@@ -92,11 +90,11 @@ public class PatientUpdateService
             .getResultList();
         if (locked.isEmpty())
         {
-            throw new PatientDetailService.NotFound();
+            throw new PatientNotFound();
         }
-        new PatientRecordLock(entityManagers).requireNoPendingDeletion(patientId, null);
-        Patient patient = patients.findById(patientId).orElseThrow(PatientDetailService.NotFound::new);
-        PatientDetailResponse before = patients.findDetail(patientId).orElseThrow(PatientDetailService.NotFound::new);
+        recordLock.requireNoPendingDeletion(patientId, null);
+        Patient patient = patients.findById(patientId).orElseThrow(PatientNotFound::new);
+        PatientDetailResponse before = patients.findDetail(patientId).orElseThrow(PatientNotFound::new);
         boolean changed = applyIdentity(patient, patch, values, birth);
         String literal = values.phone();
         if (patch.has("phone") && !Objects.equals(literal, before.phone()))
@@ -116,7 +114,7 @@ public class PatientUpdateService
         // Flush the managed patient before recording the audit and reading the native detail projection.
         entityManager.flush();
         audit.recordEvent(cabinet, "patient", patientId, "UPDATE", null);
-        return patients.findDetail(patientId).orElseThrow(PatientDetailService.NotFound::new);
+        return patients.findDetail(patientId).orElseThrow(PatientNotFound::new);
     }
 
     private boolean applyIdentity(Patient patient, UpdatePatientRequest patch, CreatePatientRequest values,
@@ -154,7 +152,7 @@ public class PatientUpdateService
 
     private void replacePhone(EntityManager entityManager, UUID patientId, String raw, String normalized)
     {
-        String schema = '"' + TenantContext.getSchemaName() + '"';
+        String schema = TenantPersistenceGuard.quotedSchema();
         // The locked patient was matched by both cabinet and UUID. Only retire current PHONE/MOBILE history.
         entityManager.createNativeQuery("""
             UPDATE %s.patient_contacts SET is_current = false
@@ -177,7 +175,7 @@ public class PatientUpdateService
             .setParameter("created", clock.instant()).executeUpdate();
         if (inserted != 1)
         {
-            throw new PatientCreationService.PhoneConflict();
+            throw new PhoneConflict();
         }
     }
 }

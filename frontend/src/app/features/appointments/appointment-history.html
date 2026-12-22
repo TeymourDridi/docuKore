@@ -3,7 +3,7 @@
   @let history = state();
   <div role="status">
     @if (history.status === 'loading') {
-      <p class="status">{{ i18n.text('appointments.history.loading') }}</p>
+      <p class="status is-loading">{{ i18n.text('appointments.history.loading') }}</p>
     } @else if (history.status === 'ready' && history.result.content.length === 0) {
       <p class="status">{{ i18n.text('appointments.history.empty') }}</p>
     }

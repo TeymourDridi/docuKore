@@ -1,7 +1,7 @@
 package com.docukore.platform.cabinet;
 
-import com.docukore.identity.DeploymentProperties;
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.DeploymentProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import com.docukore.platform.provisioning.CabinetProvisioningException;
 import com.docukore.platform.provisioning.CabinetProvisioningProperties;
 import com.docukore.platform.provisioning.CabinetProvisioningService;

@@ -1,7 +1,7 @@
 package com.docukore.platform.provisioning;
 
 import com.docukore.platform.DatabaseRoleVerifier;
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import org.springframework.boot.flyway.autoconfigure.FlywayConfigurationCustomizer;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.boot.flyway.autoconfigure.FlywayProperties;

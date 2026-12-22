@@ -1,181 +1,177 @@
 package com.docukore.cabinet.appointment;
 
-import com.docukore.cabinet.access.CabinetAuthorizationService;
+import com.docukore.cabinet.access.CabinetSelectionRequired;
+import com.docukore.infrastructure.web.ApiError;
+
 import jakarta.persistence.PersistenceException;
+
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.converter.HttpMessageNotReadableException;
-import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
-import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.transaction.TransactionException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.List;
 
 /** Appointment-scoped safe HTTP error mapping; rejected values and database details are never returned. */
 @RestControllerAdvice(assignableTypes = AppointmentController.class)
+@Order(Ordered.HIGHEST_PRECEDENCE)
 public class AppointmentErrors
 {
     /**
-     * Convert public appointment validation failures to the stable safe response.
+     * Map invalid appointment input to a fixed public error.
      *
-     * @return fixed invalid-input response
+     * @return fixed public error response
      */
-    @ExceptionHandler({AppointmentService.InvalidInput.class, HttpMessageNotReadableException.class,
-                       MethodArgumentTypeMismatchException.class, MethodArgumentNotValidException.class})
+    @ExceptionHandler(AppointmentService.InvalidInput.class)
     ResponseEntity<ApiError> invalidInput()
     {
-        return error(HttpStatus.BAD_REQUEST, "INVALID_INPUT", "Check the entered information.");
+        return ApiError.response(HttpStatus.BAD_REQUEST, "INVALID_INPUT", "Check the entered information.");
     }
 
     /**
-     * Preserve unauthenticated account-resolution failures as 401.
+     * Require explicit cabinet selection for appointment operations.
      *
-     * @return fixed authentication response
+     * @return fixed public error response
      */
-    @ExceptionHandler(AuthenticationCredentialsNotFoundException.class)
-    ResponseEntity<ApiError> unauthenticated()
-    {
-        return error(HttpStatus.UNAUTHORIZED, "AUTHENTICATION_FAILED", "Authentication failed.");
-    }
-
-    /**
-     * Deny requests that lack an authorized cabinet permission.
-     *
-     * @return fixed access-denied response
-     */
-    @ExceptionHandler(AccessDeniedException.class)
-    ResponseEntity<ApiError> accessDenied()
-    {
-        return error(HttpStatus.FORBIDDEN, "ACCESS_DENIED", "Request denied.");
-    }
-
-    /**
-     * Preserve the existing missing or ambiguous cabinet-selection behavior.
-     *
-     * @return fixed cabinet-selection response
-     */
-    @ExceptionHandler(CabinetAuthorizationService.CabinetSelectionRequired.class)
+    @ExceptionHandler(CabinetSelectionRequired.class)
     ResponseEntity<ApiError> cabinetSelectionRequired()
     {
-        return error(HttpStatus.CONFLICT, "CABINET_SELECTION_REQUIRED",
+        return ApiError.response(HttpStatus.CONFLICT, "CABINET_SELECTION_REQUIRED",
             "Select a cabinet before accessing appointments.");
     }
 
     /**
-     * Distinguish unavailable/foreign appointment identity only by its generic safe 404.
+     * Map a missing appointment.
      *
-     * @return fixed appointment-not-found response
+     * @return fixed public error response
      */
     @ExceptionHandler(AppointmentService.NotFound.class)
     ResponseEntity<ApiError> appointmentNotFound()
     {
-        return error(HttpStatus.NOT_FOUND, "APPOINTMENT_NOT_FOUND", "Appointment not found.");
+        return ApiError.response(HttpStatus.NOT_FOUND, "APPOINTMENT_NOT_FOUND", "Appointment not found.");
     }
 
     /**
-     * Retain the established generic patient not-found message for unknown and foreign targets.
+     * Map a missing patient.
      *
-     * @return fixed patient-not-found response
+     * @return fixed public error response
      */
     @ExceptionHandler(AppointmentRepository.PatientNotFound.class)
     ResponseEntity<ApiError> patientNotFound()
     {
-        return error(HttpStatus.NOT_FOUND, "PATIENT_NOT_FOUND", "Patient not found.");
+        return ApiError.response(HttpStatus.NOT_FOUND, "PATIENT_NOT_FOUND", "Patient not found.");
     }
 
-    /** @return fixed archived-patient scheduling conflict */
+    /**
+     * Map an unavailable patient.
+     *
+     * @return fixed public error response
+     */
     @ExceptionHandler(AppointmentService.PatientUnavailable.class)
     ResponseEntity<ApiError> patientUnavailable()
     {
-        return error(HttpStatus.CONFLICT, "PATIENT_UNAVAILABLE", "This patient is unavailable for scheduling.");
+        return ApiError.response(HttpStatus.CONFLICT, "PATIENT_UNAVAILABLE",
+            "This patient is unavailable for scheduling.");
     }
 
-    /** @return fixed interval-overlap conflict */
+    /**
+     * Map an appointment scheduling conflict.
+     *
+     * @return fixed public error response
+     */
     @ExceptionHandler({AppointmentService.Conflict.class, AppointmentRepository.Conflict.class})
     ResponseEntity<ApiError> conflict()
     {
-        return error(HttpStatus.CONFLICT, "APPOINTMENT_CONFLICT", "This appointment time is no longer available.");
+        return ApiError.response(HttpStatus.CONFLICT, "APPOINTMENT_CONFLICT",
+            "This appointment time is no longer available.");
     }
 
-    /** @return fixed optimistic-version conflict */
+    /**
+     * Map a stale appointment update.
+     *
+     * @return fixed public error response
+     */
     @ExceptionHandler({AppointmentService.Stale.class, AppointmentRepository.Stale.class})
     ResponseEntity<ApiError> stale()
     {
-        return error(HttpStatus.CONFLICT, "APPOINTMENT_STALE", "Refresh this appointment and try again.");
+        return ApiError.response(HttpStatus.CONFLICT, "APPOINTMENT_STALE",
+            "Refresh this appointment and try again.");
     }
 
-    /** @return fixed lifecycle transition conflict */
+    /**
+     * Map an invalid appointment status transition.
+     *
+     * @return fixed public error response
+     */
     @ExceptionHandler(AppointmentService.TransitionInvalid.class)
     ResponseEntity<ApiError> transitionInvalid()
     {
-        return error(HttpStatus.CONFLICT, "APPOINTMENT_TRANSITION_INVALID",
+        return ApiError.response(HttpStatus.CONFLICT, "APPOINTMENT_TRANSITION_INVALID",
             "This appointment transition is not available.");
     }
 
-    /** @return fixed missing-timezone setup conflict */
+    /**
+     * Require the agenda time zone to be configured.
+     *
+     * @return fixed public error response
+     */
     @ExceptionHandler(AppointmentRepository.SetupRequired.class)
     ResponseEntity<ApiError> setupRequired()
     {
-        return error(HttpStatus.CONFLICT, "AGENDA_SETUP_REQUIRED", "An owner must set the agenda time zone.");
+        return ApiError.response(HttpStatus.CONFLICT, "AGENDA_SETUP_REQUIRED",
+            "An owner must set the agenda time zone.");
     }
 
-    /** @return fixed locked-timezone conflict */
+    /**
+     * Map an attempt to change the locked agenda time zone.
+     *
+     * @return fixed public error response
+     */
     @ExceptionHandler(AppointmentRepository.TimeZoneLocked.class)
     ResponseEntity<ApiError> timeZoneLocked()
     {
-        return error(HttpStatus.CONFLICT, "AGENDA_TIME_ZONE_LOCKED",
+        return ApiError.response(HttpStatus.CONFLICT, "AGENDA_TIME_ZONE_LOCKED",
             "The agenda time zone cannot change after an appointment is created.");
     }
 
     /**
-     * Return only the choices allowed for the ambiguous appointment wall time.
+     * Return valid offsets for an ambiguous local appointment time.
      *
-     * @param failure ambiguous wall-time failure
-     * @return fixed conflict and safe valid-offset choices
+     * @param failure ambiguous local time failure
+     * @return fixed public error response with valid offsets
      */
     @ExceptionHandler(AgendaTime.AmbiguousTimeException.class)
     ResponseEntity<AmbiguousTimeError> ambiguousTime(AgendaTime.AmbiguousTimeException failure)
     {
-        return ResponseEntity.status(HttpStatus.CONFLICT).header("Cache-Control", "no-store")
+        return ResponseEntity.status(HttpStatus.CONFLICT).cacheControl(ApiError.NO_STORE)
             .body(new AmbiguousTimeError("APPOINTMENT_TIME_AMBIGUOUS",
                 "Select one of the valid UTC offsets.",
                 failure.validOffsets().stream().map(Object::toString).toList()));
     }
 
-    /** @return fixed service-unavailable response for appointment storage */
+    /**
+     * Map genuine appointment infrastructure unavailability without exposing details.
+     *
+     * @return fixed public error response
+     */
     @ExceptionHandler({AppointmentRepository.Unavailable.class, DataAccessException.class,
-                       PersistenceException.class, RuntimeException.class})
+                       PersistenceException.class, TransactionException.class})
     ResponseEntity<ApiError> unavailable()
     {
-        return error(HttpStatus.SERVICE_UNAVAILABLE, "APPOINTMENTS_UNAVAILABLE",
+        return ApiError.response(HttpStatus.SERVICE_UNAVAILABLE, "APPOINTMENTS_UNAVAILABLE",
             "Appointments are temporarily unavailable.");
     }
 
-    private static ResponseEntity<ApiError> error(HttpStatus status, String code, String message)
-    {
-        return ResponseEntity.status(status).header("Cache-Control", "no-store").body(new ApiError(code, message));
-    }
-
     /**
-     * Fixed appointment error response without rejected values or exception details.
+     * Ambiguous local appointment time with the valid UTC offsets.
      *
-     * @param code stable public failure code
-     * @param message fixed safe message
-     */
-    record ApiError(String code, String message)
-    {
-    }
-
-    /**
-     * Explicit valid-offset response for a repeated wall time.
-     *
-     * @param code stable public ambiguity code
-     * @param message fixed safe message
-     * @param validOffsets permitted offsets at the requested wall time
+     * @param code stable failure code
+     * @param message fixed public explanation
+     * @param validOffsets valid UTC offsets for the requested local time
      */
     record AmbiguousTimeError(String code, String message, List<String> validOffsets)
     {

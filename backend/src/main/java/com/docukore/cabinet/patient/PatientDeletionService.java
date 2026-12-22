@@ -1,21 +1,29 @@
 package com.docukore.cabinet.patient;
 
 import com.docukore.audit.AuditService;
+import com.docukore.cabinet.access.AuthorizedCabinetAccessWithPermissions;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
+import com.docukore.cabinet.membership.MembershipRoleLookup;
+import com.docukore.cabinet.patient.document.PatientDocumentDeletionRepository;
+import com.docukore.cabinet.patient.document.PatientDocumentDeletionStatus;
+import com.docukore.cabinet.patient.document.PatientDocumentDeletionStatus.Target;
+import com.docukore.cabinet.patient.medical.AllergyNotFound;
+import com.docukore.cabinet.patient.medical.ConditionNotFound;
+import com.docukore.cabinet.patient.medical.PatientMedicalInformationRepository;
+import com.docukore.cabinet.patient.medical.StoredMedicalAlert;
 import com.docukore.cabinet.patient.PatientDeletionRepository.ClinicalRecord;
-import com.docukore.cabinet.patient.PatientDocumentDeletionStatus.Target;
 import com.docukore.identity.CurrentAccount;
-import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
+
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.modulith.NamedInterface;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.UUID;
 
 /** Permanently removes authorized patient records, preserving the audit trail in the same transaction. */
+@NamedInterface(name = "chart", propagate = false)
 @Service
 public class PatientDeletionService
 {
@@ -38,7 +46,7 @@ public class PatientDeletionService
     /** Durable erasure acceptance and progress. */
     private final PatientDocumentDeletionRepository documentDeletions;
     /** Accepted actor role retained for asynchronous completion audit. */
-    private final com.docukore.cabinet.access.CabinetMembershipRepository memberships;
+    private final MembershipRoleLookup memberships;
     /** Preview and alert reads do not hold a patient lock. */
     private final TransactionTemplate reads;
     /** Fresh statement snapshot after waiting for the exclusive patient lock. */
@@ -49,8 +57,9 @@ public class PatientDeletionService
             PatientDeletionRepository records, PatientMedicalInformationRepository medicalInformation,
             PatientDeletionConfirmation confirmations, AuditService audit,
             PatientDocumentDeletionRepository documentDeletions,
-            com.docukore.cabinet.access.CabinetMembershipRepository memberships,
-            @Qualifier("transactionManager") PlatformTransactionManager transactionManager)
+            MembershipRoleLookup memberships,
+            @Qualifier("tenantReadTransactions") TransactionTemplate reads,
+            @Qualifier("tenantReadCommittedWriteTransactions") TransactionTemplate writes)
     {
         this.authorization = authorization;
         this.currentAccount = currentAccount;
@@ -62,14 +71,11 @@ public class PatientDeletionService
         this.audit = audit;
         this.documentDeletions = documentDeletions;
         this.memberships = memberships;
-        this.reads = new TransactionTemplate(transactionManager);
-        this.reads.setReadOnly(true);
-        this.reads.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
-        this.writes = new TransactionTemplate(transactionManager);
-        this.writes.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.reads = reads;
+        this.writes = writes;
     }
 
-    PatientDeletionImpact impact(UUID patientId)
+    public PatientDeletionImpact impact(UUID patientId)
     {
         UUID cabinetId = soleCabinet();
         return cabinetAccess.executeDelete(cabinetId, () -> reads.execute(status ->
@@ -81,7 +87,7 @@ public class PatientDeletionService
         }));
     }
 
-    PatientDocumentDeletionStatus deletePatient(UUID patientId, String confirmationToken)
+    public PatientDocumentDeletionStatus deletePatient(UUID patientId, String confirmationToken)
     {
         UUID cabinetId = soleCabinet();
         PatientDocumentDeletionStatus[] accepted = {null};
@@ -95,18 +101,18 @@ public class PatientDeletionService
             }
             if (confirmationToken == null || confirmationToken.isBlank())
             {
-                throw new ConfirmationRequired();
+                throw new DeletionConfirmationRequired();
             }
             var snapshot = records.snapshot(patientId);
             if (!confirmations.matches(confirmationToken, cabinetId, patientId, snapshot.fingerprint()))
             {
-                throw new ConfirmationStale();
+                throw new DeletionConfirmationStale();
             }
             // Appointment creation holds FOR KEY SHARE on this same parent until commit.
             // Under READ COMMITTED this statement sees a creation that won the lock first.
             if (records.hasAppointmentHistory(patientId))
             {
-                throw new HasAppointments();
+                throw new PatientHasAppointments();
             }
             if (documentDeletions.count(patientId, null) > 0)
             {
@@ -126,7 +132,12 @@ public class PatientDeletionService
         return accepted[0];
     }
 
-    PatientDocumentDeletionStatus deleteClinicalRecord(UUID patientId, ClinicalRecord record, UUID childId)
+    public PatientDocumentDeletionStatus deleteConsultation(UUID patientId, UUID consultationId)
+    {
+        return deleteClinicalRecord(patientId, ClinicalRecord.CONSULTATION, consultationId);
+    }
+
+    public PatientDocumentDeletionStatus deleteClinicalRecord(UUID patientId, ClinicalRecord record, UUID childId)
     {
         UUID cabinetId = soleCabinet();
         PatientDocumentDeletionStatus[] accepted = {null};
@@ -154,9 +165,9 @@ public class PatientDeletionService
             {
                 throw switch (record)
                 {
-                    case CONSULTATION -> new ConsultationRepository.NotFound();
-                    case ALLERGY -> new PatientMedicalInformationRepository.AllergyNotFound();
-                    case CONDITION -> new PatientMedicalInformationRepository.ConditionNotFound();
+                    case CONSULTATION -> new ClinicalRecordNotFound();
+                    case ALLERGY -> new AllergyNotFound();
+                    case CONDITION -> new ConditionNotFound();
                     case MEDICAL_ALERT -> new MedicalAlertNotFound();
                 };
             }
@@ -165,7 +176,7 @@ public class PatientDeletionService
         return accepted[0];
     }
 
-    PatientDocumentDeletionStatus deleteDocument(UUID patientId, UUID documentId)
+    public PatientDocumentDeletionStatus deleteDocument(UUID patientId, UUID documentId)
     {
         UUID cabinetId = soleCabinet();
         return cabinetAccess.executeDelete(cabinetId, () -> writes.execute(tx ->
@@ -189,7 +200,7 @@ public class PatientDeletionService
         return accepted;
     }
 
-    List<StoredMedicalAlert> alerts(UUID patientId)
+    public List<StoredMedicalAlert> alerts(UUID patientId)
     {
         UUID cabinetId = soleCabinet();
         return cabinetAccess.executeDelete(cabinetId, () -> reads.execute(status ->
@@ -218,25 +229,5 @@ public class PatientDeletionService
     private UUID soleCabinet()
     {
         return authorization.requireSoleAvailableCabinet(currentAccount.requireId());
-    }
-
-    /** Appointment history must remain attached to its patient. */
-    static final class HasAppointments extends RuntimeException
-    {
-    }
-
-    /** No confirmation precondition was supplied. */
-    static final class ConfirmationRequired extends RuntimeException
-    {
-    }
-
-    /** The confirmation is invalid or no longer matches the chart. */
-    static final class ConfirmationStale extends RuntimeException
-    {
-    }
-
-    /** The stored alert is absent from the authorized patient. */
-    static final class MedicalAlertNotFound extends RuntimeException
-    {
     }
 }

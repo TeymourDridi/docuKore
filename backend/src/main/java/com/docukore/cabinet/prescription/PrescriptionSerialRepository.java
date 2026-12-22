@@ -1,11 +1,10 @@
 package com.docukore.cabinet.prescription;
 
 import com.docukore.tenant.TenantContext;
+import com.docukore.tenant.TenantPersistenceGuard;
 import jakarta.persistence.EntityManagerFactory;
-import org.hibernate.Session;
 import org.hibernate.jdbc.ReturningWork;
 import org.springframework.dao.DataAccessResourceFailureException;
-import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 import org.springframework.stereotype.Repository;
 
 import java.sql.SQLException;
@@ -31,7 +30,7 @@ public class PrescriptionSerialRepository
     {
         return inTransaction(connection ->
         {
-            String schema = '"' + TenantContext.getSchemaName() + '"';
+            String schema = TenantPersistenceGuard.quotedSchema();
             String jobs = schema + ".prescription_print_jobs";
             String serials = schema + ".prescription_print_job_serials";
             // A tenant-wide lock serializes complete batches, retries and expiry cleanup across all application nodes.
@@ -134,12 +133,7 @@ public class PrescriptionSerialRepository
     private <T> T inTransaction(ReturningWork<T> operation)
     {
         TenantContext.requireCabinetId();
-        var manager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
-        if (manager == null || !manager.isJoinedToTransaction())
-        {
-            throw new IllegalStateException("Prescription allocation requires a tenant transaction");
-        }
-        return manager.unwrap(Session.class).doReturningWork(connection ->
+        return TenantPersistenceGuard.requireSession(entityManagers).doReturningWork(connection ->
         {
             try
             {

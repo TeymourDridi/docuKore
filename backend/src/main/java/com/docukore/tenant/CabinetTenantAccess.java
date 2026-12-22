@@ -1,14 +1,13 @@
 package com.docukore.tenant;
 
 import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import org.slf4j.Logger;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import javax.sql.DataSource;
 import java.util.UUID;
 
 @Component
@@ -25,10 +24,10 @@ public final class CabinetTenantAccess
     /** Pre-formatted SQL query for cabinet availability checks. */
     private final String availabilityQuery;
 
-    public CabinetTenantAccess(DataSource dataSource, CabinetTenantSchemaMapper schemaMapper,
+    public CabinetTenantAccess(JdbcTemplate platformJdbc, CabinetTenantSchemaMapper schemaMapper,
             PlatformProperties platform)
     {
-        this.platformJdbc = new JdbcTemplate(dataSource);
+        this.platformJdbc = platformJdbc;
         this.schemaMapper = schemaMapper;
         String platformSchema = '"' + new PlatformProperties(platform.schema()).schema() + '"';
         this.availabilityQuery = """
@@ -41,8 +40,13 @@ public final class CabinetTenantAccess
             """.formatted(platformSchema);
     }
 
-    // Call only after upstream authorization, before tenant persistence begins.
-    TenantContext.Scope open(UUID cabinetId)
+    /**
+     * Opens the trusted tenant scope for an active, ready cabinet after upstream authorization.
+     *
+     * @param cabinetId the trusted cabinet UUID
+     * @return the owner-thread scope for the resolved tenant
+     */
+    public TenantContext.Scope open(UUID cabinetId)
     {
         if (cabinetId == null || cabinetId.equals(new UUID(0, 0)))
         {

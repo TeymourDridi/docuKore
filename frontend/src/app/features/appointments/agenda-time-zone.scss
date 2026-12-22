@@ -7,8 +7,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.65rem 1rem;
-  padding: 0.75rem 1rem;
+  gap: 0.7rem 1rem;
+  padding: 0.9rem 1.05rem;
   border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius);
   background: var(--dk-surface-soft);
@@ -28,11 +28,11 @@ h2 {
 }
 
 header bdi {
-  padding: 0.15rem 0.55rem;
-  border: 1px solid var(--dk-border);
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--dk-accent-border);
   border-radius: 0.4rem;
   background: var(--dk-surface);
-  color: var(--dk-text);
+  color: var(--dk-accent-hover);
   font-size: 0.8125rem;
   font-weight: 600;
 }
@@ -45,6 +45,7 @@ header p,
 .hint {
   color: var(--dk-muted);
   font-size: 0.875rem;
+  line-height: 1.55;
 }
 
 form,
@@ -91,6 +92,11 @@ button {
   background: var(--dk-surface);
   color: var(--dk-text);
   font-size: 0.875rem;
+  transition:
+    border-color var(--dk-transition),
+    box-shadow var(--dk-transition),
+    background-color var(--dk-transition),
+    color var(--dk-transition);
 }
 
 input,
@@ -99,19 +105,36 @@ select {
   font-weight: 400;
 }
 
+input:hover,
+select:hover {
+  border-color: var(--dk-border-strong);
+}
+
+input:focus-visible,
+select:focus-visible,
+button:focus-visible {
+  border-color: var(--dk-accent);
+  outline: 2px solid var(--dk-accent);
+  outline-offset: 2px;
+  box-shadow: var(--dk-focus-ring);
+}
+
 button {
   font-weight: 600;
+  cursor: pointer;
 }
 
 .primary {
   border-color: var(--dk-accent);
   background: var(--dk-accent);
   color: var(--dk-surface);
+  box-shadow: 0 2px 8px rgb(8 127 120 / 18%);
 }
 
 .primary:not(:disabled):hover {
   border-color: var(--dk-accent-hover);
   background: var(--dk-accent-hover);
+  box-shadow: 0 4px 12px rgb(8 127 120 / 22%);
 }
 
 .secondary:not(:disabled):hover {

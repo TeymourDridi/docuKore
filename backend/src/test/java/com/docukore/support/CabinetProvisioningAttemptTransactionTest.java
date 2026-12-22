@@ -1,7 +1,7 @@
 package com.docukore.support;
 
-import com.docukore.identity.DeploymentProperties;
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.DeploymentProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import com.docukore.platform.cabinet.CabinetRegistrationRepository;
 import com.docukore.platform.provisioning.CabinetProvisioningException;
 import com.docukore.platform.provisioning.CabinetProvisioningProperties;
@@ -20,6 +20,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.lang.reflect.InvocationTargetException;
@@ -98,7 +99,10 @@ class CabinetProvisioningAttemptTransactionTest
         assertEquals(15, jdbc.queryForObject("SELECT count(*) FROM " + quotedPlatform
             + ".flyway_schema_history WHERE success AND version IS NOT NULL", Integer.class));
         initializeFreshSequence();
-        repository = new CabinetRegistrationRepository(dataSource, manager, platform);
+        var allocation = new TransactionTemplate(manager);
+        allocation.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        repository = new CabinetRegistrationRepository(jdbc, allocation,
+            new PlatformProperties(platform));
         service = new CabinetProvisioningService(repository, new CabinetProvisioningProperties(
             OwnedTestDatabase.jdbcUrl(), OwnedTestDatabase.username(), OwnedTestDatabase.password(),
             Duration.ofSeconds(2), Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofSeconds(45)),

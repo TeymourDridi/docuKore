@@ -1,10 +1,9 @@
 package com.docukore.identity.registration;
 
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-import javax.sql.DataSource;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -20,9 +19,9 @@ public class SignupRepository
     /** Platform schema name with quotes. */
     private final String schema;
 
-    public SignupRepository(DataSource dataSource, PlatformProperties platform)
+    public SignupRepository(JdbcTemplate jdbc, PlatformProperties platform)
     {
-        this.jdbc = new JdbcTemplate(dataSource);
+        this.jdbc = jdbc;
         this.schema = "\"" + platform.schema() + "\"";
     }
 

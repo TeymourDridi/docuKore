@@ -199,11 +199,20 @@ final class AppointmentHttpFixture implements AutoCloseable
         return cabinet;
     }
 
-    TestFixtures.CabinetFixture newV14Cabinet(UUID ownerAccount)
+    TestFixtures.CabinetFixture newIncompleteCabinet(UUID ownerAccount)
     {
         TestFixtures.CabinetFixture cabinet = TestSchemaAllocator.allocateSchema(jdbc, platform.schema(), resources,
-            ownerAccount, "14").toCabinetFixture(ownerAccount);
+            ownerAccount, "7").toCabinetFixture(ownerAccount);
         membership(platform, cabinet, ownerAccount, "OWNER", "DOCTOR");
+        return cabinet;
+    }
+
+    TestFixtures.CabinetFixture newCabinetWithoutAppointments(UUID ownerAccount)
+    {
+        TestFixtures.CabinetFixture cabinet = newCabinet(ownerAccount);
+        jdbc.execute("DROP TABLE " + tenantTable(cabinet, "appointment_events"));
+        jdbc.execute("DROP TABLE " + tenantTable(cabinet, "appointments"));
+        jdbc.execute("DROP TABLE " + tenantTable(cabinet, "agenda_settings"));
         return cabinet;
     }
 

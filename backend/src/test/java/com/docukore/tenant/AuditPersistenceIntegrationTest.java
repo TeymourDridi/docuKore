@@ -128,7 +128,7 @@ class AuditPersistenceIntegrationTest extends SharedSpringBootTest
                 + "AND status = 'ACTIVE' AND revoked_at IS NULL", Integer.class, fixture.cabinetId(), owner));
         // The allocator runs tenant Flyway: this assertion proves V4 executed, rather than hand-built audit DDL.
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + table(fixture, "flyway_schema_history_tenant")
-                + " WHERE version = '4' AND script = 'V4__create_audit_logs_table.sql' AND success", Integer.class));
+                + " WHERE version = '4' AND script = 'V4__create_audit_logs.sql' AND success", Integer.class));
         TestFixtures.createTenantProbeTable(jdbc, fixture.schemaName());
         return fixture;
     }

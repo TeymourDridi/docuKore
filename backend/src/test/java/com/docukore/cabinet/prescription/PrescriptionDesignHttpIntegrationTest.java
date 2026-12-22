@@ -6,7 +6,7 @@ import com.docukore.support.SharedSpringBootTest;
 import com.docukore.support.TestFixtures;
 import com.docukore.support.TestSchemaAllocator;
 import com.zaxxer.hikari.HikariDataSource;
-import com.docukore.tenant.AuthorizedCabinetAccess;
+import com.docukore.cabinet.access.AuthorizedCabinetAccess;
 import jakarta.persistence.EntityManagerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -142,10 +142,10 @@ class PrescriptionDesignHttpIntegrationTest extends SharedSpringBootTest
     }
 
     @Test
-    void activeOwnerOfTenantWithoutV17ReceivesASafePersistenceError() throws Exception
+    void activeOwnerOfTenantWithoutPrescriptionSchemaReceivesASafePersistenceError() throws Exception
     {
         UUID doctor = account("Fictional Doctor");
-        var cabinet = TestSchemaAllocator.allocateSchema(jdbc, PLATFORM.schema(), resources, doctor, "16")
+        var cabinet = TestSchemaAllocator.allocateSchema(jdbc, PLATFORM.schema(), resources, doctor, "8")
             .toCabinetFixture(doctor);
         addMembership(cabinet, doctor, "OWNER", "DOCTOR");
         var opened = login(doctor).get(PATH);
@@ -165,7 +165,8 @@ class PrescriptionDesignHttpIntegrationTest extends SharedSpringBootTest
         assertTrue(saved.get("doctorFullName").isNull());
         assertEquals(saved, response(login(owner).get(PATH), 200));
         assertTrue(response(login(colleague).get(PATH), 200).get("savedDesign").isNull());
-        String replacement = layout(ELEMENT.replace("ar-0", UUID.randomUUID().toString()).replace("عيادة", "مكتب"));
+        String replacement = layout(ELEMENT.replace("ar-0", UUID.randomUUID().toString())
+            .replace("عيادة", "مكتب"));
         assertEquals(JSON.readTree(replacement), response(login(colleague).put(PATH, replacement, true), 200)
             .get("savedDesign"));
         assertEquals(JSON.readTree(replacement), response(login(owner).put(PATH, replacement, true), 200)

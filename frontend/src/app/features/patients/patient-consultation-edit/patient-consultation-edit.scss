@@ -1,7 +1,8 @@
 @use '../patient-consultation-create/patient-consultation-create';
 
 :host {
-  margin-block: 0.8rem 0;
+  display: block;
+  margin-block: 0.85rem 0;
 }
 
 .actions button[aria-disabled='true'] {
@@ -13,14 +14,18 @@ h4 {
   margin: 0;
   color: var(--dk-text);
   font-size: 1.0625rem;
-  line-height: 1.4;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
 }
 
 .unchanged {
   margin-block: 0.65rem 0;
-  color: var(--dk-muted);
-  padding: 0.6rem 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius);
   background: var(--dk-accent-soft);
+  color: var(--dk-accent-hover);
   font-size: 0.875rem;
+  font-weight: 600;
 }

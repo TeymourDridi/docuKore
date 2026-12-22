@@ -1,14 +1,13 @@
 package com.docukore.cabinet.membership;
 
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import com.docukore.tenant.TenantContext;
+import com.docukore.tenant.TenantPersistenceGuard;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
-import org.hibernate.Session;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-import javax.sql.DataSource;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -40,9 +39,9 @@ public class MembershipPermissionRepository
     /** Revokes only active Read/Write grants, preserving their history. */
     private final String revokeReadWrite;
 
-    public MembershipPermissionRepository(DataSource dataSource, PlatformProperties platform)
+    public MembershipPermissionRepository(JdbcTemplate jdbc, PlatformProperties platform)
     {
-        this.jdbc = new JdbcTemplate(dataSource);
+        this.jdbc = jdbc;
         String schema = '"' + platform.schema() + '"';
         String table = schema + ".membership_permissions";
         this.activeGrants = "SELECT id, membership_id, permission_code, granted_at, granted_by FROM " + table
@@ -142,7 +141,7 @@ public class MembershipPermissionRepository
     public void lockGrants(EntityManager entityManager, UUID membershipId)
     {
         String key = "cabinet-member-permissions:" + TenantContext.requireCabinetId() + ":" + membershipId;
-        joinedSession(entityManager).doWork(connection ->
+        TenantPersistenceGuard.requireJoinedSession(entityManager).doWork(connection ->
         {
             try (var statement = connection.prepareStatement(
                 "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(?, 0))"))
@@ -158,7 +157,8 @@ public class MembershipPermissionRepository
 
     public Optional<Boolean> findMemberWriteGrant(EntityManager entityManager, UUID membershipId)
     {
-        return joinedSession(entityManager).createNativeQuery(memberWriteGrant, Boolean.class)
+        return TenantPersistenceGuard.requireJoinedSession(entityManager)
+            .createNativeQuery(memberWriteGrant, Boolean.class)
             .setParameter("member", membershipId).setParameter("cabinet", TenantContext.requireCabinetId())
             .uniqueResultOptional();
     }
@@ -175,22 +175,14 @@ public class MembershipPermissionRepository
 
     private boolean setGrant(EntityManager entityManager, UUID membershipId, UUID actor, boolean granted, String sql)
     {
-        var query = joinedSession(entityManager).createNativeMutationQuery(sql)
+        var query = TenantPersistenceGuard.requireJoinedSession(entityManager)
+            .createNativeMutationQuery(sql)
             .setParameter("member", membershipId).setParameter("cabinet", TenantContext.requireCabinetId());
         if (granted)
         {
             query.setParameter("id", UUID.randomUUID()).setParameter("actor", actor);
         }
         return query.executeUpdate() != 0;
-    }
-
-    private static Session joinedSession(EntityManager entityManager)
-    {
-        if (!entityManager.isJoinedToTransaction())
-        {
-            throw new IllegalStateException("Permission mutations require a joined tenant transaction");
-        }
-        return entityManager.unwrap(Session.class);
     }
 
     /**

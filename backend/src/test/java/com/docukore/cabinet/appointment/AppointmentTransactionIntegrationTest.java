@@ -5,7 +5,7 @@ import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.support.SharedSpringBootTest;
 import com.docukore.support.TestFixtures;
-import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
+import com.docukore.cabinet.access.AuthorizedCabinetAccessWithPermissions;
 import com.docukore.tenant.TenantContext;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.persistence.EntityManagerFactory;
@@ -23,7 +23,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestConstructor;
-import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Connection;
 import java.time.Clock;
@@ -64,8 +64,10 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
     private final AuthorizedCabinetAccessWithPermissions access;
     /** Real transactional value-free auditing. */
     private final AuditService audit;
-    /** Actual tenant transaction manager. */
-    private final PlatformTransactionManager manager;
+    /** Shared tenant write template. */
+    private final TransactionTemplate writes;
+    /** Shared tenant read template. */
+    private final TransactionTemplate reads;
     /** Production clock. */
     private final Clock clock;
     /** Used only to inspect the already-enlisted connection. */
@@ -75,7 +77,8 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
         PasswordEncoder passwords, AppointmentService service,
         CurrentAccount account, CabinetAuthorizationService authorization,
         AuthorizedCabinetAccessWithPermissions access, AuditService audit,
-        @Qualifier("transactionManager") PlatformTransactionManager manager, Clock clock,
+        @Qualifier("tenantReadCommittedWriteTransactions") TransactionTemplate writes,
+        @Qualifier("tenantReadTransactions") TransactionTemplate reads, Clock clock,
         EntityManagerFactory entityManagers)
     {
         fixture = new AppointmentHttpFixture(PLATFORM, dataSource, passwords, port);
@@ -84,7 +87,8 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
         this.authorization = authorization;
         this.access = access;
         this.audit = audit;
-        this.manager = manager;
+        this.writes = writes;
+        this.reads = reads;
         this.clock = clock;
         this.entityManagers = entityManagers;
     }
@@ -252,7 +256,7 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
 
     private AppointmentService observedService(AppointmentRepository observed)
     {
-        return new AppointmentService(observed, account, authorization, access, audit, manager, clock);
+        return new AppointmentService(observed, account, authorization, access, audit, writes, reads, clock);
     }
 
     private CreateAppointmentRequest request(UUID patient, String start)

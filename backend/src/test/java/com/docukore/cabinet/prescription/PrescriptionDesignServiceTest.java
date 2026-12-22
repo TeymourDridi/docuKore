@@ -2,11 +2,12 @@ package com.docukore.cabinet.prescription;
 
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
-import com.docukore.tenant.AuthorizedCabinetAccess;
+import com.docukore.cabinet.access.AuthorizedCabinetAccess;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -47,7 +48,8 @@ class PrescriptionDesignServiceTest
         when(access.execute(eq(cabinet), any(Supplier.class)))
             .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(1)).get());
         when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
-        var service = new PrescriptionDesignService(current, authorization, access, repository, transactions);
+        var service = new PrescriptionDesignService(current, authorization, access, repository,
+            new TransactionTemplate(transactions), new TransactionTemplate(transactions));
 
         String token = service.getDesign().token();
         var body = new ByteArrayInputStream(LAYOUT)

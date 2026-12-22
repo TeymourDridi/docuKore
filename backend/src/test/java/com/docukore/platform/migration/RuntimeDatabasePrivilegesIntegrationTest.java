@@ -1,15 +1,17 @@
 package com.docukore.platform.migration;
 
 import com.docukore.cabinet.access.PermissionManagementReadiness;
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import com.docukore.support.OwnedTestDatabase;
 import com.docukore.support.SharedPostgresTest;
 import com.docukore.support.TestFixtures;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -22,13 +24,32 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Actual PostgreSQL ACL, ownership and runtime-write checks against invocation-owned migrated schemas. */
 class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
 {
+    /** Final consolidated platform migration version. */
+    private static final long PLATFORM_LATEST_VERSION = 6L;
+    /** Final consolidated tenant migration version. */
+    private static final long TENANT_LATEST_VERSION = 12L;
     /** Explicit ordinary table privileges, including privileges runtime must never receive. */
     private static final List<String> TABLE_PRIVILEGES = List.of(
         "SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER", "MAINTAIN");
     /** General future table/session DML, not ownership or DDL privileges. */
     private static final List<String> DML = List.of("SELECT", "INSERT", "UPDATE", "DELETE");
+    /** Read-only tables. */
+    private static final List<String> READ = List.of("SELECT");
+    /** Append-only or immutable tables that only accept new rows. */
+    private static final List<String> READ_INSERT = List.of("SELECT", "INSERT");
+    /** Tables with ordinary read, insert and delete grants. */
+    private static final List<String> READ_INSERT_DELETE = List.of("SELECT", "INSERT", "DELETE");
     /** Save/find persistence and mutable registration state. */
     private static final List<String> READ_INSERT_UPDATE = List.of("SELECT", "INSERT", "UPDATE");
+    /** Sequence defaults used for allocation and inspection. */
+    private static final List<String> USAGE_SELECT = List.of("USAGE", "SELECT");
+    /** Sequence grant that deliberately excludes SELECT. */
+    private static final List<String> USAGE_ONLY = List.of("USAGE");
+    /** Tenant tables that runtime must never read or mutate directly. */
+    private static final List<String> PROTECTED_TENANT_TABLES = List.of(
+        "patient_names", "patient_identifiers", "patient_administrative_identity", "patient_addresses",
+        "patient_emergency_contacts", "staff_profiles", "import_batches", "import_staging_records",
+        "import_source_snapshots", "import_candidate_matches", "import_events", "import_errors");
 
     @Test
     void restrictedLoginsRetainMigratorOwnershipAndRuntimeCannotPerformDdl() throws SQLException
@@ -87,13 +108,16 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
             Map.entry("cabinet_subscriptions", List.of("SELECT")),
             Map.entry("cabinet_legacy_schema_observations", List.of("SELECT")),
             Map.entry("cabinet_schema_creation_receipts", List.of("SELECT")),
+            Map.entry("invitations", List.of()),
             Map.entry("spring_session", DML),
-            Map.entry("spring_session_attributes", DML));
+            Map.entry("spring_session_attributes", DML),
+            Map.entry("flyway_schema_history", List.of()));
         try (Connection runtime = OwnedTestDatabase.runtimeConnection())
         {
             assertTableMatrix(runtime, platformSchema, grants);
-            assertSequencePrivileges(runtime, platformSchema);
-            assertEquals(15L, jdbc.queryForObject("SELECT max(version::integer) FROM "
+            assertEditableColumns(runtime, platformSchema, "cabinets", List.of());
+            assertSequencePrivileges(runtime, platformSchema, latestPlatformSequenceGrants());
+            assertEquals(PLATFORM_LATEST_VERSION, jdbc.queryForObject("SELECT max(version::integer) FROM "
                 + table(platformSchema, "flyway_schema_history") + " WHERE success", Long.class));
             runtime.setAutoCommit(false);
             try
@@ -116,35 +140,18 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
     }
 
     @Test
-    void tenantUpgradeNarrowsEarlierAuditGrantsAndSupportsPatientWritesWithoutAuditMutation() throws SQLException
+    void latestTenantAppendsAuditAndWritesPatientsWithoutAuditMutation() throws SQLException
     {
-        String schema = tenant("7");
-        jdbc.execute("GRANT UPDATE, DELETE, TRUNCATE ON " + table(schema, "audit_logs") + " TO docukore_app");
-        tenantFlyway(schema, "13").migrate();
-        assertEquals(13L, jdbc.queryForObject("SELECT max(version::integer) FROM "
+        String schema = tenant("latest");
+        assertEquals(TENANT_LATEST_VERSION, jdbc.queryForObject("SELECT max(version::integer) FROM "
             + table(schema, "flyway_schema_history_tenant") + " WHERE success", Long.class));
         try (Connection runtime = OwnedTestDatabase.runtimeConnection())
         {
-            assertTableMatrix(runtime, schema, Map.of(
-                "patients", READ_INSERT_UPDATE,
-                "patient_contacts", List.of("SELECT", "INSERT"),
-                "audit_logs", List.of("SELECT", "INSERT"),
-                "consultations", List.of("SELECT", "INSERT"),
-                "patient_allergies", List.of("SELECT", "INSERT"),
-                "patient_conditions", List.of("SELECT", "INSERT")));
-            assertEditableColumns(runtime, schema, "patient_allergies", List.of(
-                "allergen_type", "allergen_name", "reaction_severity", "reaction_description", "onset_date",
-                "is_active", "notes", "updated_at"));
-            assertEditableColumns(runtime, schema, "patient_conditions",
-                List.of("condition_name", "note", "is_active", "updated_at"));
-            String contacts = table(schema, "patient_contacts");
-            List<String> columns = jdbc.queryForList("SELECT column_name FROM information_schema.columns"
-                + " WHERE table_schema = ? AND table_name = 'patient_contacts'", String.class, schema);
-            for (String column : columns)
-            {
-                assertEquals("is_current".equals(column), queryBoolean(runtime,
-                    "SELECT pg_catalog.has_column_privilege(current_user, ?, ?, 'UPDATE')", contacts, column), column);
-            }
+            assertTablePrivileges(runtime, schema, "patients", DML);
+            assertTablePrivileges(runtime, schema, "patient_contacts", READ_INSERT);
+            assertTablePrivileges(runtime, schema, "audit_logs", READ_INSERT);
+            assertEditableColumns(runtime, schema, "audit_logs", List.of());
+            assertEditableColumns(runtime, schema, "patient_contacts", List.of("is_current"));
             assertSchemaPrivileges(runtime, schema);
             runtime.setAutoCommit(false);
             try
@@ -157,6 +164,7 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
                     + " (id, cabinet_id, patient_number, legal_given_name, legal_family_name, created_at, updated_at)"
                     + " VALUES (?, ?, 'GRANT-PROBE', 'Fictional', 'GrantProbe', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
                     patient, cabinet));
+                String contacts = table(schema, "patient_contacts");
                 UUID contact = UUID.randomUUID();
                 assertEquals(1, update(runtime, "INSERT INTO " + contacts
                     + " (id, patient_id, contact_type, value, value_normalized, is_current, created_at)"
@@ -181,7 +189,6 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
                 deny(runtime, "UPDATE " + table(schema, "audit_logs") + " SET operation = 'DELETE'");
                 deny(runtime, "DELETE FROM " + table(schema, "audit_logs"));
                 deny(runtime, "TRUNCATE " + table(schema, "audit_logs"));
-                deny(runtime, "DELETE FROM " + table(schema, "patients") + " WHERE false");
                 assertHistoryDenied(runtime, schema, "flyway_schema_history_tenant");
                 assertEquals(1L, queryLong(runtime, "SELECT count(*) FROM " + table(schema, "audit_logs")
                     + " WHERE id = ? AND operation = 'UPDATE'", event));
@@ -193,9 +200,9 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
     }
 
     @Test
-    void v13RuntimeCanInsertReadAndEditOnlyAllowedConsultationColumns() throws SQLException
+    void latestTenantConsultationsAllowOnlyGrantedColumnsAndRows() throws SQLException
     {
-        String schema = tenant("13");
+        String schema = tenant("latest");
         UUID patient = UUID.randomUUID();
         jdbc.update("INSERT INTO " + table(schema, "patients")
             + " (id, cabinet_id, patient_number, legal_given_name, legal_family_name, created_at, updated_at)"
@@ -208,7 +215,9 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
                 "SELECT pg_catalog.has_table_privilege(current_user, ?, 'UPDATE')", consultations));
             assertFalse(queryBoolean(runtime,
                 "SELECT pg_catalog.has_any_column_privilege(current_user, ?, 'REFERENCES')", consultations));
-            List<String> editable = List.of("consultation_date", "note", "updated_at");
+            List<String> editable = List.of("consultation_date", "note", "updated_at", "motif", "symptoms",
+                "medical_observations", "clinical_examination", "blood_pressure", "heart_rate", "temperature_c",
+                "weight_kg", "diagnosis", "treatment", "recommendations", "follow_up");
             List<String> columns = jdbc.queryForList("SELECT column_name FROM information_schema.columns"
                 + " WHERE table_schema = ? AND table_name = 'consultations'", String.class, schema);
             for (String column : columns)
@@ -240,7 +249,8 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
                 {
                     deny(runtime, "UPDATE " + consultations + " SET " + column + " = " + column);
                 }
-                deny(runtime, "DELETE FROM " + consultations);
+                assertEquals(1, update(runtime, "DELETE FROM " + consultations
+                    + " WHERE id = ? AND patient_id = ?", id, patient));
                 deny(runtime, "TRUNCATE " + consultations);
             } finally
             {
@@ -250,9 +260,9 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
     }
 
     @Test
-    void platformDeletionPermissionViewOnlyGrantsAndRevokesItsFixedCode() throws SQLException
+    void latestPlatformDeletionPermissionViewOnlyGrantsAndRevokesItsFixedCode() throws SQLException
     {
-        String schema = newPlatform("12");
+        String schema = newPlatform("latest");
         UUID owner = TestFixtures.createUser(jdbc, schema);
         UUID member = TestFixtures.createUser(jdbc, schema);
         UUID cabinet = TestFixtures.createCabinet(jdbc, schema, owner, null).cabinetId();
@@ -263,15 +273,6 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
         UUID readWrite = UUID.randomUUID();
         jdbc.update("INSERT INTO " + permissions + " (id, membership_id, permission_code, granted_at, granted_by)"
             + " VALUES (?, ?, 'READ_WRITE', CURRENT_TIMESTAMP, ?)", readWrite, membership, owner);
-        String readGrants = "SELECT * FROM " + permissions + " ORDER BY id";
-        String migrationHistory = table(schema, "flyway_schema_history");
-        var grants = jdbc.queryForList(readGrants);
-        var applied = jdbc.queryForList("SELECT * FROM " + migrationHistory + " ORDER BY installed_rank");
-
-        assertEquals(1, platformFlyway(schema, "13").migrate().migrationsExecuted);
-        assertEquals(grants, jdbc.queryForList(readGrants));
-        assertEquals(applied, jdbc.queryForList("SELECT * FROM " + migrationHistory
-            + " WHERE version::integer <= 12 ORDER BY installed_rank"));
 
         String name = "record_deletion_permissions";
         String view = table(schema, name);
@@ -304,6 +305,7 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
                     + " WHERE id = ? AND revoked_at IS NULL", readWrite));
 
                 deny(runtime, "44000", insert, UUID.randomUUID(), membership, "READ_ONLY", owner);
+                deny(runtime, "SELECT permission_code FROM " + view);
                 deny(runtime, "UPDATE " + view + " SET permission_code = 'READ_WRITE' WHERE false");
                 deny(runtime, "DELETE FROM " + view + " WHERE false");
                 deny(runtime, "INSERT INTO " + permissions + " SELECT * FROM " + permissions + " WHERE false");
@@ -318,10 +320,10 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
     }
 
     @Test
-    void v14AddsIndependentWriteGrantViewWithoutRewritingExistingPermissionsOrHistory() throws SQLException
+    void latestPlatformProvidesIndependentWriteAndDeletePermissionViews() throws SQLException
     {
-        String schema = newPlatform("13");
-        String tenantSchema = tenant("14");
+        String schema = newPlatform("latest");
+        String tenantSchema = tenant("latest");
         String permissions = table(schema, "membership_permissions");
         UUID owner = TestFixtures.createUser(jdbc, schema);
         UUID member = TestFixtures.createUser(jdbc, schema);
@@ -335,10 +337,6 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
         jdbc.update("INSERT INTO " + permissions
             + " (id, membership_id, permission_code, granted_at, granted_by, revoked_at)"
             + " VALUES (?, ?, 'READ_WRITE', now(), ?, now())", UUID.randomUUID(), membership, owner);
-        String readGrants = "SELECT * FROM " + permissions + " ORDER BY id";
-        String migrationHistory = table(schema, "flyway_schema_history");
-        var grants = jdbc.queryForList(readGrants);
-        var applied = jdbc.queryForList("SELECT * FROM " + migrationHistory + " ORDER BY installed_rank");
 
         try (var runtime = TestFixtures.createRuntimeDataSource(tenantSchema))
         {
@@ -347,15 +345,8 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
                 String impact = table(tenantSchema, "patient_deletion_impact") + "(uuid,uuid)";
                 assertTrue(queryBoolean(connection, "SELECT pg_catalog.has_function_privilege(?, 'EXECUTE')", impact));
             }
-            var readiness = new PermissionManagementReadiness(runtime, new PlatformProperties(schema));
-            assertFalse(readiness.isWritePermissionReady());
-            assertTrue(readiness.isDeletePermissionReady());
-
-            assertEquals(1, platformFlyway(schema, "14").migrate().migrationsExecuted);
-            platformFlyway(schema, "14").validate();
-            assertEquals(grants, jdbc.queryForList(readGrants));
-            assertEquals(applied, jdbc.queryForList("SELECT * FROM " + migrationHistory
-                + " WHERE version IS DISTINCT FROM '14' ORDER BY installed_rank"));
+            var readiness = new PermissionManagementReadiness(new JdbcTemplate(runtime),
+                new PlatformProperties(schema));
             assertTrue(readiness.isWritePermissionReady());
             assertTrue(readiness.isDeletePermissionReady());
 
@@ -365,14 +356,17 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
             }
 
             String writeView = table(schema, "read_write_permissions");
+            String deleteView = table(schema, "record_deletion_permissions");
             jdbc.execute("REVOKE INSERT (granted_by) ON " + writeView + " FROM docukore_app");
             assertFalse(readiness.isWritePermissionReady());
             assertTrue(readiness.isDeletePermissionReady());
             jdbc.execute("GRANT INSERT (granted_by) ON " + writeView + " TO docukore_app");
-            jdbc.execute("REVOKE UPDATE (revoked_at) ON " + table(schema, "record_deletion_permissions")
-                + " FROM docukore_app");
+            jdbc.execute("REVOKE UPDATE (revoked_at) ON " + deleteView + " FROM docukore_app");
             assertTrue(readiness.isWritePermissionReady());
             assertFalse(readiness.isDeletePermissionReady());
+            jdbc.execute("GRANT UPDATE (revoked_at) ON " + deleteView + " TO docukore_app");
+            assertTrue(readiness.isWritePermissionReady());
+            assertTrue(readiness.isDeletePermissionReady());
         }
     }
 
@@ -433,7 +427,7 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
     }
 
     @Test
-    void v14RuntimeCanDeleteOnlyTheFiveRecordTablesAndReadOnlyRequiredAlertColumns() throws SQLException
+    void latestTenantTableAndColumnGrantsMatchFinalLeastPrivilegeMatrix() throws SQLException
     {
         String schema = tenant("latest");
         String alerts = table(schema, "patient_medical_alerts");
@@ -441,7 +435,7 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
         UUID cabinet = UUID.randomUUID();
         jdbc.update("INSERT INTO " + table(schema, "patients")
             + " (id, cabinet_id, patient_number, legal_given_name, legal_family_name, created_at, updated_at)"
-            + " VALUES (?, ?, 'V14-PROBE', 'Fictional', 'GrantProbe', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            + " VALUES (?, ?, 'GRANT-PROBE', 'Fictional', 'GrantProbe', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
             patient, cabinet);
         jdbc.update("INSERT INTO " + table(schema, "consultations")
             + " (id, patient_id, consultation_date, created_at, updated_at) VALUES (?, ?, now(), now(), now())",
@@ -458,24 +452,20 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
             UUID.randomUUID(), patient, UUID.randomUUID());
         try (Connection runtime = OwnedTestDatabase.runtimeConnection())
         {
-            assertTableMatrix(runtime, schema, Map.of(
-                "patients", DML,
-                "patient_contacts", List.of("SELECT", "INSERT"),
-                "audit_logs", List.of("SELECT", "INSERT"),
-                "consultations", List.of("SELECT", "INSERT", "DELETE"),
-                "patient_allergies", List.of("SELECT", "INSERT", "DELETE"),
-                "patient_conditions", List.of("SELECT", "INSERT", "DELETE"),
-                "patient_medical_alerts", List.of("DELETE"),
-                "agenda_settings", List.of("SELECT"),
-                "appointments", List.of("SELECT", "INSERT"),
-                "appointment_events", List.of("SELECT", "INSERT")));
+            assertTableMatrix(runtime, schema, latestTenantTableGrants());
+            assertSequencePrivileges(runtime, schema, latestTenantSequenceGrants());
+            assertTenantFunctionPrivileges(runtime, schema);
             assertEditableColumns(runtime, schema, "agenda_settings",
                 List.of("time_zone", "initialized_by", "initialized_at"));
             assertEditableColumns(runtime, schema, "appointments", List.of(
                 "starts_at", "ends_at", "duration_minutes", "status", "reason", "notes", "cancellation_reason",
                 "version", "updated_at", "updated_by"));
             assertEditableColumns(runtime, schema, "appointment_events", List.of());
-            assertEditableColumns(runtime, schema, "consultations", List.of("consultation_date", "note", "updated_at"));
+            assertEditableColumns(runtime, schema, "audit_logs", List.of());
+            assertEditableColumns(runtime, schema, "consultations", List.of(
+                "consultation_date", "note", "updated_at", "motif", "symptoms", "medical_observations",
+                "clinical_examination", "blood_pressure", "heart_rate", "temperature_c", "weight_kg", "diagnosis",
+                "treatment", "recommendations", "follow_up"));
             assertEditableColumns(runtime, schema, "patient_allergies", List.of(
                 "allergen_type", "allergen_name", "reaction_severity", "reaction_description", "onset_date",
                 "is_active", "notes", "updated_at"));
@@ -483,12 +473,27 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
                 List.of("condition_name", "note", "is_active", "updated_at"));
             assertEditableColumns(runtime, schema, "patient_contacts", List.of("is_current"));
             assertEditableColumns(runtime, schema, "patient_medical_alerts", List.of());
+            assertEditableColumns(runtime, schema, "prescription_designs", List.of("layout", "updated_at"));
+            assertEditableColumns(runtime, schema, "prescription_print_jobs", List.of());
+            assertEditableColumns(runtime, schema, "prescription_print_job_serials", List.of());
+            assertEditableColumns(runtime, schema, "patient_documents", List.of(
+                "category", "deactivated_at", "deactivated_by", "updated_at", "updated_by"));
+            assertEditableColumns(runtime, schema, "patient_document_deletions", List.of(
+                "state", "retry_at", "claim_id", "claimed_until", "completed_at", "failure_category"));
+            assertEditableColumns(runtime, schema, "patient_document_upload_attempts", List.of(
+                "writer_state", "provider_phase", "multipart_upload_id", "cancelled", "updated_at",
+                "writer_instance_id", "part_number", "scratch_clean", "erased", "recover_after",
+                "settlement_recovery"));
             assertColumnPrivileges(runtime, schema, "patient_medical_alerts", "SELECT",
                 List.of("id", "patient_id", "alert_description", "is_active", "created_at"));
             assertColumnPrivileges(runtime, schema, "patient_medical_alerts", "INSERT", List.of());
-            for (String name : List.of("patient_names", "patient_identifiers", "patient_administrative_identity",
-                "patient_addresses", "patient_emergency_contacts"))
+            assertColumnPrivileges(runtime, schema, "patient_document_upload_attempts", "INSERT", List.of(
+                "id", "document_id", "owner_id", "instance_id", "storage_provider", "storage_key", "writer_state",
+                "provider_phase", "multipart_upload_id", "cancelled", "created_at", "updated_at", "reserved_by",
+                "single_dispatch"));
+            for (String name : PROTECTED_TENANT_TABLES)
             {
+                assertNoTablePrivileges(runtime, table(schema, name));
                 for (String privilege : List.of("SELECT", "INSERT", "UPDATE", "REFERENCES"))
                 {
                     assertFalse(queryBoolean(runtime,
@@ -506,6 +511,13 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
                 deny(runtime, "TRUNCATE " + alerts);
                 deny(runtime, "TRUNCATE " + table(schema, "patients"));
                 deny(runtime, "DELETE FROM " + table(schema, "patient_contacts") + " WHERE false");
+                deny(runtime, "DELETE FROM " + table(schema, "patient_document_upload_attempts") + " WHERE false");
+                deny(runtime, "DELETE FROM " + table(schema, "patient_document_deletions") + " WHERE false");
+                deny(runtime, "DELETE FROM " + table(schema, "patient_documents") + " WHERE false");
+                for (String name : PROTECTED_TENANT_TABLES)
+                {
+                    deny(runtime, "DELETE FROM " + table(schema, name) + " WHERE false");
+                }
                 deny(runtime, "UPDATE " + table(schema, "audit_logs") + " SET operation = 'DELETE'");
                 deny(runtime, "DELETE FROM " + table(schema, "audit_logs"));
                 deny(runtime, "TRUNCATE " + table(schema, "audit_logs"));
@@ -536,7 +548,7 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
                         "SELECT pg_catalog.has_table_privilege(current_user, ?, ?)",
                         table(schema, "future_runtime_table"), privilege), privilege);
                 }
-                assertSequencePrivileges(runtime, schema);
+                assertSequencePrivileges(runtime, schema, latestSequenceGrants(schema));
                 runtime.setAutoCommit(false);
                 try
                 {
@@ -613,6 +625,92 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
             + "WHERE n.nspname = ? AND r.rolname <> 'docukore_test_runner'", Long.class, schema));
     }
 
+    private Map<String, List<String>> latestPlatformSequenceGrants()
+    {
+        return Map.of("cabinet_schema_number_seq", USAGE_SELECT);
+    }
+
+    private Map<String, List<String>> latestTenantTableGrants()
+    {
+        return Map.ofEntries(
+            Map.entry("patients", DML),
+            Map.entry("patient_contacts", READ_INSERT),
+            Map.entry("audit_logs", READ_INSERT),
+            Map.entry("consultations", READ_INSERT_DELETE),
+            Map.entry("patient_allergies", READ_INSERT_DELETE),
+            Map.entry("patient_conditions", READ_INSERT_DELETE),
+            Map.entry("patient_medical_alerts", List.of("DELETE")),
+            Map.entry("agenda_settings", READ),
+            Map.entry("appointments", READ_INSERT),
+            Map.entry("appointment_events", READ_INSERT),
+            Map.entry("prescription_designs", READ_INSERT),
+            Map.entry("prescription_print_jobs", READ_INSERT_DELETE),
+            Map.entry("prescription_print_job_serials", READ_INSERT_DELETE),
+            Map.entry("patient_documents", READ_INSERT),
+            Map.entry("patient_document_deletions", READ_INSERT),
+            Map.entry("patient_document_upload_attempts", READ),
+            Map.entry("patient_names", List.of()),
+            Map.entry("patient_identifiers", List.of()),
+            Map.entry("patient_administrative_identity", List.of()),
+            Map.entry("patient_addresses", List.of()),
+            Map.entry("patient_emergency_contacts", List.of()),
+            Map.entry("staff_profiles", List.of()),
+            Map.entry("import_batches", List.of()),
+            Map.entry("import_staging_records", List.of()),
+            Map.entry("import_source_snapshots", List.of()),
+            Map.entry("import_candidate_matches", List.of()),
+            Map.entry("import_events", List.of()),
+            Map.entry("import_errors", List.of()),
+            Map.entry("flyway_schema_history_tenant", List.of()));
+    }
+
+    private Map<String, List<String>> latestTenantSequenceGrants()
+    {
+        return Map.of(
+            "patient_number_seq", USAGE_SELECT,
+            "prescription_serial_seq", USAGE_ONLY);
+    }
+
+    private Map<String, List<String>> latestSequenceGrants(String schema)
+    {
+        Map<String, List<String>> grants = new HashMap<>(
+            schema.equals(platformSchema) ? latestPlatformSequenceGrants() : latestTenantSequenceGrants());
+        grants.put("future_runtime_seq", USAGE_SELECT);
+        return grants;
+    }
+
+    private void assertTenantFunctionPrivileges(Connection runtime, String schema) throws SQLException
+    {
+        for (String signature : List.of(
+            "patient_deletion_impact(uuid,uuid)",
+            "patient_document_deletion_impact(uuid,uuid)",
+            "patient_document_target_ids(uuid)",
+            "patient_document_erasure_ready(uuid)",
+            "patient_document_candidate(uuid,text,text,bigint,text,text,text,text)",
+            "patient_document_mark_deleting(uuid)",
+            "patient_document_remove_attempt(uuid)",
+            "patient_document_discard_candidate(uuid)",
+            "patient_document_remove(uuid,uuid)",
+            "patient_document_remove_targets(uuid,uuid)",
+            "patient_document_deletions_due(uuid,text)"))
+        {
+            int arguments = signature.indexOf('(');
+            String function = table(schema, signature.substring(0, arguments)) + signature.substring(arguments);
+            assertTrue(queryBoolean(runtime,
+                "SELECT pg_catalog.has_function_privilege(current_user, ?, 'EXECUTE')", function), signature);
+        }
+        String privateFunction = table(schema, "patient_document_finalize_erasure") + "(uuid,uuid,uuid)";
+        assertFalse(queryBoolean(runtime,
+            "SELECT pg_catalog.has_function_privilege(current_user, ?, 'EXECUTE')", privateFunction));
+        assertEquals(0L, queryLong(runtime, """
+            SELECT count(*) FROM pg_catalog.pg_proc p
+                CROSS JOIN LATERAL pg_catalog.aclexplode(
+                    COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))) acl
+                WHERE p.pronamespace = (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = ?)
+                    AND acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+            """, schema));
+    }
+
     private void assertTableMatrix(Connection runtime, String schema, Map<String, List<String>> grants)
         throws SQLException
     {
@@ -621,13 +719,18 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
         assertTrue(tables.containsAll(grants.keySet()));
         for (String name : tables)
         {
-            List<String> allowed = grants.getOrDefault(name, List.of());
-            for (String privilege : TABLE_PRIVILEGES)
-            {
-                assertEquals(allowed.contains(privilege), queryBoolean(runtime,
-                    "SELECT pg_catalog.has_table_privilege(current_user, ?, ?)", table(schema, name), privilege),
-                    name + " " + privilege);
-            }
+            assertTablePrivileges(runtime, schema, name, grants.getOrDefault(name, List.of()));
+        }
+    }
+
+    private void assertTablePrivileges(Connection runtime, String schema, String name, List<String> allowed)
+        throws SQLException
+    {
+        for (String privilege : TABLE_PRIVILEGES)
+        {
+            assertEquals(allowed.contains(privilege), queryBoolean(runtime,
+                "SELECT pg_catalog.has_table_privilege(current_user, ?, ?)", table(schema, name), privilege),
+                name + " " + privilege);
         }
     }
 
@@ -693,19 +796,23 @@ class RuntimeDatabasePrivilegesIntegrationTest extends SharedPostgresTest
         assertEquals(0L, queryLong(runtime, "SELECT count(*) FROM " + impact + "(?, ?)", cabinet, patient));
     }
 
-    private void assertSequencePrivileges(Connection runtime, String schema) throws SQLException
+    private void assertSequencePrivileges(Connection runtime, String schema, Map<String, List<String>> expected)
+        throws SQLException
     {
         List<String> sequences = jdbc.queryForList(
             "SELECT sequencename FROM pg_catalog.pg_sequences WHERE schemaname = ?", String.class, schema);
+        assertEquals(expected.size(), sequences.size());
+        assertTrue(sequences.containsAll(expected.keySet()));
         for (String sequence : sequences)
         {
+            List<String> allowed = expected.getOrDefault(sequence, List.of());
             String qualified = table(schema, sequence);
-            assertTrue(queryBoolean(runtime,
-                "SELECT pg_catalog.has_sequence_privilege(current_user, ?, 'USAGE')", qualified));
-            assertTrue(queryBoolean(runtime,
-                "SELECT pg_catalog.has_sequence_privilege(current_user, ?, 'SELECT')", qualified));
-            assertFalse(queryBoolean(runtime,
-                "SELECT pg_catalog.has_sequence_privilege(current_user, ?, 'UPDATE')", qualified));
+            for (String privilege : List.of("USAGE", "SELECT", "UPDATE"))
+            {
+                assertEquals(allowed.contains(privilege), queryBoolean(runtime,
+                    "SELECT pg_catalog.has_sequence_privilege(current_user, ?, ?)", qualified, privilege),
+                    sequence + " " + privilege);
+            }
         }
     }
 

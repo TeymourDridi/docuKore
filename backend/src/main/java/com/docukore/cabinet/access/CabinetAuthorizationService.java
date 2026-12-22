@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 
 import com.docukore.cabinet.membership.CabinetMembership;
 import com.docukore.cabinet.membership.MembershipPermissionRepository;
+import com.docukore.cabinet.membership.CabinetMembershipRepository;
 
 /**
  * Centralized cabinet authorization service.
@@ -173,11 +174,6 @@ public class CabinetAuthorizationService
      * @param canManageDeletionPermission whether the actor may delegate deletion
      */
     public record DeletionCapabilities(boolean canDeleteRecords, boolean canManageDeletionPermission)
-    {
-    }
-
-    /** More than one available cabinet makes server-side resolution ambiguous. */
-    public static final class CabinetSelectionRequired extends RuntimeException
     {
     }
 }

@@ -1,16 +1,30 @@
 /**
- * Patient domain model and related enumerations.
+ * Core patient chart module: patient identity, medical information and original documents.
  *
- * <p>This package contains the core patient domain entities, value objects,
- * and enumerations used within a medical cabinet's clinical data.
+ * <p>Owns the {@code Patient} aggregate, creation, listing, detail reads, updates, parent-first
+ * locking and permanent deletion orchestration. The {@code medical} (allergies, chronic conditions,
+ * medical alerts) and {@code document} (uploads, storage, transfer, durable erasure) subpackages
+ * remain internal to this module because patient deletion, locking and error translation collaborate
+ * tightly across the patient chart lifecycle.
  *
- * <p>Key concepts:
- * <ul>
- *   <li>Patient identity and demographics</li>
- *   <li>Birth date precision handling for medical records</li>
- *   <li>Tenant-isolated patient data</li>
- * </ul>
- *
- * @since 1.0.0
+ * <p>Exposes the narrow {@code chart} named interface ({@link com.docukore.cabinet.patient.PatientNotFound},
+ * {@link com.docukore.cabinet.patient.PatientRecordLock},
+ * {@link com.docukore.cabinet.patient.PatientDeletionService},
+ * {@link com.docukore.cabinet.patient.ClinicalRecordNotFound} and
+ * {@link com.docukore.cabinet.patient.document.PatientDocumentDeletionStatus}) for
+ * {@code cabinet.consultation}.
  */
+@org.springframework.modulith.ApplicationModule(
+    displayName = "Cabinet Patient",
+    allowedDependencies = {
+        "audit",
+        "cabinet.access",
+        "cabinet.membership::role-lookup",
+        "identity",
+        "tenant",
+        "infrastructure::configuration",
+        "infrastructure::diagnostics",
+        "infrastructure::web"
+    }
+)
 package com.docukore.cabinet.patient;

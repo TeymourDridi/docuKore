@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Tenant V15 persistence contract against the existing PostgreSQL service and invocation-owned schemas. */
+/** Final tenant V12 persistence contract against the existing PostgreSQL service and invocation-owned schemas. */
 class AppointmentMigrationIntegrationTest extends SharedPostgresTest
 {
     /** All supported scheduling states, including historical states that continue to reserve their interval. */
@@ -48,20 +48,20 @@ class AppointmentMigrationIntegrationTest extends SharedPostgresTest
     }
 
     @Test
-    void freshSchemasValidateAndHaveIndependentHistoriesSettingsAndAppointments()
+    void freshSchemasHaveExactFinalInventoryAndIndependentSettingsAndAppointments()
     {
         var extensions = jdbc.queryForList("SELECT extname FROM pg_catalog.pg_extension ORDER BY extname",
             String.class);
         String first = tenant("latest");
         String second = tenant("latest");
         List<String> versions = List.of(
-            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17");
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
         for (String schema : List.of(first, second))
         {
             assertEquals(versions, jdbc.queryForList("SELECT version FROM " + schema
                 + ".flyway_schema_history_tenant WHERE success AND version IS NOT NULL ORDER BY installed_rank",
                 String.class));
-            assertEquals(23, jdbc.queryForObject("SELECT count(*) FROM information_schema.tables"
+            assertEquals(28, jdbc.queryForObject("SELECT count(*) FROM information_schema.tables"
                 + " WHERE table_schema = ? AND table_type = 'BASE TABLE'"
                 + " AND table_name <> 'flyway_schema_history_tenant'", Integer.class, schema));
             assertDoesNotThrow(() -> tenantFlyway(schema, "latest").validate());
@@ -87,57 +87,6 @@ class AppointmentMigrationIntegrationTest extends SharedPostgresTest
             () -> appointment(jdbc, second, patient, START, 30, "SCHEDULED"));
         assertDatabaseError("23503", "appointment_events_appointment_fk",
             () -> event(jdbc, second, appointment, 1, "CREATED"));
-    }
-
-    @Test
-    void v14ToV15UpgradePreservesEveryOriginalHistoryRowChecksumAndExistingTableRow()
-    {
-        String schema = tenant("14");
-        UUID patient = patient(schema);
-        jdbc.update("UPDATE " + schema + ".patients SET initial_note = 'Fictional preserved note' WHERE id = ?",
-            patient);
-        jdbc.update("INSERT INTO " + schema + ".patient_contacts"
-            + " (id, patient_id, contact_type, value, value_normalized, is_current, created_at)"
-            + " VALUES (?, ?, 'PHONE', 'Fictional original input', '+21620999888', true, ?)",
-            UUID.randomUUID(), patient, START);
-        jdbc.update("INSERT INTO " + schema + ".consultations"
-            + " (id, patient_id, consultation_date, note, created_at, updated_at)"
-            + " VALUES (?, ?, ?, 'Fictional preserved consultation', ?, ?)",
-            UUID.randomUUID(), patient, START, START, START);
-        jdbc.update("INSERT INTO " + schema + ".patient_conditions"
-            + " (id, patient_id, condition_name, note, created_at, updated_at, created_by)"
-            + " VALUES (?, ?, 'Fictional condition', 'Fictional preserved condition note', ?, ?, ?)",
-            UUID.randomUUID(), patient, START, START, ACTOR);
-        jdbc.update("INSERT INTO " + schema + ".patient_allergies"
-            + " (id, patient_id, allergen_type, allergen_name, reaction_severity, created_at, updated_at)"
-            + " VALUES (?, ?, 'OTHER', 'Fictional allergen', 'UNKNOWN', ?, ?)",
-            UUID.randomUUID(), patient, START, START);
-        var history = jdbc.queryForList("SELECT * FROM " + schema
-            + ".flyway_schema_history_tenant ORDER BY installed_rank");
-        assertEquals(14, history.size());
-        history.forEach(row -> assertNotNull(row.get("checksum")));
-        Map<String, List<String>> originalRows = new LinkedHashMap<>();
-        for (String table : jdbc.queryForList("SELECT table_name FROM information_schema.tables"
-            + " WHERE table_schema = ? AND table_type = 'BASE TABLE'"
-            + " AND table_name <> 'flyway_schema_history_tenant' ORDER BY table_name", String.class, schema))
-        {
-            originalRows.put(table, rows(schema, table));
-        }
-        assertEquals(19, originalRows.size());
-
-        var appointmentMigration = tenantFlyway(schema, "15");
-        assertEquals(1, appointmentMigration.migrate().migrationsExecuted);
-
-        assertEquals(history, jdbc.queryForList("SELECT * FROM " + schema
-            + ".flyway_schema_history_tenant WHERE version::integer <= 14 ORDER BY installed_rank"));
-        assertEquals(15, jdbc.queryForObject("SELECT max(version::integer) FROM " + schema
-            + ".flyway_schema_history_tenant WHERE success", Integer.class));
-        originalRows.forEach((table, original) -> assertEquals(original, rows(schema, table), table));
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".appointments", Integer.class));
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".appointment_events", Integer.class));
-        assertSchemaContract(schema);
-        assertDoesNotThrow(appointmentMigration::validate);
-        assertEquals(0, appointmentMigration.migrate().migrationsExecuted);
     }
 
     @Test
@@ -579,12 +528,6 @@ class AppointmentMigrationIntegrationTest extends SharedPostgresTest
     private void assertCheckViolation(org.junit.jupiter.api.function.Executable action)
     {
         assertEquals("23514", databaseFailure(action).getSQLState());
-    }
-
-    private List<String> rows(String schema, String table)
-    {
-        return jdbc.queryForList("SELECT to_jsonb(t)::text FROM " + schema + "." + table
-            + " t ORDER BY to_jsonb(t)::text", String.class);
     }
 
     private UUID patient(String schema)

@@ -11,7 +11,7 @@
   border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius-lg);
   background: var(--dk-surface);
-  box-shadow: var(--dk-shadow);
+  box-shadow: var(--dk-shadow-card);
 }
 
 .agenda-header,
@@ -84,6 +84,11 @@ button {
   font-weight: 600;
   line-height: 1.4;
   cursor: pointer;
+  transition:
+    background-color var(--dk-transition),
+    border-color var(--dk-transition),
+    color var(--dk-transition),
+    box-shadow var(--dk-transition);
 }
 
 button:not(:disabled):not(.primary):not(.danger):not(.danger-action):hover {
@@ -126,8 +131,8 @@ button.danger {
 }
 
 button.danger:hover:not(:disabled) {
-  background: #731d1d;
-  border-color: #731d1d;
+  background: var(--dk-danger-hover);
+  border-color: var(--dk-danger-hover);
 }
 
 button.danger-action {
@@ -141,7 +146,7 @@ button.danger-action:hover:not(:disabled) {
 }
 
 .day-heading {
-  border-block: 1px solid var(--dk-border);
+  border-block: 1px solid var(--dk-border-subtle);
   padding-block: 0.9rem;
 }
 
@@ -160,7 +165,7 @@ button.danger-action:hover:not(:disabled) {
 }
 
 .today {
-  border-color: #c5ded9;
+  border-color: var(--dk-accent-border);
   background: var(--dk-accent-soft);
   color: var(--dk-accent-hover);
 }
@@ -243,15 +248,21 @@ button.danger-action:hover:not(:disabled) {
   border-inline-start: 4px solid var(--dk-accent);
   border-radius: var(--dk-radius);
   background: var(--dk-surface);
-  box-shadow: 0 2px 10px rgb(24 43 58 / 4%);
+  box-shadow: var(--dk-shadow-sm);
   transition:
-    border-color 140ms ease,
-    box-shadow 140ms ease;
+    border-color var(--dk-transition),
+    box-shadow var(--dk-transition),
+    transform var(--dk-transition);
 }
 
 .booking:hover {
   border-color: var(--dk-border-strong);
-  box-shadow: 0 4px 14px rgb(24 43 58 / 6%);
+  box-shadow: 0 6px 18px rgb(24 43 58 / 8%);
+  transform: translateY(-1px);
+}
+
+.booking.cancelled:hover {
+  transform: none;
 }
 
 .booking.cancelled {
@@ -322,14 +333,14 @@ button.danger-action:hover:not(:disabled) {
 }
 
 .status[data-status='IN_PROGRESS'] {
-  border-color: #bfe0d8;
+  border-color: var(--dk-accent-border);
   background: var(--dk-accent-soft);
   color: var(--dk-accent-hover);
 }
 
 .status[data-status='ARRIVED'],
 .status[data-status='COMPLETED'] {
-  border-color: #b7dec3;
+  border-color: var(--dk-success-border);
   background: var(--dk-success-soft);
   color: var(--dk-success);
 }
@@ -389,7 +400,7 @@ button.danger-action:hover:not(:disabled) {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
   gap: 1rem;
-  padding: 0.95rem 1rem;
+  padding: 1rem 1.1rem;
   border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius);
   background: var(--dk-surface-soft);
@@ -417,7 +428,7 @@ a {
   gap: 0.65rem 1rem;
   margin-block: 1rem 0;
   padding-block: 0.9rem;
-  border-block: 1px solid var(--dk-border);
+  border-block: 1px solid var(--dk-border-subtle);
 }
 
 .details-text dt {
@@ -539,5 +550,11 @@ a {
 
   .details-text dd + dt {
     margin-block-start: 0.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .booking:hover {
+    transform: none;
   }
 }

@@ -2,11 +2,10 @@ package com.docukore.cabinet.prescription;
 
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
-import com.docukore.tenant.AuthorizedCabinetAccess;
+import com.docukore.cabinet.access.AuthorizedCabinetAccess;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.InputStream;
@@ -38,14 +37,14 @@ public class PrescriptionSerialService
     public PrescriptionSerialService(CurrentAccount currentAccount, CabinetAuthorizationService authorization,
         AuthorizedCabinetAccess cabinetAccess, PrescriptionDesignRepository designs,
         PrescriptionSerialRepository serials,
-        @Qualifier("transactionManager") PlatformTransactionManager transactionManager)
+        @Qualifier("tenantWriteTransactions") TransactionTemplate writes)
     {
         this.currentAccount = currentAccount;
         this.authorization = authorization;
         this.cabinetAccess = cabinetAccess;
         this.designs = designs;
         this.serials = serials;
-        this.writes = new TransactionTemplate(transactionManager);
+        this.writes = writes;
     }
 
     SerialBatch allocate(String identifier, InputStream body)

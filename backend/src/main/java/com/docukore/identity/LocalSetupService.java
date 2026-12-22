@@ -1,5 +1,7 @@
 package com.docukore.identity;
 
+import com.docukore.infrastructure.configuration.DeploymentProperties;
+
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

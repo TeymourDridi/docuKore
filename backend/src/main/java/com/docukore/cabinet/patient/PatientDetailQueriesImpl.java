@@ -1,11 +1,10 @@
 package com.docukore.cabinet.patient;
 
 import com.docukore.tenant.TenantContext;
+import com.docukore.tenant.TenantPersistenceGuard;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Tuple;
-import org.hibernate.Session;
 import org.hibernate.query.NativeQuery;
-import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
@@ -29,8 +28,8 @@ public class PatientDetailQueriesImpl implements PatientDetailQueries
     public Optional<PatientDetailResponse> findDetail(UUID patientId)
     {
         UUID cabinet = TenantContext.requireCabinetId();
-        String schema = '"' + TenantContext.getSchemaName() + '"';
-        NativeQuery<Tuple> query = joinedSession()
+        String schema = TenantPersistenceGuard.quotedSchema();
+        NativeQuery<Tuple> query = TenantPersistenceGuard.requireSession(entityManagers)
             .createNativeQuery(detailSelect(schema), Tuple.class)
             .addScalar("patient_id", UUID.class)
             .addScalar("patient_number", String.class)
@@ -49,24 +48,15 @@ public class PatientDetailQueriesImpl implements PatientDetailQueries
     public boolean reformatSelectedPhone(UUID patientId, String literal, String normalized)
     {
         UUID cabinet = TenantContext.requireCabinetId();
-        String schema = '"' + TenantContext.getSchemaName() + '"';
-        var query = joinedSession().createNativeQuery(reformatSelectedPhoneSql(schema));
+        String schema = TenantPersistenceGuard.quotedSchema();
+        var query = TenantPersistenceGuard.requireSession(entityManagers).createNativeQuery(
+            reformatSelectedPhoneSql(schema));
         query.setParameter("cabinet", cabinet);
         query.setParameter("patient_id", patientId);
         query.setParameter("new_id", UUID.randomUUID());
         query.setParameter("literal", literal);
         query.setParameter("normalized", normalized);
         return query.executeUpdate() == 1;
-    }
-
-    private Session joinedSession()
-    {
-        var entityManager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
-        if (entityManager == null || !entityManager.isJoinedToTransaction())
-        {
-            throw new IllegalStateException("Patient detail requires a tenant transaction");
-        }
-        return entityManager.unwrap(Session.class);
     }
 
     /**

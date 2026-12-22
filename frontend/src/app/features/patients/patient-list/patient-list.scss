@@ -4,36 +4,43 @@
 }
 
 .directory {
-  padding: clamp(1rem, 2.5vw, 1.75rem);
+  padding: clamp(1.1rem, 2.5vw, 1.85rem);
   border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius-lg);
   background: var(--dk-surface);
-  box-shadow: var(--dk-shadow);
+  box-shadow: var(--dk-shadow-card);
 }
 
 .directory-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 1rem 1.5rem;
+  margin-block-end: 1.25rem;
 }
 
 .directory-header > div {
+  flex: 1 1 20rem;
   min-inline-size: 0;
 }
 
 h1 {
   margin-block: 0 0.35rem;
   color: var(--dk-text);
+  font-size: clamp(1.55rem, 2.3vw, 1.95rem);
+  font-weight: 750;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
   overflow-wrap: break-word;
 }
 
 .intro {
-  max-inline-size: 65ch;
-  margin-block: 0 1.4rem;
+  max-inline-size: 62ch;
+  margin: 0;
   color: var(--dk-muted);
   font-size: 0.9375rem;
-  line-height: 1.6;
+  line-height: 1.55;
 }
 
 .primary,
@@ -42,29 +49,42 @@ h1 {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 0.45rem;
   min-block-size: var(--dk-control-height);
-  padding: 0.5rem 0.95rem;
+  padding: 0.55rem 1rem;
   border: 1px solid var(--dk-border-strong);
   border-radius: var(--dk-radius);
   background: var(--dk-surface);
   color: var(--dk-text);
   font-size: 0.875rem;
-  font-weight: 600;
+  font-weight: 650;
   line-height: 1.4;
+  transition:
+    background-color var(--dk-transition),
+    border-color var(--dk-transition),
+    color var(--dk-transition),
+    box-shadow var(--dk-transition);
 }
 
 .primary {
   flex: none;
-  margin-block-start: 0;
   border-color: var(--dk-accent);
   background: var(--dk-accent);
   color: var(--dk-surface);
+  box-shadow: var(--dk-shadow-sm);
+}
+
+.button-icon {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
 }
 
 .primary[aria-expanded='true'] {
-  background: var(--dk-accent-soft);
   border-color: var(--dk-accent);
+  background: var(--dk-accent-soft);
   color: var(--dk-accent-hover);
+  box-shadow: none;
 }
 
 .primary:not(:disabled):hover {
@@ -82,8 +102,9 @@ h1 {
 .success:not(:empty),
 #patient-directory-status:not(:empty) .success {
   margin-block: 0 1rem;
-  padding: 0.75rem 0.9rem;
-  border-inline-start: 3px solid var(--dk-success);
+  padding: 0.75rem 0.95rem;
+  border: 1px solid var(--dk-success-border);
+  border-inline-start: 4px solid var(--dk-success);
   border-radius: var(--dk-radius);
   background: var(--dk-success-soft);
   color: var(--dk-success);
@@ -94,19 +115,23 @@ h1 {
 .search-field {
   display: grid;
   gap: 0.4rem;
-  max-inline-size: 36rem;
-  margin-block-end: 1.25rem;
+  max-inline-size: 42rem;
+  margin-block-end: 1.15rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface-subtle);
 }
 
 .search-field label {
   color: var(--dk-text);
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: 0.8125rem;
+  font-weight: 650;
 }
 
 .search-control {
   display: flex;
-  align-items: stretch;
+  align-items: center;
   gap: 0.5rem;
 }
 
@@ -118,7 +143,7 @@ h1 {
 
 .search-icon {
   position: absolute;
-  inset-inline-start: 0.8rem;
+  inset-inline-start: 0.85rem;
   inset-block-start: 50%;
   transform: translateY(-50%);
   inline-size: 1.05rem;
@@ -130,14 +155,17 @@ h1 {
 .search-control input {
   inline-size: 100%;
   min-inline-size: 0;
-  min-block-size: var(--dk-control-height);
+  min-block-size: 2.65rem;
   padding-block: 0.55rem;
-  padding-inline: 2.35rem 0.8rem;
+  padding-inline: 2.45rem 0.9rem;
   border: 1px solid var(--dk-border-strong);
   border-radius: var(--dk-radius);
   background: var(--dk-surface);
   color: var(--dk-text);
   font-size: 0.9375rem;
+  transition:
+    border-color var(--dk-transition),
+    box-shadow var(--dk-transition);
 }
 
 .search-control input::placeholder {
@@ -149,16 +177,32 @@ h1 {
   border-color: var(--dk-accent);
 }
 
+.search-control input:focus-visible {
+  border-color: var(--dk-accent);
+  outline: 2px solid var(--dk-accent);
+  outline-offset: 1px;
+  box-shadow: var(--dk-focus-ring);
+}
+
+.clear-search {
+  flex: none;
+  min-block-size: var(--dk-control-height-sm);
+  background: var(--dk-surface);
+}
+
 .table-scroll {
   max-inline-size: 100%;
-  overflow-x: auto;
+  overflow: auto;
   border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  box-shadow: var(--dk-shadow-sm);
 }
 
 table {
   inline-size: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   text-align: start;
   font-size: 0.9375rem;
 }
@@ -170,20 +214,32 @@ caption {
 th,
 td {
   padding: 0.85rem 1rem;
-  border-block-end: 1px solid var(--dk-border);
   text-align: start;
   vertical-align: middle;
 }
 
-th {
+thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  padding-block: 0.72rem;
+  border-block-end: 1px solid var(--dk-border);
   background: var(--dk-surface-soft);
   color: var(--dk-muted);
-  font-size: 0.8125rem;
-  font-weight: 650;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+td {
+  border-block-end: 1px solid var(--dk-border-subtle);
 }
 
 td:not(.name-cell) {
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .name-cell {
@@ -194,7 +250,7 @@ td:not(.name-cell) {
 }
 
 tbody tr {
-  transition: background-color 120ms ease;
+  transition: background-color var(--dk-transition);
 }
 
 tbody tr:last-child td {
@@ -208,19 +264,20 @@ tbody tr:focus-within {
 
 .patient-number bdi {
   display: inline-block;
-  padding: 0.15rem 0.5rem;
+  padding: 0.16rem 0.55rem;
   border: 1px solid var(--dk-border);
-  border-radius: 0.4rem;
+  border-radius: 999px;
   background: var(--dk-surface-soft);
   color: var(--dk-text);
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
   font-variant-numeric: tabular-nums;
-  font-size: 0.8125rem;
-  font-weight: 600;
 }
 
 .patient-link {
   color: var(--dk-accent-hover);
-  font-weight: 650;
+  font-weight: 700;
   text-decoration: none;
   text-underline-offset: 0.2em;
 }
@@ -231,24 +288,63 @@ tbody tr:focus-within {
   text-decoration-thickness: 2px;
 }
 
+.unavailable {
+  color: var(--dk-muted);
+  font-style: italic;
+}
+
 .status,
 .empty-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
   margin: 0;
-  padding: 1.5rem 1.25rem;
+  padding: 2rem 1.25rem;
   border: 1px dashed var(--dk-border-strong);
   border-radius: var(--dk-radius);
   background: var(--dk-surface-subtle);
   color: var(--dk-muted);
+  font-size: 0.9375rem;
   text-align: center;
+}
+
+.spinner {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  border: 2px solid var(--dk-border-strong);
+  border-inline-start-color: var(--dk-accent);
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .spinner {
+    animation: spin 0.8s linear infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .error-state {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.85rem 1rem;
-  border-inline-start: 3px solid var(--dk-danger);
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--dk-danger-border);
+  border-inline-start: 4px solid var(--dk-danger);
   border-radius: var(--dk-radius);
   background: var(--dk-danger-soft);
   color: var(--dk-danger);
@@ -256,19 +352,28 @@ tbody tr:focus-within {
 
 .error-state p {
   margin: 0;
+  font-weight: 600;
 }
 
 .pagination {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.75rem 1rem;
   margin-block-start: 1rem;
+  padding-block-start: 0.9rem;
+  border-block-start: 1px solid var(--dk-border);
 }
 
 .page-summary {
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius-sm);
+  background: var(--dk-surface-subtle);
   color: var(--dk-muted);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -276,6 +381,11 @@ tbody tr:focus-within {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+.page-controls .secondary {
+  min-block-size: var(--dk-control-height-sm);
+  padding: 0.4rem 0.85rem;
 }
 
 button:disabled {
@@ -298,16 +408,20 @@ button:disabled {
   white-space: nowrap;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .directory-header {
     align-items: stretch;
     flex-direction: column;
-    gap: 0;
+    gap: 0.85rem;
     margin-block-end: 1rem;
   }
 
-  .intro {
-    margin-block-end: 1rem;
+  .directory-header > div {
+    flex-basis: auto;
+  }
+
+  .primary {
+    inline-size: 100%;
   }
 
   .search-control {
@@ -322,6 +436,8 @@ button:disabled {
     overflow: visible;
     border: 0;
     border-radius: 0;
+    background: transparent;
+    box-shadow: none;
   }
 
   table,
@@ -341,12 +457,12 @@ button:disabled {
 
   tbody tr {
     display: grid;
-    gap: 0.45rem;
-    padding: 0.9rem;
+    gap: 0;
+    padding: 0.55rem 1rem;
     border: 1px solid var(--dk-border);
     border-radius: var(--dk-radius);
     background: var(--dk-surface);
-    box-shadow: 0 2px 8px rgb(24 43 58 / 4%);
+    box-shadow: var(--dk-shadow-sm);
   }
 
   td,
@@ -358,32 +474,34 @@ button:disabled {
     gap: 0.75rem;
     min-inline-size: 0;
     max-inline-size: none;
-    padding: 0.15rem 0;
-    border-block-end: 0;
+    padding: 0.45rem 0;
+    border-block-end: 1px solid var(--dk-border-subtle);
     white-space: normal;
     text-align: end;
     overflow-wrap: break-word;
+  }
+
+  td:last-child {
+    border-block-end: 0;
   }
 
   td::before {
     content: attr(data-label);
     flex: 0 0 auto;
     color: var(--dk-muted);
-    font-size: 0.8125rem;
-    font-weight: 600;
+    font-size: 0.78rem;
+    font-weight: 650;
     text-align: start;
-  }
-
-  .patient-number {
-    padding-block-end: 0.45rem;
-    margin-block-end: 0.15rem;
-    border-block-end: 1px solid var(--dk-border);
   }
 
   .pagination,
   .error-state {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .page-summary {
+    align-self: flex-start;
   }
 
   .page-controls > button {

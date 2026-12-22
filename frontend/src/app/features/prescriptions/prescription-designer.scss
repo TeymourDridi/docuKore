@@ -20,39 +20,55 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 0;
   border: 1px solid var(--dk-border);
-  border-radius: 0.6rem;
+  border-radius: var(--dk-radius);
   background: var(--dk-surface);
+  box-shadow: var(--dk-shadow-sm);
 }
 
 .rx-editor-header,
 .rx-editor-footer,
 .rx-properties {
   min-inline-size: 0;
-  padding: 0.65rem 0.75rem;
+  padding: 0.75rem 0.85rem;
 }
 
 .rx-editor-header {
   display: grid;
-  gap: 0.45rem;
-  border-block-end: 1px solid var(--dk-border);
+  gap: 0.55rem;
+  border-block-end: 1px solid var(--dk-border-subtle);
+  background: var(--dk-surface-subtle);
+  border-start-start-radius: var(--dk-radius);
+  border-start-end-radius: var(--dk-radius);
 }
 
 .rx-editor-footer {
   display: grid;
-  gap: 0.35rem;
-  border-block-start: 1px solid var(--dk-border);
+  gap: 0.4rem;
+  border-block-start: 1px solid var(--dk-border-subtle);
+  background: var(--dk-surface-subtle);
+  border-end-start-radius: var(--dk-radius);
+  border-end-end-radius: var(--dk-radius);
 }
 
 .rx-designer-form .rx-save {
+  border-color: var(--dk-accent);
+  background: var(--dk-accent);
+  color: var(--dk-surface);
+  box-shadow: 0 2px 8px rgb(8 127 120 / 18%);
+}
+
+.rx-designer-form .rx-save:hover:not(:disabled) {
   border-color: var(--dk-accent-hover);
   background: var(--dk-accent-hover);
-  color: #fff;
+  color: var(--dk-surface);
+  box-shadow: 0 4px 12px rgb(8 127 120 / 22%);
 }
 
 .rx-editor-heading,
 .rx-preview-heading h3 {
   scroll-margin-block-start: var(--rx-header-gap);
   font-size: 1rem;
+  font-weight: 650;
 }
 
 .rx-preview-heading {
@@ -67,26 +83,30 @@
   margin: 0;
   padding: 0;
   border: 0;
-  gap: 0.65rem;
+  gap: 0.75rem;
 }
 
 .rx-property-group {
   display: grid;
-  gap: 0.4rem;
-  padding-block-start: 0.55rem;
-  border-block-start: 1px solid var(--dk-border);
+  gap: 0.45rem;
+  padding-block-start: 0.65rem;
+  border-block-start: 1px solid var(--dk-border-subtle);
 }
 
 .rx-property-group h4 {
   margin: 0;
-  font-size: 0.9rem;
+  color: var(--dk-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .rx-compact-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
-  gap: 0.4rem 0.6rem;
+  gap: 0.45rem 0.65rem;
 }
 
 .rx-compact-grid > * {
@@ -98,14 +118,14 @@
 }
 
 .rx-designer-form :is(input:not([type='checkbox']), select) {
-  min-block-size: 2rem;
+  min-block-size: var(--dk-control-height-sm);
   min-inline-size: 0;
-  border-color: var(--dk-border);
+  border-color: var(--dk-border-strong);
 }
 
 .rx-designer-form textarea {
   min-inline-size: 0;
-  border-color: var(--dk-border);
+  border-color: var(--dk-border-strong);
   resize: vertical;
 }
 
@@ -117,7 +137,7 @@
 }
 
 .rx-designer-form input[type='color'] {
-  block-size: 2rem;
+  block-size: 2.35rem;
   min-block-size: 0;
 }
 
@@ -140,29 +160,53 @@
   font-size: 0.85rem;
 }
 
+.rx-tool-list {
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: var(--dk-radius-sm);
+  background: var(--dk-surface-subtle);
+}
+
+.rx-more-text {
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--dk-border-subtle);
+  border-radius: var(--dk-radius-sm);
+}
+
 .rx-designer-form summary {
-  padding-block: 0.3rem;
+  padding-block: 0.55rem;
+  font-weight: 600;
   cursor: pointer;
 }
 
 .rx-tool-list > .rx-actions,
 .rx-more-text > .rx-compact-grid {
   margin-block-start: 0.35rem;
+  padding-block-end: 0.35rem;
 }
 
 .rx-designer-form summary:focus-visible,
 .rx-editor-heading:focus-visible,
 .rx-preview-heading h3:focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--dk-accent);
   outline-offset: 2px;
+  box-shadow: var(--dk-focus-ring);
+}
+
+.rx-designer-preview {
+  padding: 0.75rem;
+  border: 1px solid var(--dk-border);
+  border-radius: var(--dk-radius);
+  background: var(--dk-surface);
+  box-shadow: var(--dk-shadow-sm);
 }
 
 .rx-designer-preview .rx-page-scroll {
   --rx-fit-scale: var(--rx-width-scale, 1);
   display: flex;
-  border: 1px solid var(--dk-border);
-  border-radius: 0.6rem;
-  padding: 0.6rem;
+  border: 1px solid var(--dk-border-subtle);
+  border-radius: var(--dk-radius-sm);
+  padding: 0.75rem;
 }
 
 // Fit the actual A5 box as a unit; pointer handling already measures its rendered size.
@@ -170,7 +214,7 @@
   flex: 0 0 auto;
   margin: auto;
   zoom: var(--rx-fit-scale);
-  box-shadow: 0 2px 8px #0002;
+  box-shadow: 0 4px 16px rgb(24 43 58 / 16%);
 }
 
 @media (min-width: 66rem) and (min-height: 28rem) {
@@ -194,12 +238,13 @@
 
   .rx-properties {
     overflow-y: auto;
+    overscroll-behavior: contain;
     scrollbar-gutter: stable;
   }
 
   .rx-designer-preview {
     grid-template-rows: auto minmax(0, 1fr);
-    gap: 0.45rem;
+    gap: 0.5rem;
   }
 
   .rx-designer-preview .rx-page-scroll {

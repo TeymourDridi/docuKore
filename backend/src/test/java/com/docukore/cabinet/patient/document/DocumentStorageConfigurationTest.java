@@ -1,6 +1,6 @@
 package com.docukore.cabinet.patient.document;
 
-import com.docukore.identity.DeploymentProperties;
+import com.docukore.infrastructure.configuration.DeploymentProperties;
 import com.docukore.infrastructure.configuration.ApplicationEnvironment;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

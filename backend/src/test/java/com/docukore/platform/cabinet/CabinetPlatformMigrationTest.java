@@ -75,11 +75,6 @@ public abstract class CabinetPlatformMigrationTest extends SharedPostgresTest
             .load();
     }
 
-    protected void upgrade(String schema)
-    {
-        platformFlyway(schema, "latest").migrate();
-    }
-
     protected void requireTable(String schema, String table)
     {
         assertEquals(1, jdbc.queryForObject("""
@@ -120,29 +115,6 @@ public abstract class CabinetPlatformMigrationTest extends SharedPostgresTest
             "local", "ACTIVE");
     }
 
-    protected UUID cabinet(String schema, UUID ownerId, String name, String schemaName, String status)
-    {
-        UUID id = UUID.randomUUID();
-        jdbc.update("""
-            INSERT INTO %s.cabinets (id, owner_id, name, schema_name,
-                                     provisioning_status, created_at, provisioned_at)
-            VALUES (?, ?, ?, ?, ?, now(), now())
-            """.formatted(schema), id, ownerId, name, schemaName, status);
-        return id;
-    }
-
-    protected Map<String, Object> allocation(String schema, UUID cabinetId, String kind,
-                                          Long number, String schemaName, String status)
-    {
-        UUID reservationId = UUID.randomUUID();
-        jdbc.update("""
-            INSERT INTO %s.cabinet_schema_allocations
-                (reservation_id, cabinet_id, allocation_kind, schema_number, schema_name, allocated_at)
-            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            """.formatted(schema), reservationId, cabinetId, kind, number, schemaName);
-        return Map.of("reservation_id", reservationId, "cabinet_id", cabinetId);
-    }
-
     protected String legacyName(UUID cabinetId)
     {
         return "cabinet_" + cabinetId.toString().replace("-", "");
@@ -166,32 +138,12 @@ public abstract class CabinetPlatformMigrationTest extends SharedPostgresTest
             schemaName);
     }
 
-    protected List<Map<String, Object>> history(String schema, String historyTable)
+    protected void assertSixVersions(String schema)
     {
-        return jdbc.queryForList(
-            "SELECT * FROM " + schema + "." + historyTable + " ORDER BY installed_rank");
-    }
-
-    protected void assertFifteenVersions(String schema)
-    {
-        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"),
+        assertEquals(List.of("1", "2", "3", "4", "5", "6"),
             jdbc.queryForList(
                 "SELECT version FROM " + schema
                     + ".flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank",
                 String.class));
-    }
-
-    protected void legacyCabinet(String schema, UUID owner, UUID cabinetId, String schemaName)
-    {
-        UUID reservationId = UUID.randomUUID();
-        jdbc.update("""
-            INSERT INTO %s.cabinet_schema_allocations
-                (reservation_id, cabinet_id, allocation_kind, schema_name, allocated_at)
-            VALUES (?, ?, 'LEGACY', ?, CURRENT_TIMESTAMP)
-            """.formatted(schema), reservationId, cabinetId, schemaName);
-        jdbc.update("""
-            INSERT INTO %s.cabinets (id, owner_id, name, schema_name, provisioning_status, created_at, provisioned_at)
-            VALUES (?, ?, 'Fictional cabinet', ?, 'ACTIVE', now(), now())
-            """.formatted(schema), cabinetId, owner, schemaName);
     }
 }

@@ -239,21 +239,6 @@ class CabinetSchemaAllocationIntegrationTest extends CabinetPlatformMigrationTes
     }
 
     @Test
-    void platformMigrationPreservesSequenceAndAllocations()
-    {
-        // Start at V10 where cabinet_schema_number_seq and allocation tables are created
-        String schema = platform("isolated", "10");
-        // Upgrade to V11 (latest) where initial_cabinet_registrations is created
-        upgrade(schema);
-        // Now we can create registrations and allocate
-        repository(schema).allocate(localRegistration(schema, "pre-migration"));
-        var after = repository(schema).allocate(localRegistration(schema, "post-migration"));
-        assertEquals("cabinet00001", after.schemaName());
-        assertEquals(2, count(schema, "cabinet_schema_allocations"));
-        assertEquals(2, count(schema, "cabinets"));
-    }
-
-    @Test
     void concurrentAllocationsAreSerializedAndUnique()
         throws InterruptedException
     {
@@ -364,15 +349,6 @@ class CabinetSchemaAllocationIntegrationTest extends CabinetPlatformMigrationTes
                 (reservation_id, cabinet_id, allocation_kind, schema_number, schema_name, allocated_at)
             VALUES (?, ?, 'SEQUENTIAL', ?, ?, CURRENT_TIMESTAMP)
             """.formatted(platformSchema), reservation, cabinet, number, schema);
-    }
-
-    private void insertCabinet(String platformSchema, UUID cabinet, UUID owner, String schema)
-    {
-        jdbc.update("""
-            INSERT INTO %s.cabinets (id, owner_id, name, schema_name,
-                provisioning_status, created_at, provisioned_at)
-            VALUES (?, ?, ?, ?, 'ACTIVE', now(), now())
-            """.formatted(platformSchema), cabinet, owner, "Fictional " + cabinet, schema);
     }
 
     private void receipt(String platformSchema, UUID reservation, UUID cabinet, String schema,

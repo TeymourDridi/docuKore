@@ -1,11 +1,10 @@
 package com.docukore.cabinet.patient;
 
 import com.docukore.tenant.TenantContext;
+import com.docukore.tenant.TenantPersistenceGuard;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Tuple;
-import org.hibernate.Session;
 import org.hibernate.query.NativeQuery;
-import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
@@ -84,13 +83,8 @@ public class PatientListingQueriesImpl implements PatientListingQueries
     public PatientPageResponse findPage(int page, int size, String search)
     {
         UUID cabinet = TenantContext.requireCabinetId();
-        String schema = '"' + TenantContext.getSchemaName() + '"';
-        var entityManager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
-        if (entityManager == null || !entityManager.isJoinedToTransaction())
-        {
-            throw new IllegalStateException("Patient listing requires a tenant transaction");
-        }
-        Session session = entityManager.unwrap(Session.class);
+        String schema = TenantPersistenceGuard.quotedSchema();
+        var session = TenantPersistenceGuard.requireSession(entityManagers);
         String searchPattern = search == null || search.isEmpty() ? null : literalPattern(search);
         String phonePattern = searchPattern == null ? null : normalizedPhonePattern(search);
         String predicates = predicates(schema, searchPattern, phonePattern);

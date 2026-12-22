@@ -6,8 +6,6 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-import javax.sql.DataSource;
-
 /** Checks only the database privileges needed to enable deletion, without reading tenant Flyway history. */
 @Component
 public class TenantDeletionReadiness
@@ -45,9 +43,9 @@ public class TenantDeletionReadiness
     /** Catalog queries run with the existing runtime role. */
     private final JdbcTemplate jdbc;
 
-    public TenantDeletionReadiness(DataSource dataSource)
+    public TenantDeletionReadiness(JdbcTemplate jdbc)
     {
-        this.jdbc = new JdbcTemplate(dataSource);
+        this.jdbc = jdbc;
     }
 
     public boolean isReady()

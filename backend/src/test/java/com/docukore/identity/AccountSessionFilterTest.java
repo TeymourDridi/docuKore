@@ -4,7 +4,9 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import com.docukore.ApiErrorResponses;
+import com.docukore.infrastructure.configuration.DeploymentProperties;
+import com.docukore.infrastructure.diagnostics.DeveloperFailureDetails;
+import com.docukore.infrastructure.web.ApiErrorResponses;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,7 +57,7 @@ class AccountSessionFilterTest
     /** Filter with the real allowlisted deployment configuration and HTTP response writer. */
     private final AccountSessionFilter filter = new AccountSessionFilter(accounts,
         new DeploymentProperties(DeploymentProperties.Mode.LOCAL),
-        new AuthenticationErrors(new ApiErrorResponses(JSON, mock(com.docukore.DeveloperFailureDetails.class))));
+        new AuthenticationErrors(new ApiErrorResponses(JSON, mock(DeveloperFailureDetails.class))));
     /** Real servlet request with fictional sensitive path and query values. */
     private final MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api" + SENSITIVE[4]);
     /** Real servlet response for business contract assertions. */

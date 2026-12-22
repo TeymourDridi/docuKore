@@ -5,11 +5,13 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
-import com.docukore.cabinet.access.CabinetMembershipRepository;
+import com.docukore.cabinet.membership.CabinetMembershipRepository;
 import com.docukore.cabinet.access.Permission;
 import com.docukore.cabinet.access.PermissionManagementReadiness;
 import com.docukore.identity.CurrentAccount;
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
+import com.docukore.cabinet.access.AuthorizedCabinetAccess;
+import com.docukore.cabinet.access.AuthorizedCabinetAccessWithPermissions;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
 import org.hibernate.Session;
@@ -23,6 +25,7 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -82,6 +85,8 @@ class CabinetAccessDiagnosticsTest
     private final ListAppender<ILoggingEvent> console = new ListAppender<>();
     /** No actual SQL, network or database infrastructure. */
     private final DataSource source = mock(DataSource.class);
+    /** JdbcTemplate over the mock datasource. */
+    private final JdbcTemplate jdbc = new JdbcTemplate(source);
     /** Fictional authenticated actor source. */
     private final CurrentAccount accounts = mock(CurrentAccount.class);
     /** Platform association decision, separate from per-operation permissions. */
@@ -89,15 +94,15 @@ class CabinetAccessDiagnosticsTest
     /** Platform permission and cabinet-selection decisions. */
     private final CabinetAuthorizationService grants = mock(CabinetAuthorizationService.class);
     /** Real catalog mapper and opening code use the mock data source. */
-    private final CabinetTenantSchemaMapper mapper = new CabinetTenantSchemaMapper(source);
+    private final CabinetTenantSchemaMapper mapper = new CabinetTenantSchemaMapper(jdbc);
     /** Real gate so failures cannot accidentally be caught by a mocked outer boundary. */
-    private final CabinetTenantAccess tenants = new CabinetTenantAccess(source, mapper,
+    private final CabinetTenantAccess tenants = new CabinetTenantAccess(jdbc, mapper,
         new PlatformProperties("public"));
     /** Real membership gate and scope cleanup. */
     private final AuthorizedCabinetAccess access = new AuthorizedCabinetAccess(accounts, members, tenants);
     /** Read/write and deletion authority are separate decisions. */
     private final AuthorizedCabinetAccessWithPermissions permissions = new AuthorizedCabinetAccessWithPermissions(
-        access, grants, accounts, new TenantDeletionReadiness(source));
+        access, grants, accounts, new TenantDeletionReadiness(jdbc));
 
     @BeforeEach
     void observeRoutes()
@@ -377,7 +382,7 @@ class CabinetAccessDiagnosticsTest
         var query = rows(null, false)[1];
         try (var scope = TenantContext.open(CABINET, SCHEMA))
         {
-            assertThrows(TenantDeletionReadiness.Unavailable.class, () -> new TenantDeletionReadiness(source)
+            assertThrows(TenantDeletionReadiness.Unavailable.class, () -> new TenantDeletionReadiness(jdbc)
                 .requireReady());
             verify(query).setString(1, SCHEMA);
             event("TENANT_DELETION_NOT_READY", "cabinetId=" + CABINET, "schema=" + SCHEMA);
@@ -390,7 +395,7 @@ class CabinetAccessDiagnosticsTest
     {
         var driver = new SQLSyntaxErrorException("Fictional missing grant catalog", "42P01", 23);
         when(rows(null, false)[1].executeQuery()).thenThrow(driver);
-        var readiness = new PermissionManagementReadiness(source, new PlatformProperties("public"));
+        var readiness = new PermissionManagementReadiness(jdbc, new PlatformProperties("public"));
         var failure = assertThrows(DataAccessException.class, readiness::isDeletePermissionReady);
         assertSame(driver, failure.getMostSpecificCause());
         var error = event("PERMISSION_MANAGEMENT_READINESS_FAILED", "stage=CATALOG_QUERY", "reason=DATABASE",
@@ -410,7 +415,7 @@ class CabinetAccessDiagnosticsTest
         when(session.doReturningWork(any())).thenAnswer(call -> call.<ReturningWork<?>>getArgument(0)
             .execute(connection));
         when(connection.prepareStatement(anyString())).thenThrow(driver);
-        var readiness = new PermissionManagementReadiness(source, new PlatformProperties("public"));
+        var readiness = new PermissionManagementReadiness(jdbc, new PlatformProperties("public"));
         var failure = assertThrows(PersistenceException.class, () -> readiness.isWritePermissionReady(manager));
         assertSame(driver, failure.getCause());
         var error = event("PERMISSION_MANAGEMENT_READINESS_FAILED", "stage=TRANSACTION_CATALOG_QUERY",

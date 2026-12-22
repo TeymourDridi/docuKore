@@ -1,11 +1,10 @@
 package com.docukore.cabinet.prescription;
 
 import com.docukore.tenant.TenantContext;
+import com.docukore.tenant.TenantPersistenceGuard;
 import jakarta.persistence.EntityManagerFactory;
-import org.hibernate.Session;
 import org.hibernate.jdbc.ReturningWork;
 import org.springframework.dao.DataAccessResourceFailureException;
-import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 import org.springframework.stereotype.Repository;
 
 import java.sql.SQLException;
@@ -70,18 +69,13 @@ public class PrescriptionDesignRepository
 
     private static String table()
     {
-        return '"' + TenantContext.getSchemaName() + "\".prescription_designs";
+        return TenantPersistenceGuard.quotedSchema() + ".prescription_designs";
     }
 
     private <T> T inTransaction(ReturningWork<T> operation)
     {
         TenantContext.requireCabinetId();
-        var manager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
-        if (manager == null || !manager.isJoinedToTransaction())
-        {
-            throw new IllegalStateException("Prescription persistence requires a tenant transaction");
-        }
-        return manager.unwrap(Session.class).doReturningWork(connection ->
+        return TenantPersistenceGuard.requireSession(entityManagers).doReturningWork(connection ->
         {
             try
             {

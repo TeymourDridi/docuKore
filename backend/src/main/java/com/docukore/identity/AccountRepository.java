@@ -1,14 +1,16 @@
 package com.docukore.identity;
 
 import org.springframework.jdbc.core.JdbcTemplate;
-import com.docukore.platform.PlatformProperties;
+import org.springframework.stereotype.Repository;
+import com.docukore.infrastructure.configuration.PlatformProperties;
+import com.docukore.infrastructure.configuration.DeploymentProperties;
 
-import javax.sql.DataSource;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
+@Repository
 public class AccountRepository
 {
 
@@ -18,15 +20,10 @@ public class AccountRepository
     /** Database schema name (platform or tenant). */
     private final String schema;
 
-    public AccountRepository(DataSource dataSource)
+    public AccountRepository(JdbcTemplate jdbc, PlatformProperties platform)
     {
-        this(dataSource, "public");
-    }
-
-    public AccountRepository(DataSource dataSource, String schema)
-    {
-        this.jdbc = new JdbcTemplate(dataSource);
-        this.schema = new PlatformProperties(schema).schema();
+        this.jdbc = jdbc;
+        this.schema = platform.schema();
     }
 
     public Optional<Account> find(String username)

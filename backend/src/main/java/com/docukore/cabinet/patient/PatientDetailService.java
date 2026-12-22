@@ -2,11 +2,9 @@ package com.docukore.cabinet.patient;
 
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
-import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
+import com.docukore.cabinet.access.AuthorizedCabinetAccessWithPermissions;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.UUID;
@@ -29,15 +27,13 @@ public class PatientDetailService
     public PatientDetailService(CabinetAuthorizationService authorization,
                                 AuthorizedCabinetAccessWithPermissions cabinetAccess,
                                 CurrentAccount currentAccount, PatientRepository patients,
-                                @Qualifier("transactionManager") PlatformTransactionManager transactionManager)
+                                @Qualifier("tenantReadTransactions") TransactionTemplate reads)
     {
         this.authorization = authorization;
         this.cabinetAccess = cabinetAccess;
         this.currentAccount = currentAccount;
         this.patients = patients;
-        this.reads = new TransactionTemplate(transactionManager);
-        this.reads.setReadOnly(true);
-        this.reads.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        this.reads = reads;
     }
 
     /**
@@ -49,11 +45,6 @@ public class PatientDetailService
     public PatientDetailResponse get(UUID patientId)
     {
         return cabinetAccess.executeRead(authorization.requireSoleAvailableCabinet(currentAccount.requireId()),
-            () -> reads.execute(status -> patients.findDetail(patientId).orElseThrow(NotFound::new)));
-    }
-
-    /** Indistinguishable missing/foreign patient failure without retaining the supplied identifier. */
-    static final class NotFound extends RuntimeException
-    {
+            () -> reads.execute(status -> patients.findDetail(patientId).orElseThrow(PatientNotFound::new)));
     }
 }

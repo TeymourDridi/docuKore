@@ -4,7 +4,7 @@ import com.docukore.audit.AuditService;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.support.AuditFailureLogCapture;
-import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
+import com.docukore.cabinet.access.AuthorizedCabinetAccessWithPermissions;
 import com.docukore.tenant.TenantContext;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -18,6 +18,7 @@ import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.SQLException;
 import java.time.Clock;
@@ -70,7 +71,7 @@ class PatientCreationDiagnosticsTest
         when(patients.save(any(Patient.class))).thenAnswer(call -> call.getArgument(0));
         var audit = mock(AuditService.class);
         var service = new PatientCreationService(authorization, gateway, account, patients, audit, factory,
-            transactions, Clock.systemUTC());
+            new TransactionTemplate(transactions), Clock.systemUTC());
         String state = numberConflict ? "23505" : "23514";
         var driver = new SQLException("Fictional rejected patient tuple", state, 17);
         PersistenceException original = numberConflict
@@ -88,7 +89,7 @@ class PatientCreationDiagnosticsTest
             tenant.when(TenantContext::isPresent).thenReturn(true);
             if (numberConflict)
             {
-                var conflict = assertThrows(PatientCreationService.NumberConflict.class, () -> service.create(request));
+                var conflict = assertThrows(NumberConflict.class, () -> service.create(request));
                 assertSame(original, conflict.getCause());
             } else
             {

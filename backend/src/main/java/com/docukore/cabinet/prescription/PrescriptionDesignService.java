@@ -2,12 +2,10 @@ package com.docukore.cabinet.prescription;
 
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
-import com.docukore.tenant.AuthorizedCabinetAccess;
+import com.docukore.cabinet.access.AuthorizedCabinetAccess;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.InputStream;
@@ -33,16 +31,15 @@ public class PrescriptionDesignService
 
     public PrescriptionDesignService(CurrentAccount currentAccount, CabinetAuthorizationService authorization,
         AuthorizedCabinetAccess cabinetAccess, PrescriptionDesignRepository designs,
-        @Qualifier("transactionManager") PlatformTransactionManager transactionManager)
+        @Qualifier("tenantReadTransactions") TransactionTemplate reads,
+        @Qualifier("tenantWriteTransactions") TransactionTemplate writes)
     {
         this.currentAccount = currentAccount;
         this.authorization = authorization;
         this.cabinetAccess = cabinetAccess;
         this.designs = designs;
-        this.reads = new TransactionTemplate(transactionManager);
-        this.reads.setReadOnly(true);
-        this.reads.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
-        this.writes = new TransactionTemplate(transactionManager);
+        this.reads = reads;
+        this.writes = writes;
     }
 
     ScopedDesign getDesign()

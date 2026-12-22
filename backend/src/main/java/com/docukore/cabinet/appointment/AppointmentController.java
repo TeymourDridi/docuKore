@@ -1,6 +1,7 @@
 package com.docukore.cabinet.appointment;
 
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -94,7 +95,7 @@ public class AppointmentController
         requireOnlyQueryParameters(servletRequest);
         AppointmentResponse response = appointments.create(request);
         return ResponseEntity.created(URI.create("/api/appointments/" + response.id()))
-            .header("Cache-Control", "no-store")
+            .cacheControl(CacheControl.noStore())
             .body(response);
     }
 
@@ -180,6 +181,6 @@ public class AppointmentController
 
     private static <T> ResponseEntity<T> ok(T body)
     {
-        return ResponseEntity.status(HttpStatus.OK).header("Cache-Control", "no-store").body(body);
+        return ResponseEntity.status(HttpStatus.OK).cacheControl(CacheControl.noStore()).body(body);
     }
 }

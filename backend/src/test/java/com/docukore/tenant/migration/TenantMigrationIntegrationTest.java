@@ -2,7 +2,6 @@ package com.docukore.tenant.migration;
 
 import com.docukore.support.PostgresMigrationTest;
 import com.docukore.support.OwnedTestDatabase;
-import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -20,7 +19,6 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -69,18 +67,12 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void patientDocumentsUpgradePreservesHistoryAndEnforcesAssociationAndPrivileges()
+    void patientDocumentsEnforceAssociationAndUseLeastPrivilege()
     {
-        String schema = tenant("18");
+        String schema = tenant("latest");
         UUID first = patient(schema, "DOC001");
         UUID second = patient(schema, "DOC002");
         UUID visit = consult(schema, first, "Fictional document visit.");
-        var before = jdbc.queryForList("SELECT * FROM " + schema
-            + ".flyway_schema_history_tenant ORDER BY installed_rank");
-        assertEquals(1, tenantFlyway(schema, "19").migrate().migrationsExecuted);
-        var after = jdbc.queryForList("SELECT * FROM " + schema
-            + ".flyway_schema_history_tenant ORDER BY installed_rank");
-        assertEquals(before, after.subList(0, before.size()));
         String insert = "INSERT INTO " + schema + ".patient_documents"
             + " (id, patient_id, consultation_id, upload_request_id, original_filename, declared_media_type,"
             + " uploaded_by, category, storage_provider, storage_key, storage_state)"
@@ -133,7 +125,7 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     @Test
     void documentUploadAttemptJournalPreservesReceiptsAndRestrictsCleanup() throws Exception
     {
-        String schema = tenant("19");
+        String schema = tenant("latest");
         UUID parent = patient(schema, "DOC-ATTEMPTS");
         UUID document = UUID.randomUUID();
         String documents = schema + ".patient_documents";
@@ -143,16 +135,6 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
             + "storage_provider,storage_key,storage_state) VALUES (?,?,?,'fictional.pdf','application/pdf',?,"
             + "'FILESYSTEM',?,'UPLOADING')", document, parent, UUID.randomUUID(), UUID.randomUUID(),
             document.toString());
-        var receipt = jdbc.queryForList("SELECT * FROM " + documents);
-        var before = jdbc.queryForList("SELECT * FROM " + schema
-            + ".flyway_schema_history_tenant ORDER BY installed_rank");
-        assertEquals(1, tenantFlyway(schema, "20").migrate().migrationsExecuted);
-        assertEquals(receipt, jdbc.queryForList("SELECT * FROM " + documents));
-        var after = jdbc.queryForList("SELECT * FROM " + schema
-            + ".flyway_schema_history_tenant ORDER BY installed_rank");
-        assertEquals(before, after.subList(0, before.size()));
-        assertEquals("20", history(schema).getLast());
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + attempts, Integer.class));
         assertEquals(List.of("id"), jdbc.queryForList(
             "SELECT k.column_name FROM information_schema.table_constraints c"
                 + " JOIN information_schema.key_column_usage k USING (table_schema, table_name, constraint_name)"
@@ -161,10 +143,21 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM pg_catalog.pg_indexes WHERE schemaname=?"
             + " AND indexname IN ('patient_document_upload_attempts_document_idx',"
             + "'patient_document_upload_attempts_pending_idx')", Integer.class, schema));
-        for (String privilege : List.of("SELECT", "INSERT"))
+        assertTrue(jdbc.queryForObject("SELECT has_table_privilege('docukore_app', ?, 'SELECT')",
+            Boolean.class, attempts));
+        assertFalse(jdbc.queryForObject("SELECT has_table_privilege('docukore_app', ?, 'INSERT')",
+            Boolean.class, attempts));
+        for (String column : List.of("id", "document_id", "owner_id", "instance_id", "storage_provider",
+            "storage_key", "writer_state", "provider_phase", "multipart_upload_id", "cancelled", "created_at",
+            "updated_at", "reserved_by", "single_dispatch"))
         {
-            assertTrue(jdbc.queryForObject("SELECT has_table_privilege('docukore_app', ?, ?)",
-                Boolean.class, attempts, privilege));
+            assertTrue(jdbc.queryForObject("SELECT has_column_privilege('docukore_app', ?, ?, 'INSERT')",
+                Boolean.class, attempts, column));
+        }
+        for (String column : List.of("erased", "settlement_recovery"))
+        {
+            assertFalse(jdbc.queryForObject("SELECT has_column_privilege('docukore_app', ?, ?, 'INSERT')",
+                Boolean.class, attempts, column));
         }
         for (String privilege : List.of("UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"))
         {
@@ -232,120 +225,88 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
             Boolean.class, document));
         jdbc.update("UPDATE " + attempts + " SET writer_state='SETTLED',provider_phase='COMPLETED' WHERE id=?",
             attempt);
+        assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
+            Boolean.class, attempt));
         assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_discard_candidate(?)",
             Boolean.class, document));
-        assertTrue(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
-            Boolean.class, attempt));
-        jdbc.update("INSERT INTO " + attempts
-            + " (id,document_id,owner_id,instance_id,storage_provider,storage_key,writer_state,provider_phase)"
-            + " VALUES (?,?,?,?,'FILESYSTEM',?,'SETTLED','COMPLETED')",
-            attempt, document, owner, instance, document.toString());
         assertTrue(jdbc.queryForObject("SELECT " + schema
             + ".patient_document_candidate(?,'AVAILABLE','application/pdf',10,?,NULL,NULL,NULL)",
             Boolean.class, document, "a".repeat(64)));
+        assertEquals("AVAILABLE", jdbc.queryForObject("SELECT storage_state FROM " + documents + " WHERE id=?",
+            String.class, document));
+
+        UUID disposable = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + documents
+            + " (id,patient_id,upload_request_id,original_filename,declared_media_type,uploaded_by,"
+            + "storage_provider,storage_key,storage_state) VALUES (?,?,?,'fictional.pdf','application/pdf',?,"
+            + "'FILESYSTEM',?,'UPLOADING')", disposable, parent, UUID.randomUUID(), UUID.randomUUID(),
+            disposable.toString());
+        UUID primary = attempt(schema, disposable, "FILESYSTEM", disposable);
+        UUID replay = attempt(schema, disposable, "FILESYSTEM", UUID.randomUUID());
+        markErased(schema, replay);
+        assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_discard_candidate(?)",
+            Boolean.class, disposable));
+        assertTrue(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
+            Boolean.class, replay));
         assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
-            Boolean.class, attempt));
-        UUID replay = UUID.randomUUID();
+            Boolean.class, primary));
+        markErased(schema, primary);
+        assertTrue(jdbc.queryForObject("SELECT " + schema + ".patient_document_discard_candidate(?)",
+            Boolean.class, disposable));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + documents, Integer.class));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + attempts, Integer.class));
         String insertAttempt = "INSERT INTO " + attempts
             + " (id,document_id,owner_id,instance_id,storage_provider,storage_key,writer_state,provider_phase)"
             + " VALUES (?,?,?,?,'FILESYSTEM',?,'SETTLED','IDLE')";
         assertDatabaseError("23505", "patient_document_upload_attempts_storage_key", () -> jdbc.update(insertAttempt,
-            replay, document, owner, instance, document.toString()));
-        jdbc.update(insertAttempt, replay, document, owner, instance, replay.toString());
-        assertTrue(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
-            Boolean.class, replay));
-        jdbc.update("UPDATE " + documents + " SET storage_state='DELETING' WHERE id=?", document);
-        assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
-            Boolean.class, attempt));
-        UUID operation = UUID.randomUUID();
-        jdbc.update("INSERT INTO " + schema + ".patient_document_deletions"
-            + " (id,target_kind,patient_id,accepted_by,impact_fingerprint,state)"
-            + " VALUES (?,'PATIENT',?,?,?,'CLEANING')",
-            operation, parent, UUID.randomUUID(), new byte[]{1});
-        assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove(?,?)",
-            Boolean.class, document, operation));
-        jdbc.update("UPDATE " + attempts + " SET writer_state='UNCERTAIN' WHERE id=?", attempt);
-        assertFalse(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
-            Boolean.class, attempt));
-        jdbc.update("UPDATE " + attempts + " SET writer_state='SETTLED' WHERE id=?", attempt);
-        assertTrue(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove_attempt(?)",
-            Boolean.class, attempt));
-        assertTrue(jdbc.queryForObject("SELECT " + schema + ".patient_document_remove(?,?)",
-            Boolean.class, document, operation));
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + attempts, Integer.class));
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + documents, Integer.class));
+            UUID.randomUUID(), document, owner, instance, document.toString()));
     }
 
     @Test
-    void writerSettlementUpgradePreservesHistoryAndNeverInventsErasureEvidence()
+    void attemptDefaultsAndDeletionGuardsNeverInventErasureEvidence()
     {
-        String schema = tenant("20");
+        String schema = tenant("latest");
         String attempts = schema + ".patient_document_upload_attempts";
-        UUID patient = patient(schema, "DOC-LEGACY");
-        UUID missing = document(schema, patient, null, "DELETING");
-        UUID old = document(schema, patient, null, "DELETING");
-        UUID orphan = document(schema, patient(schema, "DOC-LEGACY-ORPHAN"), null, "FAILED");
-        UUID operation = deletion(schema, patient, null, UUID.randomUUID());
-        String legacyInsert = "INSERT INTO " + attempts
+        UUID patientId = patient(schema, "DOC-DEFAULTS");
+        UUID documentId = document(schema, patientId, null, "DELETING");
+        UUID orphan = document(schema, patientId, null, "FAILED");
+        UUID operation = deletion(schema, patientId, null, UUID.randomUUID());
+        UUID plain = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + attempts
             + " (id,document_id,owner_id,instance_id,storage_provider,storage_key,writer_state,provider_phase)"
-            + " VALUES (?,?,?,?,'FILESYSTEM',?,'SETTLED','COMPLETED')";
-        UUID lost = UUID.randomUUID();
-        jdbc.update(legacyInsert, lost, missing, UUID.randomUUID(), UUID.randomUUID(), missing.toString());
-        // V20 allowed an accepted deletion to consume its settled primary before removing metadata.
-        assertTrue(guard(schema, "patient_document_remove_attempt", lost));
-        UUID legacy = UUID.randomUUID();
-        jdbc.update(legacyInsert, legacy, old, UUID.randomUUID(), UUID.randomUUID(), old.toString());
-        String history = "SELECT * FROM " + schema + ".flyway_schema_history_tenant ORDER BY installed_rank";
-        String documents = "SELECT * FROM " + schema + ".patient_documents ORDER BY id";
-        var before = jdbc.queryForList(history);
-        var metadata = jdbc.queryForList(documents);
-        var journal = jdbc.queryForMap("SELECT * FROM " + attempts + " WHERE id=?", legacy);
-
-        assertEquals(1, tenantFlyway(schema, "21").migrate().migrationsExecuted);
-        assertEquals(before, jdbc.queryForList(history).subList(0, before.size()));
-        assertEquals("21", history(schema).getLast());
-        assertEquals(metadata, jdbc.queryForList(documents));
-        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + attempts, Integer.class));
-        var upgraded = jdbc.queryForMap("SELECT * FROM " + attempts + " WHERE id=?", legacy);
-        journal.forEach((key, value) -> assertEquals(value, upgraded.get(key), key));
-        assertEquals(false, upgraded.get("single_dispatch"));
-        assertEquals(false, upgraded.get("erased"));
-        assertEquals(false, upgraded.get("scratch_clean"));
-        // A still-running V20 binary does not gain the new writer protocol by omitting its declaration.
-        UUID late = UUID.randomUUID();
-        jdbc.update(legacyInsert, late, old, UUID.randomUUID(), UUID.randomUUID(), late.toString());
-        assertFalse(jdbc.queryForObject("SELECT single_dispatch FROM " + attempts + " WHERE id=?",
-            Boolean.class, late));
-        assertDatabaseError("23514", "patient_document_attempt_erased_check", () -> markErased(schema, legacy));
-        assertFalse(guard(schema, "patient_document_remove", missing, operation));
-        assertFalse(guard(schema, "patient_document_remove", old, operation));
+            + " VALUES (?,?,?,?,'FILESYSTEM',?,'SETTLED','COMPLETED')", plain, documentId, UUID.randomUUID(),
+            UUID.randomUUID(), documentId.toString());
+        assertEquals(false, jdbc.queryForObject("SELECT single_dispatch FROM " + attempts + " WHERE id=?",
+            Boolean.class, plain));
+        assertEquals(false, jdbc.queryForObject("SELECT erased FROM " + attempts + " WHERE id=?",
+            Boolean.class, plain));
+        assertEquals(false, jdbc.queryForObject("SELECT scratch_clean FROM " + attempts + " WHERE id=?",
+            Boolean.class, plain));
+        assertDatabaseError("23514", "patient_document_attempt_erased_check", () -> markErased(schema, plain));
+        assertFalse(guard(schema, "patient_document_erasure_ready", documentId));
+        assertFalse(guard(schema, "patient_document_remove", documentId, operation));
         assertFalse(guard(schema, "patient_document_discard_candidate", orphan));
         assertFalse(guard(schema, "patient_document_remove_targets", operation, CABINET));
-        assertEquals(metadata, jdbc.queryForList(documents));
+        assertEquals(2, rowCount(schema, "patient_documents"));
+        assertEquals(1, rowCount(schema, "patient_document_upload_attempts"));
     }
 
     @Test
-    void boundedRecoveryUpgradePreservesOutstandingCallsAndDoesNotGrantErasure()
+    void recoverySettingsRestrictDueWorkAndNeverGrantErasure()
     {
-        String schema = tenant("21");
+        String schema = tenant("latest");
         String attempts = schema + ".patient_document_upload_attempts";
-        UUID patient = patient(schema, "DOC-REVIEW");
-        UUID document = document(schema, patient, null, "DELETING");
+        UUID patientId = patient(schema, "DOC-REVIEW");
+        UUID documentId = document(schema, patientId, null, "DELETING");
         UUID volume = UUID.randomUUID();
-        UUID local = attempt(schema, document, "FILESYSTEM", document, volume);
-        UUID remote = attempt(schema, document, "S3", UUID.randomUUID(), volume);
+        UUID local = attempt(schema, documentId, "FILESYSTEM", documentId, volume);
+        UUID remote = attempt(schema, documentId, "S3", UUID.randomUUID(), volume);
         markErased(schema, local);
         jdbc.update("UPDATE " + attempts + " SET writer_state='UNCERTAIN',provider_phase='TRANSFERRING',"
             + "part_number=2,multipart_upload_id='fictional-session',cancelled=true WHERE id=?", remote);
-        UUID operation = deletion(schema, patient, null, UUID.randomUUID());
-        var previousHistory = history(schema);
-        var before = jdbc.queryForMap("SELECT * FROM " + attempts + " WHERE id=?", remote);
-
-        assertEquals(1, tenantFlyway(schema, "22").migrate().migrationsExecuted);
-        assertEquals(previousHistory, history(schema).subList(0, previousHistory.size()));
-        var current = jdbc.queryForMap("SELECT * FROM " + attempts + " WHERE id=?", remote);
-        before.forEach((key, value) -> assertEquals(value, current.get(key), key));
-        assertEquals("UNTRIED", current.get("settlement_recovery"));
+        UUID operation = deletion(schema, patientId, null, UUID.randomUUID());
+        assertEquals("UNTRIED", jdbc.queryForObject("SELECT settlement_recovery FROM " + attempts
+            + " WHERE id=?", String.class, remote));
         assertTrue(jdbc.queryForObject("SELECT erased FROM " + attempts + " WHERE id=?", Boolean.class, local));
         assertDatabaseError("23514", "patient_document_settlement_recovery_check", () -> jdbc.update(
             "UPDATE " + attempts + " SET settlement_recovery='NEEDS_MANUAL_REVIEW' WHERE id=?", local));
@@ -366,7 +327,7 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         jdbc.update("UPDATE " + attempts + " SET settlement_recovery='NEEDS_MANUAL_REVIEW',recover_after=now()"
             + " WHERE id=?", remote);
         assertFalse(jdbc.queryForObject(due, Boolean.class, volume, "S3", operation));
-        assertFalse(guard(schema, "patient_document_erasure_ready", document));
+        assertFalse(guard(schema, "patient_document_erasure_ready", documentId));
         assertFalse(guard(schema, "patient_document_remove_targets", operation, CABINET));
         assertEquals(2, rowCount(schema, "patient_document_upload_attempts"));
         assertEquals(0, rowCount(schema, "audit_logs"));
@@ -375,7 +336,7 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     @Test
     void guardedRemovalRequiresEveryReceiptAndRollsBackWithItsAudit() throws Exception
     {
-        String schema = tenant("21");
+        String schema = tenant("latest");
         UUID patient = patient(schema, "DOC-GUARD");
         UUID visit = consult(schema, patient, "Fictional scoped visit.");
         UUID outside = document(schema, patient, null, "DELETING");
@@ -465,7 +426,7 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     @Test
     void deletionDiscoveryRoutesOnlyTargetedWorkToItsOwnerAndHonorsRetryAndClaimClocks()
     {
-        String schema = tenant("21");
+        String schema = tenant("latest");
         String operations = schema + ".patient_document_deletions";
         String attempts = schema + ".patient_document_upload_attempts";
         UUID patient = patient(schema, "DOC-DISCOVERY");
@@ -478,7 +439,13 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         attempt(schema, general, "FILESYSTEM", general, local);
         UUID operation = deletion(schema, patient, visit, UUID.randomUUID());
         jdbc.update("UPDATE " + operations + " SET state='PENDING' WHERE id=?", operation);
+        UUID documentOperation = documentDeletion(schema, patient, general, UUID.randomUUID());
 
+        assertTrue(due(schema, local, documentOperation));
+        assertFalse(due(schema, remote, documentOperation));
+        jdbc.update("UPDATE " + operations + " SET state='COMPLETED',completed_at=now() WHERE id=?",
+            documentOperation);
+        assertFalse(due(schema, local, documentOperation));
         assertTrue(due(schema, remote, operation));
         assertFalse(due(schema, local, operation));
         jdbc.update("UPDATE " + operations + " SET retry_at=now()-interval '1 minute' WHERE id=?", operation);
@@ -510,9 +477,31 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
+    void deletionDiscoveryReturnsAllKindsInDeterministicOrder()
+    {
+        String schema = tenant("latest");
+        String operations = schema + ".patient_document_deletions";
+        UUID patient = patient(schema, "DOC-ORDER");
+        UUID visit = consult(schema, patient, "Fictional ordered visit.");
+        UUID document = document(schema, patient, visit, "DELETING");
+        UUID owner = UUID.randomUUID();
+        UUID patientOperation = pendingDeletionAt(schema, "PATIENT", patient, null, null, 2, null);
+        UUID documentOperation = pendingDeletionAt(schema, "DOCUMENT", patient, null, document, 1, null);
+        UUID consultationOperation = pendingDeletionAt(schema, "CONSULTATION", patient, visit, null, 5, 1);
+        UUID completedPatient = patient(schema, "DOC-ORDER-DONE");
+        UUID completedOperation = pendingDeletionAt(schema, "PATIENT", completedPatient, null, null, 10, null);
+        jdbc.update("UPDATE " + operations + " SET state='COMPLETED',completed_at=now() WHERE id=?",
+            completedOperation);
+
+        List<UUID> due = jdbc.queryForList("SELECT operation_id FROM " + schema
+            + ".patient_document_deletions_due(?,?)", UUID.class, owner, "FILESYSTEM");
+        assertEquals(List.of(patientOperation, documentOperation, consultationOperation), due);
+    }
+
+    @Test
     void reservationExpiryAndReceiptPrivilegesAreIndependentOfRecoveryProbes() throws Exception
     {
-        String schema = tenant("21");
+        String schema = tenant("latest");
         String table = schema + ".patient_document_upload_attempts";
         UUID patient = patient(schema, "DOC-RESERVATION");
         UUID orphan = document(schema, patient, null, "UPLOADING");
@@ -534,7 +523,7 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         assertFalse(jdbc.queryForObject("SELECT has_function_privilege('docukore_app', ?, 'EXECUTE')",
             Boolean.class, schema + ".patient_document_finalize_erasure(uuid,uuid,uuid)"));
         for (String function : List.of("patient_document_erasure_ready(uuid)", "patient_document_remove(uuid,uuid)",
-            "patient_document_deletions_due(uuid)", "patient_document_remove_targets(uuid,uuid)",
+            "patient_document_deletions_due(uuid,text)", "patient_document_remove_targets(uuid,uuid)",
             "patient_document_discard_candidate(uuid)",
             "patient_document_remove_attempt(uuid)"))
         {
@@ -586,6 +575,29 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
         return id;
     }
 
+    private UUID documentDeletion(String schema, UUID patient, UUID document, UUID actor)
+    {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + schema + ".patient_document_deletions"
+            + " (id,target_kind,patient_id,document_id,accepted_by,impact_fingerprint,state)"
+            + " VALUES (?,'DOCUMENT',?,?,?,?,'PENDING')", id, patient, document, actor, new byte[]{1});
+        return id;
+    }
+
+    private UUID pendingDeletionAt(String schema, String kind, UUID patient, UUID visit, UUID document,
+        int acceptedMinutesAgo, Integer retryMinutesAgo)
+    {
+        UUID id = UUID.randomUUID();
+        String retry = retryMinutesAgo == null ? "NULL"
+            : "now()-interval '" + retryMinutesAgo + " minutes'";
+        jdbc.update("INSERT INTO " + schema + ".patient_document_deletions"
+            + " (id,target_kind,patient_id,consultation_id,document_id,accepted_by,impact_fingerprint,state,"
+            + " accepted_at,retry_at) VALUES (?,?,?,?,?,?,?,'PENDING',now()-interval '"
+            + acceptedMinutesAgo + " minutes'," + retry + ")",
+            id, kind, patient, visit, document, UUID.randomUUID(), new byte[]{1});
+        return id;
+    }
+
     private UUID attempt(String schema, UUID document, String provider, UUID key)
     {
         return attempt(schema, document, provider, key, UUID.randomUUID());
@@ -604,7 +616,8 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     private boolean due(String schema, UUID owner, UUID operation)
     {
         return jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM " + schema
-            + ".patient_document_deletions_due(?) WHERE operation_id=?)", Boolean.class, owner, operation);
+            + ".patient_document_deletions_due(?,?) WHERE operation_id=?)", Boolean.class, owner, "FILESYSTEM",
+            operation);
     }
 
     private void markErased(String schema, UUID id)
@@ -635,14 +648,11 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void freshSchemasHaveTwentyEightTablesAndIndependentTwentyThreeVersionHistories()
+    void freshSchemasHaveTwentyEightTablesAndIndependentTwelveVersionHistories()
     {
         String first = tenant("latest");
         String second = tenant("latest");
-        assertEquals(List.of(
-            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19",
-            "20", "21", "22", "23"),
-            history(first));
+        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"), history(first));
         assertEquals(history(first), history(second));
         assertEquals(28, jdbc.queryForObject(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = ? "
@@ -652,29 +662,6 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = ? "
                 + "AND table_name IN ('patients', 'consultations', 'patient_conditions', 'prescription_designs')",
             Integer.class, platformSchema));
-    }
-
-    @Test
-    void prescriptionDesignUpgradePreservesConsultationsAndBothMigrationHistories()
-    {
-        String schema = tenant("16");
-        UUID visit = consult(schema, patient(schema, "P001"), "Fictional existing consultation.");
-        jdbc.update("UPDATE " + schema + ".consultations SET motif = 'Fictional reason' WHERE id = ?", visit);
-        String encounters = "SELECT * FROM " + schema + ".consultations ORDER BY id";
-        String tenantHistory = "SELECT * FROM " + schema + ".flyway_schema_history_tenant ORDER BY installed_rank";
-        String platformHistory = "SELECT * FROM " + platformSchema + ".flyway_schema_history ORDER BY installed_rank";
-        var consultations = jdbc.queryForList(encounters);
-        var tenantApplied = jdbc.queryForList(tenantHistory);
-        var platformApplied = jdbc.queryForList(platformHistory);
-
-        assertEquals(1, tenantFlyway(schema, "17").migrate().migrationsExecuted);
-
-        assertEquals(consultations, jdbc.queryForList(encounters));
-        var upgraded = jdbc.queryForList(tenantHistory);
-        assertEquals(tenantApplied, upgraded.subList(0, upgraded.size() - 1));
-        assertEquals("17", history(schema).getLast());
-        assertEquals(platformApplied, jdbc.queryForList(platformHistory));
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".prescription_designs", Integer.class));
     }
 
     @Test
@@ -714,17 +701,11 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void serialMigrationPreservesDesignsAndHistoryWithRestrictedNonCyclingSequence()
+    void prescriptionSerialSequenceIsRestrictedNonCyclingAndJobsCascadeToSerials()
     {
-        String schema = tenant("17");
+        String schema = tenant("latest");
         UUID doctor = UUID.randomUUID();
         jdbc.update("INSERT INTO " + schema + ".prescription_designs VALUES (?, '{}'::jsonb, now())", doctor);
-        var designs = jdbc.queryForList("SELECT * FROM " + schema + ".prescription_designs");
-        var applied = history(schema);
-        assertEquals(1, tenantFlyway(schema, "18").migrate().migrationsExecuted);
-        assertEquals(designs, jdbc.queryForList("SELECT * FROM " + schema + ".prescription_designs"));
-        assertEquals(applied, history(schema).subList(0, 17));
-        assertEquals("18", history(schema).getLast());
         String sequence = schema + ".prescription_serial_seq";
         assertFalse(jdbc.queryForObject("SELECT seqcycle FROM pg_catalog.pg_sequence WHERE seqrelid = ?::regclass",
             Boolean.class, sequence));
@@ -1033,170 +1014,14 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
             () -> contact(schema, second, "PHONE", PHONE, true));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void v6DuplicateDiagnosticsContainCountsOnlyIncludingSamePatientRows(boolean samePatient) throws Exception
-    {
-        String schema = tenant("5");
-        UUID first = patient(schema, "P001");
-        UUID second = samePatient ? first : patient(schema, "P002");
-        contact(schema, first, "PHONE", PHONE, true);
-        contact(schema, second, "MOBILE", PHONE, true);
-        String migration = new String(
-            getClass().getResourceAsStream(
-                "/db/migration/tenant/V6__enforce_unique_patient_phone_numbers.sql").readAllBytes(),
-            java.nio.charset.StandardCharsets.UTF_8);
-        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement())
-        {
-            statement.execute("SET search_path TO " + schema);
-            java.sql.SQLException error = assertThrows(java.sql.SQLException.class, () -> statement.execute(migration));
-            assertEquals("P0001", error.getSQLState());
-            assertFalse(error.getMessage().contains(PHONE),
-                "Migration exception must not contain contact values");
-            StringBuilder notices = new StringBuilder();
-            for (java.sql.SQLWarning warning = statement.getWarnings(); warning != null;
-                    warning = warning.getNextWarning())
-            {
-                notices.append(warning.getMessage());
-            }
-            assertFalse(notices.toString().contains(PHONE), "Migration notices must contain counts only");
-            assertTrue(notices.toString().contains("duplicate_groups=1, duplicate_rows=2"));
-        }
-        assertEquals(5, history(schema).size());
-    }
-
     @Test
-    void upgradingFromV6PreservesExistingRowsAndOriginalInput()
+    void consultationsProvideStructuredFieldsWithLeastColumnUpdatePrivileges()
     {
-        String schema = tenant("6");
-        UUID id = patient(schema, "P001");
-        contact(schema, id, "PHONE", PHONE, true);
-        assertEquals(List.of("1", "2", "3", "4", "5", "6"), history(schema));
-        tenantFlyway(schema, "19").migrate();
-        assertEquals(19, history(schema).size());
-        assertEquals(1, jdbc.queryForObject(
-            "SELECT count(*) FROM " + schema + ".patients WHERE id = ?",
-            Integer.class, id));
-        assertEquals("original fictional input", jdbc.queryForObject(
-            "SELECT value FROM " + schema + ".patient_contacts",
-            String.class));
-    }
-
-    @Test
-    void patientCreationUpgradePreservesRowsAndStartsNumbersAfterExistingPatientNumbers()
-    {
-        String schema = tenant("8");
-        UUID id = patient(schema, "PAT-000042");
-        patient(schema, "legacy-number");
-        List<String> originalHistory = history(schema);
-        tenantFlyway(schema, "19").migrate();
-        assertEquals(originalHistory, history(schema).subList(0, 8));
-        assertEquals("19", history(schema).getLast());
-        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".patients", Integer.class));
-        assertEquals("PAT-000042", jdbc.queryForObject(
-            "SELECT patient_number FROM " + schema + ".patients WHERE id = ?", String.class, id));
-        assertEquals(0, jdbc.queryForObject(
-            "SELECT count(*) FROM " + schema + ".patients WHERE initial_note IS NOT NULL", Integer.class));
-        assertEquals(43L, jdbc.queryForObject(
-            "SELECT nextval('" + schema + ".patient_number_seq')", Long.class));
-        assertEquals(44L, jdbc.queryForObject(
-            "SELECT nextval('" + schema + ".patient_number_seq')", Long.class));
-        assertEquals(0, jdbc.queryForObject(
-            "SELECT count(*) FROM " + schema + ".patient_contacts", Integer.class));
-    }
-
-    @Test
-    void patientPhoneUpdateUpgradePreservesExistingPatientsContactsAndAppliedHistory()
-    {
-        String schema = tenant("9");
-        UUID id = patient(schema, "PATCH-LEGACY", 1988, 2, null, "YEAR_MONTH");
-        contact(schema, id, "PHONE", PHONE, true);
-        contact(schema, id, "MOBILE", "+21620999888", false);
-        contact(schema, id, "EMAIL", null, true);
-        jdbc.update("UPDATE " + schema + ".patients SET initial_note = ? WHERE id = ?",
-            "  Fictional persisted legacy note.  ", id);
-        var patients = jdbc.queryForList("SELECT * FROM " + schema + ".patients ORDER BY id");
-        var contacts = jdbc.queryForList("SELECT * FROM " + schema + ".patient_contacts ORDER BY id");
-        var applied = jdbc.queryForList("SELECT * FROM " + schema
-            + ".flyway_schema_history_tenant ORDER BY installed_rank");
-
-        assertEquals(1, tenantFlyway(schema, "10").migrate().migrationsExecuted);
-
-        assertEquals(patients, jdbc.queryForList("SELECT * FROM " + schema + ".patients ORDER BY id"));
-        assertEquals(contacts, jdbc.queryForList("SELECT * FROM " + schema + ".patient_contacts ORDER BY id"));
-        assertEquals(applied, jdbc.queryForList("SELECT * FROM " + schema
-            + ".flyway_schema_history_tenant WHERE version::integer <= 9 ORDER BY installed_rank"));
-        assertEquals("10", history(schema).getLast());
-    }
-
-    @Test
-    void consultationUpgradePreservesV10PatientsContactsAndAppliedHistory()
-    {
-        String schema = tenant("10");
-        UUID patientId = patient(schema, "PAT-000042", 1988, 2, null, "YEAR_MONTH");
-        contact(schema, patientId, "PHONE", PHONE, true);
-        jdbc.update("UPDATE " + schema + ".patients SET initial_note = ? WHERE id = ?",
-            "Fictional pre-consultation note.", patientId);
-        var patients = jdbc.queryForList("SELECT * FROM " + schema + ".patients ORDER BY id");
-        var contacts = jdbc.queryForList("SELECT * FROM " + schema + ".patient_contacts ORDER BY id");
-        var applied = jdbc.queryForList("SELECT * FROM " + schema
-            + ".flyway_schema_history_tenant ORDER BY installed_rank");
-
-        assertEquals(1, tenantFlyway(schema, "11").migrate().migrationsExecuted);
-
-        assertEquals(patients, jdbc.queryForList("SELECT * FROM " + schema + ".patients ORDER BY id"));
-        assertEquals(contacts, jdbc.queryForList("SELECT * FROM " + schema + ".patient_contacts ORDER BY id"));
-        assertEquals(applied, jdbc.queryForList("SELECT * FROM " + schema
-            + ".flyway_schema_history_tenant WHERE version::integer <= 10 ORDER BY installed_rank"));
-        assertEquals("11", history(schema).getLast());
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".consultations", Integer.class));
-        UUID id = consult(schema, patientId, "Fictional consultation note.");
-        assertEquals("Fictional consultation note.", jdbc.queryForObject("SELECT note FROM " + schema
-            + ".consultations WHERE id = ? AND patient_id = ?", String.class, id, patientId));
-    }
-
-    @Test
-    void consultationEditUpgradePreservesV11ConsultationsAndAppliedHistory()
-    {
-        String schema = tenant("11");
-        String consultations = schema + ".consultations";
-        String migrationHistory = schema + ".flyway_schema_history_tenant";
-        UUID patientId = patient(schema, "P001");
-        consult(schema, patientId, "Fictional persisted consultation note.");
-        consult(schema, patientId, null);
-        var rows = jdbc.queryForList("SELECT * FROM " + consultations + " ORDER BY id");
-        var applied = jdbc.queryForList("SELECT * FROM " + migrationHistory + " ORDER BY installed_rank");
-        String updatePrivilege = "SELECT pg_catalog.has_any_column_privilege('docukore_app', ?, 'UPDATE')";
-        assertFalse(jdbc.queryForObject(updatePrivilege, Boolean.class, consultations));
-
-        assertEquals(1, tenantFlyway(schema, "12").migrate().migrationsExecuted);
-
-        assertEquals(rows, jdbc.queryForList("SELECT * FROM " + consultations + " ORDER BY id"));
-        assertEquals(applied, jdbc.queryForList("SELECT * FROM " + migrationHistory
-            + " WHERE version::integer <= 11 ORDER BY installed_rank"));
-        assertEquals("12", history(schema).getLast());
-        assertTrue(jdbc.queryForObject(updatePrivilege, Boolean.class, consultations));
-    }
-
-    @Test
-    void structuredConsultationUpgradePreservesLegacyRowsAndAppliedHistory()
-    {
-        String schema = tenant("15");
+        String schema = tenant("latest");
         String table = schema + ".consultations";
         UUID patientId = patient(schema, "P001");
         UUID noted = consult(schema, patientId, "Fictional note.\nSecond line.");
         consult(schema, patientId, null);
-        String originalColumns = "SELECT id, patient_id, consultation_date, note, created_at, updated_at FROM ";
-        var rows = jdbc.queryForList(originalColumns + table + " ORDER BY id");
-        String historyQuery = "SELECT * FROM " + schema
-            + ".flyway_schema_history_tenant WHERE version::integer <= 15 ORDER BY installed_rank";
-        var applied = jdbc.queryForList(historyQuery);
-
-        assertEquals(1, tenantFlyway(schema, "16").migrate().migrationsExecuted);
-
-        assertEquals(rows, jdbc.queryForList(originalColumns + table + " ORDER BY id"));
-        assertEquals(applied, jdbc.queryForList(historyQuery));
-        assertEquals("16", history(schema).getLast());
         List<String> fields = List.of("motif", "symptoms", "medical_observations", "clinical_examination",
             "blood_pressure", "heart_rate", "temperature_c", "weight_kg", "diagnosis", "treatment",
             "recommendations", "follow_up");
@@ -1221,61 +1046,27 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     }
 
     @Test
-    void allergyUpgradeBackfillsV12RowsWithoutChangingExistingClinicalDataOrHistory()
+    void allergyTimestampsDefaultToCreationTimeAndRequireNonNullUpdatedAt()
     {
-        String schema = tenant("12");
+        String schema = tenant("latest");
         UUID patientId = patient(schema, "P001");
-        consult(schema, patientId, "Fictional consultation before allergy update.");
-
         String allergies = schema + ".patient_allergies";
-        String alerts = schema + ".patient_medical_alerts";
         String insertAllergy = "INSERT INTO " + allergies
             + " (id, patient_id, allergen_type, allergen_name, reaction_severity, is_active, created_at)"
-            + " VALUES (?, ?, 'OTHER', 'Fictional allergen', 'UNKNOWN', false, TIMESTAMPTZ '2025-01-03 11:00:00+01')";
+            + " VALUES (?, ?, 'OTHER', 'Fictional allergen', 'UNKNOWN', false, CURRENT_TIMESTAMP)";
         UUID allergyId = UUID.randomUUID();
-        jdbc.update(insertAllergy, allergyId, patientId);
-        jdbc.update("INSERT INTO " + alerts
-            + " (id, patient_id, alert_type, alert_description, severity, effective_from, created_at, created_by)"
-            + " VALUES (?, ?, 'PRECAUTION', 'Fictional medical alert', 'WARNING',"
-            + " TIMESTAMPTZ '2025-01-05 10:00:00+00', TIMESTAMPTZ '2025-01-04 23:00:00+00', ?)",
-            UUID.randomUUID(), patientId, UUID.randomUUID());
-
-        String patientRows = "SELECT * FROM " + schema + ".patients ORDER BY id";
-        String consultationRows = "SELECT * FROM " + schema + ".consultations ORDER BY id";
-        String alertRows = "SELECT * FROM " + alerts + " ORDER BY id";
-        String allergyRowsWithoutUpdatedAt = "SELECT (to_jsonb(a) - 'updated_at')::text FROM " + allergies
-            + " a ORDER BY id";
-        String migrationHistory = schema + ".flyway_schema_history_tenant";
-        var patients = jdbc.queryForList(patientRows);
-        var consultations = jdbc.queryForList(consultationRows);
-        var medicalAlerts = jdbc.queryForList(alertRows);
-        var originalAllergies = jdbc.queryForList(allergyRowsWithoutUpdatedAt, String.class);
-        var applied = jdbc.queryForList("SELECT * FROM " + migrationHistory + " ORDER BY installed_rank");
-
-        assertEquals(1, tenantFlyway(schema, "13").migrate().migrationsExecuted);
-
-        assertEquals(patients, jdbc.queryForList(patientRows));
-        assertEquals(consultations, jdbc.queryForList(consultationRows));
-        assertEquals(medicalAlerts, jdbc.queryForList(alertRows));
-        assertEquals(originalAllergies, jdbc.queryForList(allergyRowsWithoutUpdatedAt, String.class));
-        assertEquals(applied, jdbc.queryForList("SELECT * FROM " + migrationHistory
-            + " WHERE version::integer <= 12 ORDER BY installed_rank"));
-        assertEquals("13", history(schema).getLast());
-
+        assertEquals(Boolean.TRUE, jdbc.queryForObject(
+            insertAllergy + " RETURNING updated_at = CURRENT_TIMESTAMP", Boolean.class, allergyId, patientId));
         assertAllergyUpdateTimestamp(schema, allergies, allergyId);
-        assertEquals(Boolean.TRUE, jdbc.queryForObject(insertAllergy + " RETURNING updated_at = CURRENT_TIMESTAMP",
-            Boolean.class, UUID.randomUUID(), patientId));
     }
 
     @Test
-    void deletionUpgradePreservesV13DataAndHistoryAndFingerprintsEveryPatientOwnedTable()
+    void deletionImpactFingerprintsEveryPatientOwnedTable()
     {
-        String schema = tenant("13");
+        String schema = tenant("latest");
         UUID patientId = patient(schema, "P001");
         UUID otherPatient = patient(schema, "P002");
         seedDeletionImpactRows(schema, patientId);
-        String migrationHistory = schema + ".flyway_schema_history_tenant";
-        var applied = jdbc.queryForList("SELECT * FROM " + migrationHistory + " ORDER BY installed_rank");
         Map<String, String> changes = Map.ofEntries(
             Map.entry("patients", "initial_note = ''"),
             Map.entry("patient_names", "notes = 'Fictional revised former name note'"),
@@ -1288,16 +1079,6 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
             Map.entry("patient_allergies", "notes = 'Fictional revised allergy note'"),
             Map.entry("patient_conditions", "note = 'Fictional revised condition note'"),
             Map.entry("patient_medical_alerts", "severity = 'CRITICAL'"));
-        var originalRows = changes.keySet().stream()
-            .collect(java.util.stream.Collectors.toMap(name -> name,
-                name -> jdbc.queryForList("SELECT * FROM " + schema + "." + name + " ORDER BY id")));
-
-        assertEquals(1, tenantFlyway(schema, "14").migrate().migrationsExecuted);
-        assertEquals(applied, jdbc.queryForList("SELECT * FROM " + migrationHistory
-            + " WHERE version::integer <= 13 ORDER BY installed_rank"));
-        assertEquals("14", history(schema).getLast());
-        originalRows.forEach((name, rows) -> assertEquals(rows,
-            jdbc.queryForList("SELECT * FROM " + schema + "." + name + " ORDER BY id"), name));
 
         String impact = "SELECT * FROM " + schema + ".patient_deletion_impact(?, ?)";
         assertTrue(jdbc.queryForList(impact, CABINET, UUID.randomUUID()).isEmpty());
@@ -1463,91 +1244,6 @@ class TenantMigrationIntegrationTest extends PostgresMigrationTest
     {
         return "INSERT INTO " + conditions + " (id, patient_id, condition_name, created_at, created_by)"
             + " VALUES (?, ?, ?, TIMESTAMPTZ '2025-01-02 11:00:00+01', ?)";
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {
-        "null_lifecycle", "null_phone", "malformed_phone",
-        "invalid_birth", "same_patient_duplicate"
-    })
-    void ambiguousUpgradeFailsWithoutRewritingRows(String scenario)
-    {
-        String schema = tenant("6");
-        UUID id = patient(schema, "P001");
-        switch (scenario)
-        {
-            case "null_lifecycle" -> contact(schema, id, "EMAIL", null, null);
-            case "null_phone" -> contact(schema, id, "PHONE", null, true);
-            case "malformed_phone" -> contact(schema, id, "PHONE", "unresolved", true);
-            case "invalid_birth" -> jdbc.update(
-                "UPDATE " + schema + ".patients "
-                    + "SET birth_year=2023, birth_month=2, birth_day=31, "
-                    + "birth_precision='COMPLETE_DATE' WHERE id=?",
-                id);
-            case "same_patient_duplicate" ->
-            {
-                // Simulate index drift without editing any migration; duplicate preflight must still catch both rows.
-                jdbc.execute("DROP INDEX " + schema + ".idx_patient_contacts_unique_normalized_phone");
-                contact(schema, id, "PHONE", PHONE, true);
-                contact(schema, id, "MOBILE", PHONE, true);
-            }
-            default -> throw new IllegalArgumentException("Unknown fixture");
-        }
-        Integer contacts = jdbc.queryForObject("SELECT count(*) FROM " + schema + ".patient_contacts", Integer.class);
-        FlywayException failure = assertThrows(FlywayException.class, () -> tenantFlyway(schema, "latest").migrate());
-        Throwable cause = failure;
-        while (cause.getCause() != null)
-        {
-            cause = cause.getCause();
-        }
-        assertInstanceOf(java.sql.SQLException.class, cause);
-        assertEquals("P0001", ((java.sql.SQLException) cause).getSQLState());
-        String counts = switch (scenario)
-        {
-            case "null_lifecycle" -> "null_lifecycle=1, missing_phone=0, malformed_phone=0,"
-                + " duplicate_groups=0, duplicate_rows=0, invalid_birth=0";
-            case "null_phone" -> "null_lifecycle=0, missing_phone=1, malformed_phone=0,"
-                + " duplicate_groups=0, duplicate_rows=0, invalid_birth=0";
-            case "malformed_phone" -> "null_lifecycle=0, missing_phone=0, malformed_phone=1,"
-                + " duplicate_groups=0, duplicate_rows=0, invalid_birth=0";
-            case "invalid_birth" -> "null_lifecycle=0, missing_phone=0, malformed_phone=0,"
-                + " duplicate_groups=0, duplicate_rows=0, invalid_birth=1";
-            case "same_patient_duplicate" -> "null_lifecycle=0, missing_phone=0, malformed_phone=0,"
-                + " duplicate_groups=1, duplicate_rows=2, invalid_birth=0";
-            default -> throw new IllegalArgumentException("Unknown fixture");
-        };
-        assertTrue(cause.getMessage().contains(counts), "Preflight must report counts for the exact index predicate");
-        assertFalse(failure.getMessage().contains(PHONE), "Migration error must not contain contact data");
-        assertEquals(6, history(schema).size());
-        assertEquals(contacts, jdbc.queryForObject(
-            "SELECT count(*) FROM " + schema + ".patient_contacts", Integer.class));
-        assertEquals(1, jdbc.queryForObject(
-            "SELECT count(*) FROM " + schema + ".patients WHERE id=?",
-            Integer.class, id));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"wrong_key", "wrong_predicate"})
-    void upgradeRejectsPhoneIndexWhoseDefinitionNoLongerProtectsCabinetUniqueness(String scenario)
-    {
-        String schema = tenant("6");
-        jdbc.execute("DROP INDEX " + schema + ".idx_patient_contacts_unique_normalized_phone");
-        String keys = scenario.equals("wrong_key") ? "patient_id, value_normalized" : "value_normalized";
-        String types = scenario.equals("wrong_predicate") ? "'PHONE'" : "'PHONE', 'MOBILE'";
-        jdbc.execute("CREATE UNIQUE INDEX idx_patient_contacts_unique_normalized_phone ON "
-            + schema + ".patient_contacts (" + keys + ") WHERE contact_type IN ("
-            + types + ") AND is_current = true AND value_normalized IS NOT NULL");
-
-        FlywayException failure = assertThrows(FlywayException.class, () -> tenantFlyway(schema, "latest").migrate());
-        Throwable cause = failure;
-        while (cause.getCause() != null)
-        {
-            cause = cause.getCause();
-        }
-        assertInstanceOf(java.sql.SQLException.class, cause);
-        assertEquals("P0001", ((java.sql.SQLException) cause).getSQLState());
-        assertTrue(cause.getMessage().contains("required phone uniqueness index definition differs"));
-        assertEquals(6, history(schema).size());
     }
 
     @Test

@@ -4,13 +4,11 @@ import com.docukore.audit.AuditService;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.cabinet.access.Permission;
 import com.docukore.identity.CurrentAccount;
-import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
+import com.docukore.cabinet.access.AuthorizedCabinetAccessWithPermissions;
 import com.docukore.tenant.TenantContext;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
@@ -50,7 +48,9 @@ class AppointmentService
 
     AppointmentService(AppointmentRepository repository, CurrentAccount currentAccount,
         CabinetAuthorizationService authorization, AuthorizedCabinetAccessWithPermissions cabinetAccess,
-        AuditService audit, @Qualifier("transactionManager") PlatformTransactionManager manager, Clock clock)
+        AuditService audit,
+        @Qualifier("tenantReadCommittedWriteTransactions") TransactionTemplate writes,
+        @Qualifier("tenantReadTransactions") TransactionTemplate reads, Clock clock)
     {
         this.repository = repository;
         this.currentAccount = currentAccount;
@@ -58,11 +58,8 @@ class AppointmentService
         this.cabinetAccess = cabinetAccess;
         this.audit = audit;
         this.clock = clock;
-        writes = new TransactionTemplate(manager);
-        writes.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-        reads = new TransactionTemplate(manager);
-        reads.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
-        reads.setReadOnly(true);
+        this.writes = writes;
+        this.reads = reads;
     }
 
     AgendaContextResponse context()

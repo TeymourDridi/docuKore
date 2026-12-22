@@ -1,13 +1,12 @@
 package com.docukore.tenant;
 
 import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import org.hibernate.context.spi.TenantSchemaMapper;
 import org.slf4j.Logger;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import javax.sql.DataSource;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
@@ -23,14 +22,19 @@ public final class CabinetTenantSchemaMapper implements TenantSchemaMapper<UUID>
     /** SQL query for cabinet schema identity resolution. */
     private final String identityQuery;
 
-    public CabinetTenantSchemaMapper(DataSource dataSource)
+    public CabinetTenantSchemaMapper(JdbcTemplate platformJdbc)
     {
-        this(dataSource, "public");
+        this(platformJdbc, "public");
     }
 
-    public CabinetTenantSchemaMapper(DataSource dataSource, String platformSchema)
+    public CabinetTenantSchemaMapper(JdbcTemplate platformJdbc, PlatformProperties platform)
     {
-        this.platformJdbc = new JdbcTemplate(dataSource);
+        this(platformJdbc, platform.schema());
+    }
+
+    public CabinetTenantSchemaMapper(JdbcTemplate platformJdbc, String platformSchema)
+    {
+        this.platformJdbc = platformJdbc;
         String platform = '"' + new PlatformProperties(platformSchema).schema() + '"';
         this.identityQuery = """
             SELECT a.schema_name

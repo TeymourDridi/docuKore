@@ -6,13 +6,15 @@ import org.flywaydb.core.api.configuration.FluentConfiguration;
 /** Single tenant Flyway configuration shared by provisioning and automatic startup upgrades. */
 final class TenantFlyway
 {
+    static final int MIGRATION_COUNT = 12;
+
     private TenantFlyway()
     {
     }
 
     static FluentConfiguration configure(CabinetProvisioningProperties properties, String schemaName)
     {
-        if (schemaName == null || !schemaName.matches("[a-z_][a-z0-9_]{0,62}"))
+        if (schemaName == null || !schemaName.matches("[a-z][a-z0-9_]{0,62}"))
         {
             throw new IllegalArgumentException("Invalid trusted tenant schema identifier");
         }

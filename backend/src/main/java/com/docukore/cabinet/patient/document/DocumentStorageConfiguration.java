@@ -1,7 +1,7 @@
 package com.docukore.cabinet.patient.document;
 
 import com.docukore.cabinet.patient.document.OriginalDocumentStorage.Provider;
-import com.docukore.identity.DeploymentProperties;
+import com.docukore.infrastructure.configuration.DeploymentProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

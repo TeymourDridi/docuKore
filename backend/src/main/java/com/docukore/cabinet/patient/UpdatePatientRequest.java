@@ -34,7 +34,7 @@ public record UpdatePatientRequest(Map<String, Object> fields)
     {
         if (!EDITABLE.containsAll(fields.keySet()))
         {
-            throw new PatientCreationService.InvalidInput(null);
+            throw new InvalidPatientInput(null);
         }
         var request = new CreatePatientRequest(text("firstName"), text("familyName"), text("phone"),
             text("dateOfBirth"), text("initialNote"));
@@ -47,11 +47,11 @@ public record UpdatePatientRequest(Map<String, Object> fields)
         String birth = request.dateOfBirth();
         if (birth != null && !birth.matches("(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}"))
         {
-            throw new PatientCreationService.InvalidInput("dateOfBirth");
+            throw new InvalidPatientInput("dateOfBirth");
         }
         if (request.initialNote() != null && request.initialNote().length() > 10000)
         {
-            throw new PatientCreationService.InvalidInput("initialNote");
+            throw new InvalidPatientInput("initialNote");
         }
         return request;
     }
@@ -61,7 +61,7 @@ public record UpdatePatientRequest(Map<String, Object> fields)
         Object value = fields.get(field);
         if (value != null && !(value instanceof String))
         {
-            throw new PatientCreationService.InvalidInput(field);
+            throw new InvalidPatientInput(field);
         }
         return (String) value;
     }
@@ -70,7 +70,7 @@ public record UpdatePatientRequest(Map<String, Object> fields)
     {
         if (has(field) && (value == null || value.isBlank() || value.length() > 255))
         {
-            throw new PatientCreationService.InvalidInput(field);
+            throw new InvalidPatientInput(field);
         }
     }
 

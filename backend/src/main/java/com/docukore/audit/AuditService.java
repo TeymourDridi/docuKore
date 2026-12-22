@@ -9,13 +9,11 @@ import java.util.UUID;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import com.docukore.cabinet.access.CabinetMembershipRepository;
+import com.docukore.cabinet.membership.MembershipRoleLookup;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.TenantContext;
 
@@ -39,23 +37,23 @@ public class AuditService
     private final AuditEventRepository auditRepository;
     /** Trusted authenticated account. */
     private final CurrentAccount currentAccount;
-    /** Active cabinet membership and role. */
-    private final CabinetMembershipRepository memberships;
+    /** Active cabinet membership role lookup. */
+    private final MembershipRoleLookup memberships;
     /** REQUIRED transaction boundary for atomic writes. */
     private final TransactionTemplate writes;
     /** Separate write boundary used only after a successful read-only transaction. */
     private final TransactionTemplate views;
 
     public AuditService(AuditEventRepository auditRepository, CurrentAccount currentAccount,
-            CabinetMembershipRepository memberships,
-            @Qualifier("transactionManager") PlatformTransactionManager transactionManager)
+            MembershipRoleLookup memberships,
+            @Qualifier("tenantWriteTransactions") TransactionTemplate writes,
+            @Qualifier("tenantAuditAfterCommitTransactions") TransactionTemplate views)
     {
         this.auditRepository = auditRepository;
         this.currentAccount = currentAccount;
         this.memberships = memberships;
-        this.writes = new TransactionTemplate(transactionManager);
-        this.views = new TransactionTemplate(transactionManager);
-        this.views.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.writes = writes;
+        this.views = views;
     }
 
     /**

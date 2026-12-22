@@ -1,18 +1,20 @@
 /**
  * Multi-tenancy infrastructure and tenant context management.
  *
- * <p>This package provides the core multi-tenancy implementation using PostgreSQL
- * schema-per-tenant isolation. It handles tenant identification, schema resolution,
- * and ensures that tenant connection state never leaks between pooled connections.
+ * <p>Provides PostgreSQL schema-per-tenant isolation: thread-scoped {@code TenantContext},
+ * platform-to-schema mapping, connection/session guards, deletion-readiness verification and
+ * fallback HTTP mapping when deletion infrastructure is unavailable.
  *
- * <p>Key concepts:
- * <ul>
- *   <li>Tenant context propagation and validation</li>
- *   <li>Schema-per-tenant isolation enforcement</li>
- *   <li>Cross-tenant access prevention</li>
- *   <li>Tenant-aware data access</li>
- * </ul>
- *
- * @since 1.0.0
+ * <p>Depends only on {@code infrastructure} named interfaces ({@code configuration},
+ * {@code diagnostics}, {@code web}). Cabinet authorization gateways belong to
+ * {@code cabinet.access} and depend on this module rather than the reverse.
  */
+@org.springframework.modulith.ApplicationModule(
+    displayName = "Tenant Isolation",
+    allowedDependencies = {
+        "infrastructure::configuration",
+        "infrastructure::diagnostics",
+        "infrastructure::web"
+    }
+)
 package com.docukore.tenant;

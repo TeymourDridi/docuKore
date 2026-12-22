@@ -1,14 +1,13 @@
 package com.docukore.tenant;
 
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import org.hibernate.cfg.MultiTenancySettings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.hibernate.autoconfigure.HibernatePropertiesCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
-import javax.sql.DataSource;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 @Configuration(proxyBeanMethods = false)
 public class TenantHibernateConfiguration
@@ -27,11 +26,11 @@ public class TenantHibernateConfiguration
     }
 
     @Bean
-    CabinetTenantSchemaMapper tenantSchemaMapper(DataSource dataSource, PlatformProperties platform)
+    CabinetTenantSchemaMapper tenantSchemaMapper(JdbcTemplate platformJdbc, PlatformProperties platform)
     {
         LOG.debug("Creating tenant schema mapper - platform schema: {}",
             platform.schema());
-        return new CabinetTenantSchemaMapper(dataSource, platform.schema());
+        return new CabinetTenantSchemaMapper(platformJdbc, platform);
     }
 
     @Bean

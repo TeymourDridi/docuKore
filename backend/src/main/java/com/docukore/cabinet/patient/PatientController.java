@@ -47,14 +47,6 @@ public class PatientController
         this.deletion = deletion;
     }
 
-    @DeleteMapping("/{patientId}/documents/{documentId}")
-    ResponseEntity<PatientDocumentDeletionStatus> deleteDocument(@PathVariable UUID patientId,
-        @PathVariable UUID documentId)
-    {
-        return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
-            .body(deletion.deleteDocument(patientId, documentId));
-    }
-
     @GetMapping("/{patientId}/deletion-impact")
     ResponseEntity<PatientDeletionImpact> deletionImpact(@PathVariable UUID patientId)
     {
@@ -75,14 +67,14 @@ public class PatientController
                                              @RequestParam(defaultValue = "20") int size,
                                              @RequestParam(required = false) String search)
     {
-        return ResponseEntity.ok().header("Cache-Control", "no-store")
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(listing.list(page, size, search));
     }
 
     @GetMapping("/{patientId}")
     ResponseEntity<PatientDetailResponse> detail(@PathVariable UUID patientId)
     {
-        return ResponseEntity.ok().header("Cache-Control", "no-store")
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(detail.get(patientId));
     }
 
@@ -90,7 +82,7 @@ public class PatientController
     ResponseEntity<PatientDetailResponse> update(@PathVariable UUID patientId,
                                                 @RequestBody UpdatePatientRequest request)
     {
-        return ResponseEntity.ok().header("Cache-Control", "no-store")
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(update.update(patientId, request));
     }
 
@@ -98,7 +90,7 @@ public class PatientController
     ResponseEntity<PatientCreationResponse> create(@Valid @RequestBody CreatePatientRequest request)
     {
         return ResponseEntity.status(HttpStatus.CREATED)
-            .header("Cache-Control", "no-store")
+            .cacheControl(CacheControl.noStore())
             .body(creation.create(request));
     }
 }

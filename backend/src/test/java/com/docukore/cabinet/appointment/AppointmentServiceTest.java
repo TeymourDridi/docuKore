@@ -5,7 +5,7 @@ import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.cabinet.access.Permission;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.support.AuditFailureLogCapture;
-import com.docukore.tenant.AuthorizedCabinetAccessWithPermissions;
+import com.docukore.cabinet.access.AuthorizedCabinetAccessWithPermissions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -13,7 +13,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.SQLException;
 import java.time.Clock;
@@ -75,6 +77,11 @@ class AppointmentServiceTest
         audit = mock(AuditService.class);
         var manager = mock(PlatformTransactionManager.class);
         when(manager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        var writes = new TransactionTemplate(manager);
+        writes.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        var reads = new TransactionTemplate(manager);
+        reads.setReadOnly(true);
+        reads.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         when(account.requireId()).thenReturn(actor);
         when(authorization.requireSoleAvailableCabinet(actor)).thenReturn(cabinet);
         when(authorization.hasPermission(cabinet, actor, Permission.READ_WRITE)).thenReturn(true);
@@ -85,7 +92,7 @@ class AppointmentServiceTest
             .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(1)).get());
         when(repository.timeZone()).thenReturn("UTC");
         when(repository.lockConfiguredTimeZone()).thenReturn("UTC");
-        service = new AppointmentService(repository, account, authorization, access, audit, manager,
+        service = new AppointmentService(repository, account, authorization, access, audit, writes, reads,
             Clock.fixed(now, ZoneOffset.UTC));
     }
 

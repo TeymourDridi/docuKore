@@ -19,6 +19,18 @@
       [attr.aria-controls]="creatingPatient() ? 'patient-create-panel' : null"
       (click)="openCreation()"
     >
+      <svg
+        class="button-icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <path d="M12 5v14M5 12h14" />
+      </svg>
       {{ i18n.text('patientCreateLabel') }}
     </button>
   </header>
@@ -81,7 +93,9 @@
   </div>
 
   @if (loading()) {
-    <p class="status" role="status" aria-live="polite">{{ i18n.text('patientListLoading') }}</p>
+    <p class="status" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>{{ i18n.text('patientListLoading') }}
+    </p>
   } @else if (hasError()) {
     <div class="error-state" role="alert">
       <p>{{ i18n.text('patientListError') }}</p>
@@ -132,7 +146,7 @@
                 @if (patient.phone !== null) {
                   <bdi dir="ltr">{{ patient.phone }}</bdi>
                 } @else {
-                  {{ i18n.text('patientFieldUnavailable') }}
+                  <span class="unavailable">{{ i18n.text('patientFieldUnavailable') }}</span>
                 }
               </td>
               <td [attr.data-label]="i18n.text('patientDateOfBirthLabel')">
@@ -141,7 +155,7 @@
                     formatDate(patient.dateOfBirth)
                   }}</time>
                 } @else {
-                  {{ i18n.text('patientFieldUnavailable') }}
+                  <span class="unavailable">{{ i18n.text('patientFieldUnavailable') }}</span>
                 }
               </td>
             </tr>

@@ -1,5 +1,7 @@
 package com.docukore.identity;
 
+import com.docukore.infrastructure.configuration.DeploymentProperties;
+
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;

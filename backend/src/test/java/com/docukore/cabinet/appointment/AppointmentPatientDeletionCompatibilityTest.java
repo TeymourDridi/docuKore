@@ -131,7 +131,7 @@ class AppointmentPatientDeletionCompatibilityTest extends SharedSpringBootTest
     void tenantWithoutAppointmentsRetainsPatientDeletion() throws Exception
     {
         freshOwner = fixture.newOwner();
-        var cabinet = fixture.newV14Cabinet(freshOwner);
+        var cabinet = fixture.newCabinetWithoutAppointments(freshOwner);
         var browser = fixture.login(freshOwner);
         UUID patient = fixture.insertPatient(cabinet);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM information_schema.tables"

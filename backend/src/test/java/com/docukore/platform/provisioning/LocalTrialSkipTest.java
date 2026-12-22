@@ -1,7 +1,7 @@
 package com.docukore.platform.provisioning;
 
-import com.docukore.identity.DeploymentProperties;
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.DeploymentProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import com.docukore.platform.cabinet.CabinetRegistrationRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;

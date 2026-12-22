@@ -1,6 +1,9 @@
 package com.docukore.cabinet.patient;
 
+import com.docukore.cabinet.patient.medical.StoredMedicalAlert;
+import com.docukore.cabinet.patient.document.PatientDocumentPersistence;
 import com.docukore.tenant.TenantContext;
+import com.docukore.tenant.TenantPersistenceGuard;
 import org.springframework.stereotype.Repository;
 
 import java.time.OffsetDateTime;
@@ -10,12 +13,12 @@ import java.util.UUID;
 
 /** Fixed deletion queries using the connection already enlisted in the trusted tenant transaction. */
 @Repository
-class PatientDeletionRepository
+public class PatientDeletionRepository
 {
     /** Fixed statements share the protected document/deletion JDBC failure boundary. */
     private final PatientDocumentPersistence db;
 
-    PatientDeletionRepository(PatientDocumentPersistence db)
+    public PatientDeletionRepository(PatientDocumentPersistence db)
     {
         this.db = db;
     }
@@ -37,7 +40,7 @@ class PatientDeletionRepository
                 {
                     if (!rows.next())
                     {
-                        throw new PatientDetailService.NotFound();
+                        throw new PatientNotFound();
                     }
                     return new Snapshot(rows.getLong(1), rows.getLong(2), rows.getLong(3),
                         rows.getLong(4), rows.getLong(5), rows.getLong(6), rows.getLong(7), rows.getBytes(8));
@@ -52,7 +55,7 @@ class PatientDeletionRepository
      * @param patientId the trusted patient identifier already scoped by the deletion transaction
      * @return whether appointment history is present
      */
-    boolean hasAppointmentHistory(UUID patientId)
+    public boolean hasAppointmentHistory(UUID patientId)
     {
         return db.executeDeletion(connection ->
         {
@@ -85,7 +88,7 @@ class PatientDeletionRepository
         });
     }
 
-    void deletePatient(UUID patientId)
+    public void deletePatient(UUID patientId)
     {
         String sql = "DELETE FROM %s.patients WHERE cabinet_id = ? AND id = ?".formatted(schema());
         int deleted = db.executeDeletion(connection ->
@@ -99,11 +102,11 @@ class PatientDeletionRepository
         });
         if (deleted != 1)
         {
-            throw new PatientDetailService.NotFound();
+            throw new PatientNotFound();
         }
     }
 
-    List<UUID> deleteClinicalRecords(UUID patientId, ClinicalRecord record, UUID childId)
+    public List<UUID> deleteClinicalRecords(UUID patientId, ClinicalRecord record, UUID childId)
     {
         String schema = schema();
         String sql = """
@@ -166,11 +169,11 @@ class PatientDeletionRepository
 
     private static String schema()
     {
-        return '"' + TenantContext.getSchemaName() + '"';
+        return TenantPersistenceGuard.quotedSchema();
     }
 
     /** Fixed clinical tables and audit categories. None is selected by request data. */
-    enum ClinicalRecord
+    public enum ClinicalRecord
     {
         /** A recorded patient consultation. */
         CONSULTATION("consultations", "consultation"),
@@ -192,7 +195,7 @@ class PatientDeletionRepository
             this.auditType = auditType;
         }
 
-        String auditType()
+        public String auditType()
         {
             return auditType;
         }

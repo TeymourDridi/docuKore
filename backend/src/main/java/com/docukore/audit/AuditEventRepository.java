@@ -1,9 +1,8 @@
 package com.docukore.audit;
 
 import com.docukore.tenant.TenantContext;
+import com.docukore.tenant.TenantPersistenceGuard;
 import jakarta.persistence.EntityManagerFactory;
-import org.hibernate.Session;
-import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 import org.springframework.stereotype.Repository;
 
 import java.sql.PreparedStatement;
@@ -28,19 +27,14 @@ public class AuditEventRepository
      */
     public AuditEvent save(AuditEvent event)
     {
-        var entityManager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagers);
-        if (entityManager == null || !entityManager.isJoinedToTransaction())
-        {
-            throw new IllegalStateException("Audit persistence requires a tenant transaction");
-        }
+        var session = TenantPersistenceGuard.requireSession(entityManagers);
         var cabinet = TenantContext.requireCabinetId();
-        Session session = entityManager.unwrap(Session.class);
         if (!cabinet.equals(event.cabinetId()) || !cabinet.equals(session.getTenantIdentifierValue()))
         {
             throw new IllegalStateException("Audit persistence tenant differs from trusted context");
         }
         String schema = TenantContext.getSchemaName();
-        String sql = "INSERT INTO \"" + schema + "\".audit_logs "
+        String sql = "INSERT INTO " + TenantPersistenceGuard.quotedSchema() + ".audit_logs "
             + "(id, cabinet_id, entity_type, entity_id, operation, user_id, user_role, timestamp, ip_address, "
             + "user_agent, changed_fields, previous_values, new_values, metadata) "
             + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, cast(? as inet), ?, cast(? as jsonb), cast(? as jsonb), "

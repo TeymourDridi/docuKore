@@ -1,7 +1,7 @@
 package com.docukore.platform.provisioning;
 
 import com.docukore.platform.DatabaseRoleVerifier;
-import com.docukore.platform.PlatformProperties;
+import com.docukore.infrastructure.configuration.PlatformProperties;
 import com.docukore.tenant.CabinetTenantSchemaMapper;
 import org.flywaydb.core.api.MigrationInfo;
 import org.flywaydb.core.api.callback.BaseCallback;
@@ -9,6 +9,7 @@ import org.flywaydb.core.api.callback.Context;
 import org.flywaydb.core.api.callback.Event;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.sql.Connection;
@@ -45,7 +46,8 @@ final class TenantStartupMigrations
         connectionProperties.setProperty("connectTimeout", String.valueOf(properties.connectTimeout().toSeconds()));
         connectionProperties.setProperty("socketTimeout", String.valueOf(properties.networkTimeout().toSeconds()));
         source.setConnectionProperties(connectionProperties);
-        this.mapper = new CabinetTenantSchemaMapper(source, platform.schema());
+        // The privileged startup datasource is intentionally separate from runtime persistence.
+        this.mapper = new CabinetTenantSchemaMapper(new JdbcTemplate(source), platform.schema());
     }
 
     void migrate() throws SQLException

@@ -20,8 +20,8 @@ class TenantStartupLifecycleIntegrationTest extends SharedSpringBootTest
 {
     /** Dedicated existing-test-database platform populated before application initialization. */
     private static final TestFixtures.OwnedPlatform PLATFORM = TestFixtures.createPlatform("startup_platform");
-    /** Historical V13 tenant present before Spring and its Flyway initializer start. */
-    private static final TestSchemaAllocator.AllocationResult TENANT = createHistoricalTenant();
+    /** Tenant at V11 pending the final V12 grant, present before Spring and its Flyway initializer start. */
+    private static final TestSchemaAllocator.AllocationResult TENANT = createPendingFinalMigrationTenant();
     /** Readiness published by the actual running context. */
     private final ApplicationAvailability availability;
 
@@ -43,7 +43,7 @@ class TenantStartupLifecycleIntegrationTest extends SharedSpringBootTest
         assertEquals(ReadinessState.ACCEPTING_TRAFFIC, availability.getReadinessState());
         assertEquals("READY", jdbc.queryForObject("SELECT migration_status FROM " + PLATFORM.schema()
             + ".cabinets WHERE id=?", String.class, TENANT.cabinetId()));
-        assertEquals("17", jdbc.queryForObject("SELECT version FROM " + TENANT.schemaName()
+        assertEquals("12", jdbc.queryForObject("SELECT version FROM " + TENANT.schemaName()
             + ".flyway_schema_history_tenant WHERE success AND version IS NOT NULL "
             + "ORDER BY installed_rank DESC LIMIT 1", String.class));
     }
@@ -54,10 +54,10 @@ class TenantStartupLifecycleIntegrationTest extends SharedSpringBootTest
         PLATFORM.close();
     }
 
-    private static TestSchemaAllocator.AllocationResult createHistoricalTenant()
+    private static TestSchemaAllocator.AllocationResult createPendingFinalMigrationTenant()
     {
         var cabinet = TestSchemaAllocator.allocateSchema(PLATFORM.jdbc(), PLATFORM.schema(), PLATFORM.scope(),
-            TestFixtures.createUser(PLATFORM.jdbc(), PLATFORM.schema()), "13");
+            TestFixtures.createUser(PLATFORM.jdbc(), PLATFORM.schema()), "11");
         PLATFORM.jdbc().update("UPDATE " + PLATFORM.schema() + ".cabinets SET migration_status='MIGRATING' WHERE id=?",
             cabinet.cabinetId());
         return cabinet;

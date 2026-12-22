@@ -11,7 +11,7 @@
   border: 1px solid var(--dk-border);
   border-radius: var(--dk-radius-lg);
   background: var(--dk-surface);
-  box-shadow: var(--dk-shadow);
+  box-shadow: var(--dk-shadow-card);
 }
 
 .registration-intro {
@@ -19,7 +19,9 @@
   min-width: 0;
   flex-direction: column;
   padding: clamp(1.75rem, 3.5vw, 2.75rem);
-  background: linear-gradient(165deg, var(--dk-accent-soft), var(--dk-surface-soft));
+  background:
+    radial-gradient(ellipse 26rem 18rem at 0 0, rgb(8 127 120 / 8%), transparent 70%),
+    linear-gradient(165deg, var(--dk-accent-soft), var(--dk-surface-soft));
   border-inline-end: 1px solid var(--dk-border);
 
   h2 {
@@ -52,11 +54,12 @@
   width: 3rem;
   height: 3rem;
   margin-bottom: 1.75rem;
-  border: 1px solid var(--dk-border);
-  border-radius: var(--dk-radius);
+  border: 1px solid var(--dk-accent-border);
+  border-radius: var(--dk-radius-lg);
   background: var(--dk-surface);
   color: var(--dk-accent);
   font-size: 2rem;
+  box-shadow: var(--dk-shadow-sm);
   font-weight: 400;
   line-height: 1;
 }
@@ -93,10 +96,11 @@
   place-items: center;
   flex: 0 0 2rem;
   height: 2rem;
-  border: 1px solid var(--dk-border-strong);
+  border: 1px solid var(--dk-accent-border);
   border-radius: 50%;
   background: var(--dk-surface);
   color: var(--dk-accent);
+  box-shadow: var(--dk-shadow-sm);
   font-size: 0.6875rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -121,10 +125,10 @@
 .registration-mode {
   margin: 0 0 1.5rem;
   padding: 0.85rem 1rem;
-  border: 1px solid #cce3dd;
+  border: 1px solid var(--dk-accent-border);
   border-inline-start: 3px solid var(--dk-accent);
   border-radius: var(--dk-radius);
-  background: #f3faf8;
+  background: color-mix(in srgb, var(--dk-accent-soft) 55%, var(--dk-surface));
   color: var(--dk-text);
   font-size: 0.8125rem;
   line-height: 1.65;

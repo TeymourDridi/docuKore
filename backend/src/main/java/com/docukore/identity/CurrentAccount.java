@@ -1,5 +1,7 @@
 package com.docukore.identity;
 
+import com.docukore.infrastructure.configuration.DeploymentProperties;
+
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.core.context.SecurityContextHolder;
