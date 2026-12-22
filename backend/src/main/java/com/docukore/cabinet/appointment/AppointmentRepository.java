@@ -4,12 +4,8 @@ import org.springframework.security.access.AccessDeniedException;
 import com.docukore.cabinet.access.CabinetAuthorizationService;
 import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.TenantContext;
-import com.docukore.tenant.TenantPersistenceGuard;
-import jakarta.persistence.EntityManagerFactory;
-import org.hibernate.jdbc.ReturningWork;
 import org.springframework.stereotype.Repository;
 
-import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -18,10 +14,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 /** Appointment persistence primitives on the connection already enlisted in the authorized tenant transaction. */
@@ -46,26 +39,26 @@ class AppointmentRepository
         )
         """;
 
-    /** Factory for the existing joined tenant entity manager, never a second connection. */
-    private final EntityManagerFactory entityManagers;
+    /** Shared JDBC execution boundary on the already-enlisted tenant Hibernate session. */
+    private final AppointmentPersistence persistence;
     /** Resolves the authenticated actor; timezone provenance is never accepted from a client. */
     private final CurrentAccount currentAccount;
     /** Timezone setup/correction is OWNER-only, independently of ordinary READ_WRITE permission. */
     private final CabinetAuthorizationService authorization;
 
-    AppointmentRepository(EntityManagerFactory entityManagers, CurrentAccount currentAccount,
+    AppointmentRepository(AppointmentPersistence persistence, CurrentAccount currentAccount,
             CabinetAuthorizationService authorization)
     {
-        this.entityManagers = entityManagers;
+        this.persistence = persistence;
         this.currentAccount = currentAccount;
         this.authorization = authorization;
     }
 
     void requireReady()
     {
-        inTransaction("READINESS", READY, connection ->
+        persistence.execute("READINESS", statements ->
         {
-            try (var statement = connection.prepareStatement(READY))
+            try (var statement = statements.prepareStatement(READY))
             {
                 statement.setString(1, TenantContext.getSchemaName());
                 statement.setString(2, TenantContext.getSchemaName());
@@ -83,7 +76,7 @@ class AppointmentRepository
 
     String timeZone()
     {
-        return inTransaction("TIME_ZONE_READ", null, connection -> readTimeZone(connection, false));
+        return persistence.execute("TIME_ZONE_READ", statements -> readTimeZone(statements, false));
     }
 
     /**
@@ -103,16 +96,15 @@ class AppointmentRepository
             throw new AccessDeniedException("Agenda timezone setup is denied");
         }
         String selected = AgendaTime.requireTimeZone(timeZone).getId();
-        return inTransaction(connection ->
+        return persistence.executeReadCommitted("TIME_ZONE_LOCK", statements ->
         {
-            requireReadCommitted(connection);
-            String existing = readTimeZone(connection, true);
+            String existing = readTimeZone(statements, true);
             if (selected.equals(existing))
             {
                 return existing;
             }
-            try (var statement = connection.prepareStatement("SELECT EXISTS (SELECT 1 FROM "
-                    + schema() + ".appointments)"))
+            try (var statement = statements.prepareStatement("TIME_ZONE_LOCK_CHECK",
+                "SELECT EXISTS (SELECT 1 FROM " + schema() + ".appointments)"))
             {
                 try (var rows = statement.executeQuery())
                 {
@@ -123,8 +115,8 @@ class AppointmentRepository
                     }
                 }
             }
-            try (var statement = connection.prepareStatement("UPDATE " + schema() + ".agenda_settings"
-                    + " SET time_zone = ?, initialized_by = COALESCE(initialized_by, ?),"
+            try (var statement = statements.prepareStatement("TIME_ZONE_UPDATE", "UPDATE " + schema()
+                    + ".agenda_settings SET time_zone = ?, initialized_by = COALESCE(initialized_by, ?),"
                     + " initialized_at = COALESCE(initialized_at, CURRENT_TIMESTAMP) WHERE id"))
             {
                 statement.setString(1, selected);
@@ -146,11 +138,7 @@ class AppointmentRepository
      */
     String lockTimeZone()
     {
-        return inTransaction(connection ->
-        {
-            requireReadCommitted(connection);
-            return readTimeZone(connection, true);
-        });
+        return persistence.executeReadCommitted("TIME_ZONE_LOCK", statements -> readTimeZone(statements, true));
     }
 
     /**
@@ -161,10 +149,9 @@ class AppointmentRepository
      */
     String lockConfiguredTimeZone()
     {
-        return inTransaction(connection ->
+        return persistence.executeReadCommitted("TIME_ZONE_LOCK", statements ->
         {
-            requireReadCommitted(connection);
-            String timeZone = readTimeZone(connection, true);
+            String timeZone = readTimeZone(statements, true);
             if (timeZone == null)
             {
                 throw new SetupRequired();
@@ -182,9 +169,9 @@ class AppointmentRepository
      */
     boolean lockPatient(UUID patientId)
     {
-        return inTransaction(connection ->
+        return persistence.execute("PATIENT_LOCK", statements ->
         {
-            try (var statement = connection.prepareStatement("SELECT archived_at IS NOT NULL FROM " + schema()
+            try (var statement = statements.prepareStatement("SELECT archived_at IS NOT NULL FROM " + schema()
                     + ".patients WHERE cabinet_id = ? AND id = ? FOR KEY SHARE"))
             {
                 statement.setObject(1, TenantContext.requireCabinetId());
@@ -197,7 +184,8 @@ class AppointmentRepository
                     }
                     boolean archived = rows.getBoolean(1);
                     // Preserve appointment support for pre-document schemas; V19 adds the erasure journal.
-                    try (var relation = connection.prepareStatement("SELECT pg_catalog.to_regclass(?) IS NOT NULL"))
+                    try (var relation = statements.prepareStatement("PATIENT_ERASURE_CHECK",
+                        "SELECT pg_catalog.to_regclass(?) IS NOT NULL"))
                     {
                         relation.setString(1, schema() + ".patient_document_deletions");
                         try (var catalog = relation.executeQuery())
@@ -209,9 +197,10 @@ class AppointmentRepository
                             }
                         }
                     }
-                    try (var pending = connection.prepareStatement("SELECT EXISTS (SELECT 1 FROM " + schema()
-                        + ".patient_document_deletions WHERE patient_id = ? AND target_kind = 'PATIENT'"
-                        + " AND state <> 'COMPLETED')"))
+                    try (var pending = statements.prepareStatement("PATIENT_ERASURE_CHECK",
+                        "SELECT EXISTS (SELECT 1 FROM " + schema()
+                            + ".patient_document_deletions WHERE patient_id = ? AND target_kind = 'PATIENT'"
+                            + " AND state <> 'COMPLETED')"))
                     {
                         pending.setObject(1, patientId);
                         try (var intents = pending.executeQuery())
@@ -245,7 +234,7 @@ class AppointmentRepository
         {
             throw new IllegalArgumentException("Agenda day and pagination must be valid");
         }
-        return inTransaction(connection ->
+        return persistence.execute("DAY_IDS_READ", statements ->
         {
             if (day.isEmpty())
             {
@@ -254,7 +243,7 @@ class AppointmentRepository
             String sql = "SELECT a.id FROM " + schema() + ".appointments a JOIN " + schema()
                 + ".patients p ON p.id = a.patient_id WHERE p.cabinet_id = ?"
                 + " AND a.starts_at < ? AND a.ends_at > ? ORDER BY a.starts_at, a.id LIMIT ? OFFSET ?";
-            try (var statement = connection.prepareStatement(sql))
+            try (var statement = statements.prepareStatement(sql))
             {
                 statement.setObject(1, TenantContext.requireCabinetId());
                 statement.setObject(2, OffsetDateTime.ofInstant(day.dayEnd(), ZoneOffset.UTC));
@@ -309,7 +298,7 @@ class AppointmentRepository
     List<Row> findDay(AgendaTime.DayBoundaries day, int page, int size)
     {
         validateDayPage(day, page, size);
-        return inTransaction(connection ->
+        return persistence.execute("DAY_READ", statements ->
         {
             if (day.isEmpty())
             {
@@ -317,7 +306,7 @@ class AppointmentRepository
             }
             String sql = rowSelect(schema(), "p.cabinet_id = ? AND a.starts_at < ? AND a.ends_at > ?",
                 " ORDER BY a.starts_at ASC, a.id ASC LIMIT ? OFFSET ?");
-            try (var statement = connection.prepareStatement(sql))
+            try (var statement = statements.prepareStatement(sql))
             {
                 statement.setObject(1, TenantContext.requireCabinetId());
                 statement.setObject(2, OffsetDateTime.ofInstant(day.dayEnd(), ZoneOffset.UTC));
@@ -346,7 +335,7 @@ class AppointmentRepository
     long countDay(AgendaTime.DayBoundaries day)
     {
         validateDay(day);
-        return inTransaction(connection ->
+        return persistence.execute("DAY_COUNT", statements ->
         {
             if (day.isEmpty())
             {
@@ -355,7 +344,7 @@ class AppointmentRepository
             String sql = "SELECT count(*) FROM " + schema() + ".appointments a JOIN " + schema()
                 + ".patients p ON p.id = a.patient_id WHERE p.cabinet_id = ?"
                 + " AND a.starts_at < ? AND a.ends_at > ?";
-            try (var statement = connection.prepareStatement(sql))
+            try (var statement = statements.prepareStatement(sql))
             {
                 statement.setObject(1, TenantContext.requireCabinetId());
                 statement.setObject(2, OffsetDateTime.ofInstant(day.dayEnd(), ZoneOffset.UTC));
@@ -376,13 +365,13 @@ class AppointmentRepository
      */
     void insert(Row row)
     {
-        String sql = "INSERT INTO " + schema() + ".appointments (id, patient_id, starts_at, ends_at,"
-            + " duration_minutes, status, reason, notes, cancellation_reason, version, created_at, updated_at,"
-            + " created_by, updated_by) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM "
-            + schema() + ".patients p WHERE p.id = ? AND p.cabinet_id = ?";
-        inTransaction("APPOINTMENT_INSERT", sql, connection ->
+        persistence.execute("APPOINTMENT_INSERT", statements ->
         {
-            try (var statement = connection.prepareStatement(sql))
+            String sql = "INSERT INTO " + schema() + ".appointments (id, patient_id, starts_at, ends_at,"
+                + " duration_minutes, status, reason, notes, cancellation_reason, version, created_at, updated_at,"
+                + " created_by, updated_by) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM "
+                + schema() + ".patients p WHERE p.id = ? AND p.cabinet_id = ?";
+            try (var statement = statements.prepareStatement(sql))
             {
                 bindInsert(statement, row);
                 statement.setObject(15, row.patientId());
@@ -405,13 +394,13 @@ class AppointmentRepository
      */
     void update(Row row, long expectedVersion)
     {
-        String sql = "UPDATE " + schema() + ".appointments AS a SET starts_at = ?, ends_at = ?,"
-            + " duration_minutes = ?, status = ?, reason = ?, notes = ?, cancellation_reason = ?, version = ?,"
-            + " updated_at = ?, updated_by = ? FROM " + schema() + ".patients AS p"
-            + " WHERE p.id = a.patient_id AND p.cabinet_id = ? AND a.id = ? AND a.version = ?";
-        inTransaction("APPOINTMENT_UPDATE", sql, connection ->
+        persistence.execute("APPOINTMENT_UPDATE", statements ->
         {
-            try (var statement = connection.prepareStatement(sql))
+            String sql = "UPDATE " + schema() + ".appointments AS a SET starts_at = ?, ends_at = ?,"
+                + " duration_minutes = ?, status = ?, reason = ?, notes = ?, cancellation_reason = ?, version = ?,"
+                + " updated_at = ?, updated_by = ? FROM " + schema() + ".patients AS p"
+                + " WHERE p.id = a.patient_id AND p.cabinet_id = ? AND a.id = ? AND a.version = ?";
+            try (var statement = statements.prepareStatement(sql))
             {
                 statement.setObject(1, timestamp(row.startsAt()));
                 statement.setObject(2, timestamp(row.endsAt()));
@@ -442,18 +431,18 @@ class AppointmentRepository
      */
     void insertEvent(Event event)
     {
-        String sql = "INSERT INTO " + schema() + ".appointment_events (id, appointment_id, version,"
-            + " event_kind, actor_id, actor_role, occurred_at, previous_starts_at, previous_ends_at,"
-            + " previous_status, new_starts_at, new_ends_at, new_status, changed_fields)"
-            + " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM " + schema()
-            + ".appointments a JOIN " + schema() + ".patients p ON p.id = a.patient_id"
-            + " WHERE a.id = ? AND p.cabinet_id = ?";
-        inTransaction("HISTORY_INSERT", sql, connection ->
+        persistence.execute("HISTORY_INSERT", statements ->
         {
-            var changedFields = connection.createArrayOf("text", event.changedFields().toArray(String[]::new));
+            String sql = "INSERT INTO " + schema() + ".appointment_events (id, appointment_id, version,"
+                + " event_kind, actor_id, actor_role, occurred_at, previous_starts_at, previous_ends_at,"
+                + " previous_status, new_starts_at, new_ends_at, new_status, changed_fields)"
+                + " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM " + schema()
+                + ".appointments a JOIN " + schema() + ".patients p ON p.id = a.patient_id"
+                + " WHERE a.id = ? AND p.cabinet_id = ?";
+            var changedFields = statements.createArrayOf("text", event.changedFields().toArray(String[]::new));
             try
             {
-                try (var statement = connection.prepareStatement(sql))
+                try (var statement = statements.prepareStatement(sql))
                 {
                     statement.setObject(1, event.id());
                     statement.setObject(2, event.appointmentId());
@@ -498,11 +487,11 @@ class AppointmentRepository
         {
             throw new IllegalArgumentException("History pagination must be valid");
         }
-        return inTransaction(connection ->
+        return persistence.execute("HISTORY_READ", statements ->
         {
             String sql = eventSelect(schema()) + " WHERE p.cabinet_id = ? AND e.appointment_id = ?"
                 + " ORDER BY e.version DESC LIMIT ? OFFSET ?";
-            try (var statement = connection.prepareStatement(sql))
+            try (var statement = statements.prepareStatement(sql))
             {
                 statement.setObject(1, TenantContext.requireCabinetId());
                 statement.setObject(2, id);
@@ -529,12 +518,12 @@ class AppointmentRepository
      */
     long countHistory(UUID id)
     {
-        return inTransaction(connection ->
+        return persistence.execute("HISTORY_COUNT", statements ->
         {
             String sql = "SELECT count(*) FROM " + schema() + ".appointment_events e JOIN " + schema()
                 + ".appointments a ON a.id = e.appointment_id JOIN " + schema()
                 + ".patients p ON p.id = a.patient_id WHERE p.cabinet_id = ? AND e.appointment_id = ?";
-            try (var statement = connection.prepareStatement(sql))
+            try (var statement = statements.prepareStatement(sql))
             {
                 statement.setObject(1, TenantContext.requireCabinetId());
                 statement.setObject(2, id);
@@ -557,7 +546,7 @@ class AppointmentRepository
      */
     private Row findRow(UUID id, UUID patientId, boolean lock)
     {
-        return inTransaction(connection ->
+        return persistence.execute(lock ? "APPOINTMENT_LOCK" : "APPOINTMENT_READ", statements ->
         {
             String predicate = "p.cabinet_id = ? AND a.id = ?";
             if (lock)
@@ -565,7 +554,7 @@ class AppointmentRepository
                 predicate += " AND a.patient_id = ?";
             }
             String suffix = lock ? " FOR UPDATE OF a" : "";
-            try (var statement = connection.prepareStatement(rowSelect(schema(), predicate, suffix)))
+            try (var statement = statements.prepareStatement(rowSelect(schema(), predicate, suffix)))
             {
                 statement.setObject(1, TenantContext.requireCabinetId());
                 statement.setObject(2, id);
@@ -809,10 +798,10 @@ class AppointmentRepository
         }
     }
 
-    private String readTimeZone(Connection connection, boolean lock) throws SQLException
+    private String readTimeZone(AppointmentPersistence.Statements statements, boolean lock) throws SQLException
     {
         String sql = "SELECT time_zone FROM " + schema() + ".agenda_settings WHERE id" + (lock ? " FOR UPDATE" : "");
-        try (var statement = connection.prepareStatement(sql); var rows = statement.executeQuery())
+        try (var statement = statements.prepareStatement(sql); var rows = statement.executeQuery())
         {
             if (!rows.next())
             {
@@ -822,109 +811,9 @@ class AppointmentRepository
         }
     }
 
-    private static void requireReadCommitted(Connection connection) throws SQLException
+    private String schema()
     {
-        if (connection.getTransactionIsolation() != Connection.TRANSACTION_READ_COMMITTED)
-        {
-            throw new IllegalStateException("Agenda writes require read-committed isolation");
-        }
-    }
-
-    private static String schema()
-    {
-        return TenantPersistenceGuard.quotedSchema();
-    }
-
-    private <T> T inTransaction(ReturningWork<T> work)
-    {
-        return inTransaction("APPOINTMENT_QUERY", null, work);
-    }
-
-    private <T> T inTransaction(String stage, String sql, ReturningWork<T> work)
-    {
-        TenantContext.requireCabinetId();
-        return TenantPersistenceGuard.requireSession(entityManagers).doReturningWork(connection ->
-        {
-            try
-            {
-                return work.execute(connection);
-            } catch (SQLException failure)
-            {
-                // Keep the driver failure out of Hibernate's SQLException conversion and ordinary warning logger.
-                boolean overlap = isOverlapConflict(failure);
-                AppointmentWriteDiagnostics.jdbcFailed(stage, sql, failure, overlap);
-                if (overlap)
-                {
-                    throw new Conflict(failure);
-                }
-                throw new Unavailable(failure);
-            }
-        });
-    }
-
-    /**
-     * Classifies only the exact exclusion violation in a cycle-safe next-exception chain.
-     *
-     * @param failure the JDBC failure to inspect
-     * @return whether the named appointment overlap constraint was violated
-     */
-    private static boolean isOverlapConflict(SQLException failure)
-    {
-        Set<SQLException> visited = Collections.newSetFromMap(new IdentityHashMap<>());
-        SQLException current = failure;
-        while (current != null && visited.add(current))
-        {
-            if (isNamedOverlapViolation(current))
-            {
-                return true;
-            }
-            current = current.getNextException();
-        }
-        return false;
-    }
-
-    /**
-     * Checks one exception's driver identity, SQLSTATE, and structured constraint metadata.
-     *
-     * @param failure the JDBC failure to inspect
-     * @return whether this exception identifies the appointment overlap constraint
-     */
-    private static boolean isNamedOverlapViolation(SQLException failure)
-    {
-        if (!"org.postgresql.util.PSQLException".equals(failure.getClass().getName())
-                || !"23P01".equals(failure.getSQLState()))
-        {
-            return false;
-        }
-        try
-        {
-            Object server = failure.getClass().getMethod("getServerErrorMessage").invoke(failure);
-            if (server == null || !"appointments_no_overlap".equals(readServerField(server, "getConstraint")))
-            {
-                return false;
-            }
-            Object serverSchema = readServerField(server, "getSchema");
-            Object serverTable = readServerField(server, "getTable");
-            String schema = TenantContext.getSchemaName();
-            return (serverSchema == null || schema.equals(serverSchema))
-                    && (serverTable == null || "appointments".equals(serverTable));
-        } catch (ReflectiveOperationException | SecurityException failureToReadMetadata)
-        {
-            return false;
-        }
-    }
-
-    /**
-     * Reads only named non-message PostgreSQL error metadata; callers fail closed on reflection errors.
-     *
-     * @param server structured PostgreSQL server-error metadata
-     * @param method the metadata accessor name
-     * @return the selected metadata value
-     * @throws ReflectiveOperationException if the accessor cannot be invoked
-     */
-    private static Object readServerField(Object server, String method) throws ReflectiveOperationException
-    {
-        return server.getClass().getMethod(method).invoke(server);
+        return persistence.schema();
     }
 
     /** A write violated the trusted appointment interval exclusion constraint. */

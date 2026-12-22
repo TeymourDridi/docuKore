@@ -116,7 +116,8 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
         var original = as(owner, () -> service.create(request(patient, "2036-01-02T09:00")));
         var counted = new CountDownLatch(1);
         var committed = new CountDownLatch(1);
-        var observed = spy(new AppointmentRepository(entityManagers, account, authorization));
+        var observed = spy(new AppointmentRepository(new AppointmentPersistence(entityManagers), account,
+            authorization));
         doAnswer(invocation ->
         {
             Object result = invocation.callRealMethod();
@@ -156,7 +157,8 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
         var original = as(owner, () -> service.create(request(patient, "2036-02-03T09:00")));
         var counted = new CountDownLatch(1);
         var committed = new CountDownLatch(1);
-        var observed = spy(new AppointmentRepository(entityManagers, account, authorization));
+        var observed = spy(new AppointmentRepository(new AppointmentPersistence(entityManagers), account,
+            authorization));
         doAnswer(invocation ->
         {
             Object result = invocation.callRealMethod();
@@ -201,7 +203,8 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
         as(secondOwner, () -> service.setTimeZone(new AgendaTimeZoneRequest("UTC")));
         var pid = new AtomicInteger();
         var calls = new AtomicInteger();
-        var observed = spy(new AppointmentRepository(entityManagers, account, authorization));
+        var observed = spy(new AppointmentRepository(new AppointmentPersistence(entityManagers), account,
+            authorization));
         doAnswer(invocation ->
         {
             invocation.callRealMethod();
