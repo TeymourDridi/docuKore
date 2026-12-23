@@ -1,8 +1,5 @@
 package com.docukore.cabinet.appointment;
 
-import ch.qos.logback.classic.Level;
-import com.docukore.cabinet.access.CabinetAuthorizationService;
-import com.docukore.identity.CurrentAccount;
 import com.docukore.support.AuditFailureLogCapture;
 import com.docukore.tenant.TenantContext;
 import jakarta.persistence.EntityManager;
@@ -25,7 +22,6 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -44,16 +40,17 @@ class AppointmentPersistenceTest
     void rejectsMissingTenantContextOrMissingJoinedSessionBeforeJdbcExecution()
     {
         var factory = mock(EntityManagerFactory.class);
-        var repository = repository(factory, mock(CurrentAccount.class), mock(CabinetAuthorizationService.class));
+        var repository = repository(factory);
+        UUID id = UUID.randomUUID();
 
-        assertThrows(IllegalStateException.class, repository::timeZone);
+        assertThrows(IllegalStateException.class, () -> repository.find(id));
 
         UUID cabinet = UUID.randomUUID();
         try (var tenant = mockStatic(TenantContext.class))
         {
             tenant.when(TenantContext::requireCabinetId).thenReturn(cabinet);
             tenant.when(TenantContext::getSchemaName).thenReturn(SCHEMA);
-            assertThrows(IllegalStateException.class, repository::timeZone);
+            assertThrows(IllegalStateException.class, () -> repository.find(id));
         }
     }
 
@@ -69,7 +66,7 @@ class AppointmentPersistenceTest
             "s" + SCHEMA, "tappointments", "nappointments_no_overlap", "")));
         when(statement.executeUpdate()).thenThrow(overlap);
 
-        var repository = repository(factory, mock(CurrentAccount.class), mock(CabinetAuthorizationService.class));
+        var repository = repository(factory);
         Instant start = Instant.parse("2026-12-10T09:00:00Z");
         var row = new AppointmentRow(UUID.randomUUID(), UUID.randomUUID(), null, null, null, null,
             start, start.plusSeconds(1800), 30, AppointmentStatus.SCHEDULED, null, null, null, 1, start, start,
@@ -142,82 +139,6 @@ class AppointmentPersistenceTest
     }
 
     @Test
-    void recordsExplicitStageAndSqlTemplateForMultiStatementAndQueryFailures() throws SQLException
-    {
-        var factory = mock(EntityManagerFactory.class);
-        var connection = bindJoinedSession(factory, Connection.TRANSACTION_READ_COMMITTED);
-        var lockStatement = mock(PreparedStatement.class);
-        var lockRows = mock(ResultSet.class);
-        var checkStatement = mock(PreparedStatement.class);
-        var checkRows = mock(ResultSet.class);
-        var updateStatement = mock(PreparedStatement.class);
-        var sqlFailure = new SQLException("canceling statement due to lock timeout", "55P03", 11);
-
-        when(connection.prepareStatement(anyString())).thenAnswer(invocation ->
-        {
-            String sql = invocation.getArgument(0, String.class);
-            if (sql.startsWith("SELECT time_zone"))
-            {
-                return lockStatement;
-            }
-            if (sql.startsWith("SELECT EXISTS"))
-            {
-                return checkStatement;
-            }
-            return updateStatement;
-        });
-        when(lockStatement.executeQuery()).thenReturn(lockRows);
-        when(lockRows.next()).thenReturn(true);
-        when(lockRows.getString("time_zone")).thenReturn(null);
-        when(checkStatement.executeQuery()).thenReturn(checkRows);
-        when(checkRows.next()).thenReturn(true);
-        when(checkRows.getBoolean(1)).thenReturn(false);
-        when(updateStatement.executeUpdate()).thenThrow(sqlFailure);
-
-        UUID cabinet = UUID.randomUUID();
-        UUID actor = UUID.randomUUID();
-        var account = mock(CurrentAccount.class);
-        var authorization = mock(CabinetAuthorizationService.class);
-        when(account.requireId()).thenReturn(actor);
-        when(authorization.requireSoleAvailableCabinet(actor)).thenReturn(cabinet);
-        when(authorization.isOwner(cabinet, actor)).thenReturn(true);
-
-        var repository = repository(factory, account, authorization);
-        String requestId = UUID.randomUUID().toString();
-        String previousMdc = MDC.get("requestId");
-        MDC.put("requestId", requestId);
-        try (var tenant = mockStatic(TenantContext.class); var logs = AuditFailureLogCapture.open())
-        {
-            tenant.when(TenantContext::requireCabinetId).thenReturn(cabinet);
-            tenant.when(TenantContext::getSchemaName).thenReturn(SCHEMA);
-
-            var unavailable = assertThrows(AppointmentUnavailable.class,
-                () -> repository.setTimeZone("UTC"));
-            assertSame(sqlFailure, unavailable.getCause());
-
-            var diagnostic = logs.event(requestId, "APPOINTMENT_JDBC_FAILED",
-                "stage=TIME_ZONE_UPDATE",
-                "cabinetId=" + cabinet,
-                "schema=" + SCHEMA,
-                "sqlState=55P03",
-                "vendorCode=11",
-                "UPDATE \"" + SCHEMA + "\".agenda_settings");
-            assertEquals(Level.ERROR, diagnostic.getLevel());
-            assertNotNull(diagnostic.getThrowableProxy());
-        } finally
-        {
-            if (previousMdc == null)
-            {
-                MDC.remove("requestId");
-            } else
-            {
-                MDC.put("requestId", previousMdc);
-            }
-            TransactionSynchronizationManager.unbindResource(factory);
-        }
-    }
-
-    @Test
     void recordsFirstAndIntermediateStatementStageAndSqlTemplateWhenEarlierStepFails() throws SQLException
     {
         var factory = mock(EntityManagerFactory.class);
@@ -246,7 +167,7 @@ class AppointmentPersistenceTest
 
         UUID cabinet = UUID.randomUUID();
         UUID patientId = UUID.randomUUID();
-        var repository = repository(factory, mock(CurrentAccount.class), mock(CabinetAuthorizationService.class));
+        var repository = repository(factory);
         String firstRequest = UUID.randomUUID().toString();
         String secondRequest = UUID.randomUUID().toString();
         String previousMdc = MDC.get("requestId");
@@ -298,23 +219,16 @@ class AppointmentPersistenceTest
     void enforcesReadCommittedOnlyWhereRequiredWhilePermittingRepeatableReadQueries() throws SQLException
     {
         var factory = mock(EntityManagerFactory.class);
-        var connection = bindJoinedSession(factory, Connection.TRANSACTION_REPEATABLE_READ);
-        var statement = mock(PreparedStatement.class);
-        var rows = mock(ResultSet.class);
-        when(connection.prepareStatement(anyString())).thenReturn(statement);
-        when(statement.executeQuery()).thenReturn(rows);
-        when(rows.next()).thenReturn(true);
-        when(rows.getString("time_zone")).thenReturn("UTC");
-
-        var repository = repository(factory, mock(CurrentAccount.class), mock(CabinetAuthorizationService.class));
+        bindJoinedSession(factory, Connection.TRANSACTION_REPEATABLE_READ);
+        var persistence = new AppointmentPersistence(factory);
         try (var tenant = mockStatic(TenantContext.class))
         {
             tenant.when(TenantContext::requireCabinetId).thenReturn(UUID.randomUUID());
             tenant.when(TenantContext::getSchemaName).thenReturn(SCHEMA);
 
-            assertEquals("UTC", repository.timeZone());
-            assertThrows(IllegalStateException.class, repository::lockTimeZone);
-            assertThrows(IllegalStateException.class, repository::lockConfiguredTimeZone);
+            assertEquals("ok", persistence.execute("READ_ONLY", statements -> "ok"));
+            assertThrows(IllegalStateException.class,
+                () -> persistence.executeReadCommitted("WRITE_LOCK", statements -> "rejected"));
         } finally
         {
             TransactionSynchronizationManager.unbindResource(factory);
@@ -364,7 +278,7 @@ class AppointmentPersistenceTest
         when(rowSet.getObject("created_by", UUID.class)).thenReturn(createdBy);
         when(rowSet.getObject("updated_by", UUID.class)).thenReturn(updatedBy);
 
-        var repository = repository(factory, mock(CurrentAccount.class), mock(CabinetAuthorizationService.class));
+        var repository = repository(factory);
         try (var tenant = mockStatic(TenantContext.class))
         {
             tenant.when(TenantContext::requireCabinetId).thenReturn(cabinet);
@@ -381,10 +295,9 @@ class AppointmentPersistenceTest
         }
     }
 
-    private static AppointmentRepository repository(EntityManagerFactory factory, CurrentAccount account,
-        CabinetAuthorizationService authorization)
+    private static AppointmentRepository repository(EntityManagerFactory factory)
     {
-        return new AppointmentRepository(new AppointmentPersistence(factory), account, authorization);
+        return new AppointmentRepository(new AppointmentPersistence(factory));
     }
 
     private static Connection bindJoinedSession(EntityManagerFactory factory, int isolation) throws SQLException

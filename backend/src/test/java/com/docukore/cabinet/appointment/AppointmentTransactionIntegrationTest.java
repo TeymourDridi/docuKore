@@ -116,8 +116,9 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
         var original = as(owner, () -> service.create(request(patient, "2036-01-02T09:00")));
         var counted = new CountDownLatch(1);
         var committed = new CountDownLatch(1);
-        var observed = spy(new AppointmentRepository(new AppointmentPersistence(entityManagers), account,
-            authorization));
+        var persistence = new AppointmentPersistence(entityManagers);
+        var settings = new AgendaSettingsRepository(persistence, account, authorization);
+        var observed = spy(new AppointmentRepository(persistence));
         doAnswer(invocation ->
         {
             Object result = invocation.callRealMethod();
@@ -126,7 +127,7 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
             assertTrue(committed.await(20, TimeUnit.SECONDS), "Concurrent booking did not commit");
             return result;
         }).when(observed).countDay(any());
-        var reader = observedService(observed);
+        var reader = observedService(settings, observed);
         try (var executor = Executors.newSingleThreadExecutor())
         {
             var page = executor.submit(() -> as(owner, () -> reader.day("2036-01-02", 0, 50)));
@@ -158,7 +159,8 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
         var counted = new CountDownLatch(1);
         var committed = new CountDownLatch(1);
         var persistence = new AppointmentPersistence(entityManagers);
-        var repository = new AppointmentRepository(persistence, account, authorization);
+        var settings = new AgendaSettingsRepository(persistence, account, authorization);
+        var repository = new AppointmentRepository(persistence);
         var observedEvents = spy(new AppointmentEventRepository(persistence));
         doAnswer(invocation ->
         {
@@ -168,7 +170,7 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
             assertTrue(committed.await(20, TimeUnit.SECONDS), "Concurrent edit did not commit");
             return result;
         }).when(observedEvents).countHistory(original.id());
-        var reader = observedService(repository, observedEvents);
+        var reader = observedService(settings, repository, observedEvents);
         try (var executor = Executors.newSingleThreadExecutor())
         {
             var page = executor.submit(() -> as(owner, () -> reader.history(original.id(), 0, 20)));
@@ -204,8 +206,8 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
         as(secondOwner, () -> service.setTimeZone(new AgendaTimeZoneRequest("UTC")));
         var pid = new AtomicInteger();
         var calls = new AtomicInteger();
-        var observed = spy(new AppointmentRepository(new AppointmentPersistence(entityManagers), account,
-            authorization));
+        var persistence = new AppointmentPersistence(entityManagers);
+        var observedSettings = spy(new AgendaSettingsRepository(persistence, account, authorization));
         doAnswer(invocation ->
         {
             invocation.callRealMethod();
@@ -218,8 +220,8 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
             assertIsolation(Connection.TRANSACTION_READ_COMMITTED);
             assertEquals(calls.getAndIncrement() < 2 ? first.schemaName() : second.schemaName(), tenantSchema());
             return null;
-        }).when(observed).requireReady();
-        var writer = observedService(observed);
+        }).when(observedSettings).requireReady();
+        var writer = observedService(observedSettings, new AppointmentRepository(persistence));
         var reserved = new ArrayList<Connection>();
         try
         {
@@ -267,13 +269,14 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
         as(owner, () -> service.setTimeZone(new AgendaTimeZoneRequest("UTC")));
 
         var persistence = new AppointmentPersistence(entityManagers);
-        var repository = new AppointmentRepository(persistence, account, authorization);
+        var settings = new AgendaSettingsRepository(persistence, account, authorization);
+        var repository = new AppointmentRepository(persistence);
         var failingEvents = spy(new AppointmentEventRepository(persistence));
         doAnswer(invocation ->
         {
             throw new AppointmentUnavailable();
         }).when(failingEvents).insertEvent(any());
-        var eventFailingWriter = observedService(repository, failingEvents);
+        var eventFailingWriter = observedService(settings, repository, failingEvents);
 
         assertThrows(AppointmentUnavailable.class,
             () -> as(owner, () -> eventFailingWriter.create(request(patient, "2036-04-05T09:00"))));
@@ -290,8 +293,9 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
         {
             throw new IllegalStateException("synthetic audit failure");
         }).when(failingAudit).recordEvent(any(), any(), any(), any(), any());
-        var auditFailingWriter = new AppointmentService(repository, new AppointmentEventRepository(persistence),
-            account, authorization, access, failingAudit, writes, reads, clock);
+        var auditFailingWriter = new AppointmentService(settings, repository,
+            new AppointmentEventRepository(persistence), account, authorization, access, failingAudit, writes, reads,
+            clock);
 
         assertThrows(IllegalStateException.class,
             () -> as(owner, () -> auditFailingWriter.create(request(patient, "2036-04-05T09:00"))));
@@ -302,19 +306,28 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
         assertEquals(0L, fixture.jdbc().queryForObject("SELECT count(*) FROM "
             + fixture.tenantTable(cabinet, "audit_logs")
             + " WHERE entity_type = 'appointment'", Long.class));
+
+        assertThrows(IllegalStateException.class,
+            () -> as(owner, () -> auditFailingWriter.setTimeZone(new AgendaTimeZoneRequest("Europe/Paris"))));
+        assertEquals("UTC", fixture.jdbc().queryForObject("SELECT time_zone FROM "
+            + fixture.tenantTable(cabinet, "agenda_settings"), String.class));
+        assertEquals(1L, fixture.jdbc().queryForObject("SELECT count(*) FROM "
+            + fixture.tenantTable(cabinet, "audit_logs")
+            + " WHERE entity_type = 'cabinet' AND operation = 'UPDATE'", Long.class));
         assertBaselinePool();
     }
 
-    private AppointmentService observedService(AppointmentRepository observed)
+    private AppointmentService observedService(AgendaSettingsRepository settings, AppointmentRepository observed)
     {
-        return observedService(observed, new AppointmentEventRepository(new AppointmentPersistence(entityManagers)));
+        return observedService(settings, observed,
+            new AppointmentEventRepository(new AppointmentPersistence(entityManagers)));
     }
 
-    private AppointmentService observedService(AppointmentRepository observed,
+    private AppointmentService observedService(AgendaSettingsRepository settings, AppointmentRepository observed,
         AppointmentEventRepository observedEvents)
     {
-        return new AppointmentService(observed, observedEvents, account, authorization, access, audit, writes, reads,
-            clock);
+        return new AppointmentService(settings, observed, observedEvents, account, authorization, access, audit,
+            writes, reads, clock);
     }
 
     private CreateAppointmentRequest request(UUID patient, String start)

@@ -1,8 +1,5 @@
 package com.docukore.cabinet.appointment;
 
-import org.springframework.security.access.AccessDeniedException;
-import com.docukore.cabinet.access.CabinetAuthorizationService;
-import com.docukore.identity.CurrentAccount;
 import com.docukore.tenant.TenantContext;
 import org.springframework.stereotype.Repository;
 
@@ -20,154 +17,12 @@ import java.util.UUID;
 @Repository
 class AppointmentRepository
 {
-    /** Only runtime-readable catalogs are inspected; tenant Flyway history remains inaccessible. */
-    private static final String READY = """
-        WITH required(table_name, privilege) AS (
-            VALUES ('agenda_settings', 'SELECT'), ('appointments', 'SELECT'), ('appointments', 'INSERT'),
-                ('appointment_events', 'SELECT'), ('appointment_events', 'INSERT')
-        )
-        SELECT NOT EXISTS (
-            SELECT 1 FROM required WHERE pg_catalog.has_table_privilege(pg_catalog.to_regclass(
-                pg_catalog.format('%I.%I', ?, table_name)), privilege) IS DISTINCT FROM true
-        ) AND (
-            SELECT count(*) = 4 FROM pg_catalog.pg_constraint c
-            JOIN pg_catalog.pg_namespace n ON n.oid = c.connamespace
-            WHERE n.nspname = ? AND c.convalidated AND c.conname IN (
-                'agenda_settings_singleton', 'appointments_patient_fk',
-                'appointments_no_overlap', 'appointment_events_appointment_fk')
-        )
-        """;
-
     /** Shared JDBC execution boundary on the already-enlisted tenant Hibernate session. */
     private final AppointmentPersistence persistence;
-    /** Resolves the authenticated actor; timezone provenance is never accepted from a client. */
-    private final CurrentAccount currentAccount;
-    /** Timezone setup/correction is OWNER-only, independently of ordinary READ_WRITE permission. */
-    private final CabinetAuthorizationService authorization;
 
-    AppointmentRepository(AppointmentPersistence persistence, CurrentAccount currentAccount,
-            CabinetAuthorizationService authorization)
+    AppointmentRepository(AppointmentPersistence persistence)
     {
         this.persistence = persistence;
-        this.currentAccount = currentAccount;
-        this.authorization = authorization;
-    }
-
-    void requireReady()
-    {
-        persistence.execute("READINESS", statements ->
-        {
-            try (var statement = statements.prepareStatement(READY))
-            {
-                statement.setString(1, TenantContext.getSchemaName());
-                statement.setString(2, TenantContext.getSchemaName());
-                try (var rows = statement.executeQuery())
-                {
-                    if (!rows.next() || !rows.getBoolean(1))
-                    {
-                        throw new AppointmentUnavailable();
-                    }
-                }
-            }
-            return null;
-        });
-    }
-
-    String timeZone()
-    {
-        return persistence.execute("TIME_ZONE_READ", statements -> readTimeZone(statements, false));
-    }
-
-    /**
-     * Serializes first setup and corrections with all future appointment insertions.
-     * Initial actor/time remain the provenance of the original selection, even after a pre-booking correction.
-     * This method must be called inside the trusted gateway and a READ_COMMITTED tenant transaction.
-     *
-     * @param timeZone the explicit supported region or UTC
-     * @return the selected cabinet timezone
-     */
-    String setTimeZone(String timeZone)
-    {
-        UUID cabinet = TenantContext.requireCabinetId();
-        UUID actor = currentAccount.requireId();
-        if (!authorization.requireSoleAvailableCabinet(actor).equals(cabinet) || !authorization.isOwner(cabinet, actor))
-        {
-            throw new AccessDeniedException("Agenda timezone setup is denied");
-        }
-        String selected = AgendaTime.requireTimeZone(timeZone).getId();
-        return persistence.executeReadCommitted("TIME_ZONE_LOCK", statements ->
-        {
-            String existing = readTimeZone(statements, true);
-            if (selected.equals(existing))
-            {
-                return existing;
-            }
-            String schema = schema();
-            String checkSql = """
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM %s.appointments
-                )
-                """.formatted(schema);
-            try (var statement = statements.prepareStatement("TIME_ZONE_LOCK_CHECK", checkSql))
-            {
-                try (var rows = statement.executeQuery())
-                {
-                    rows.next();
-                    if (rows.getBoolean(1))
-                    {
-                        throw new AppointmentTimeZoneLocked();
-                    }
-                }
-            }
-            String updateSql = """
-                UPDATE %s.agenda_settings
-                SET time_zone = ?,
-                    initialized_by = COALESCE(initialized_by, ?),
-                    initialized_at = COALESCE(initialized_at, CURRENT_TIMESTAMP)
-                WHERE id
-                """.formatted(schema);
-            try (var statement = statements.prepareStatement("TIME_ZONE_UPDATE", updateSql))
-            {
-                statement.setString(1, selected);
-                statement.setObject(2, actor);
-                if (statement.executeUpdate() != 1)
-                {
-                    throw new AppointmentUnavailable();
-                }
-            }
-            return selected;
-        });
-    }
-
-    /**
-     * Locks the configured timezone singleton and returns its current value, including an unset value.
-     * The lock is held by the caller's existing READ_COMMITTED tenant transaction.
-     *
-     * @return the locked timezone, or null before owner setup
-     */
-    String lockTimeZone()
-    {
-        return persistence.executeReadCommitted("TIME_ZONE_LOCK", statements -> readTimeZone(statements, true));
-    }
-
-    /**
-     * Future appointment creation must obtain this lock before resolving wall times or locking a patient.
-     * Holding it until commit prevents timezone correction racing the first persisted appointment.
-     *
-     * @return the locked configured timezone
-     */
-    String lockConfiguredTimeZone()
-    {
-        return persistence.executeReadCommitted("TIME_ZONE_LOCK", statements ->
-        {
-            String timeZone = readTimeZone(statements, true);
-            if (timeZone == null)
-            {
-                throw new AppointmentSetupRequired();
-            }
-            return timeZone;
-        });
     }
 
     /**
@@ -623,23 +478,6 @@ class AppointmentRepository
                 || day.dayEnd().isBefore(day.dayStart()))
         {
             throw new IllegalArgumentException("Agenda day and pagination must be valid");
-        }
-    }
-
-    private String readTimeZone(AppointmentPersistence.Statements statements, boolean lock) throws SQLException
-    {
-        String sql = """
-            SELECT time_zone
-            FROM %s.agenda_settings
-            WHERE id%s
-            """.formatted(schema(), lock ? "\nFOR UPDATE" : "");
-        try (var statement = statements.prepareStatement(sql); var rows = statement.executeQuery())
-        {
-            if (!rows.next())
-            {
-                throw new AppointmentUnavailable();
-            }
-            return rows.getString("time_zone");
         }
     }
 

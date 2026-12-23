@@ -3,7 +3,6 @@ package com.docukore.cabinet.appointment;
 import com.docukore.support.OwnedTestDatabase;
 import com.docukore.support.SharedSpringBootTest;
 import com.docukore.support.TestFixtures;
-import com.docukore.support.TestSchemaAllocator;
 import com.docukore.cabinet.access.AuthorizedCabinetAccess;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterAll;
@@ -12,7 +11,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -37,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Real tenant-transaction coverage for appointment readiness, agenda setup and read primitives. */
+/** Real tenant-transaction coverage for appointment patient locking, CRUD and day queries. */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
@@ -109,17 +107,10 @@ class AppointmentRepositoryIntegrationTest extends SharedSpringBootTest
     @Test
     void repositoryRejectsMissingTrustedTenantAndMissingJoinedTenantTransaction()
     {
-        assertMissingTenantContext(() ->
-        {
-            repository.requireReady();
-            return null;
-        });
-        assertMissingTenantContext(() -> repository.timeZone());
-        assertMissingTenantContext(() -> asTenant(owner, () ->
-        {
-            repository.requireReady();
-            return null;
-        }));
+        UUID id = UUID.randomUUID();
+        assertMissingTenantContext(() -> repository.find(id));
+        assertMissingTenantContext(() -> repository.lockPatient(id));
+        assertMissingTenantContext(() -> asTenant(owner, () -> repository.find(id)));
     }
 
     private void assertMissingTenantContext(Supplier<?> action)
@@ -143,77 +134,8 @@ class AppointmentRepositoryIntegrationTest extends SharedSpringBootTest
     }
 
     @Test
-    void finalReadinessPassesAndIncompleteTenantFailsClosed()
+    void lockPatientReturnsArchiveStateOrSafeNotFound()
     {
-        assertEquals("12", jdbc.queryForObject("SELECT version FROM " + table("flyway_schema_history_tenant")
-            + " WHERE success AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1", String.class));
-        inTransaction(owner, () ->
-        {
-            repository.requireReady();
-            return null;
-        });
-
-        UUID incompleteOwner = TestFixtures.createUser(jdbc, PLATFORM.schema());
-        cabinet = TestSchemaAllocator.allocateSchema(jdbc, PLATFORM.schema(), resources, incompleteOwner, "7")
-            .toCabinetFixture(incompleteOwner);
-        ensureMembership(incompleteOwner, "OWNER", "DOCTOR");
-        assertEquals("7", jdbc.queryForObject("SELECT version FROM " + table("flyway_schema_history_tenant")
-            + " WHERE success AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1", String.class));
-        assertThrows(AppointmentUnavailable.class, () -> inTransaction(incompleteOwner, () ->
-        {
-            repository.requireReady();
-            return null;
-        }));
-    }
-
-    @Test
-    void ownerCanCorrectTimezoneBeforeBookingPreservingOriginalProvenanceAndSameZoneIsANoOp()
-    {
-        UUID coOwner = TestFixtures.createUser(jdbc, PLATFORM.schema());
-        ensureMembership(coOwner, "OWNER", "DOCTOR");
-        assertNull(inTransaction(owner, repository::timeZone));
-        assertThrows(AccessDeniedException.class, () -> inTransaction(member, () ->
-            repository.setTimeZone("Africa/Tunis")));
-
-        assertEquals("Africa/Tunis", inTransaction(owner, () -> repository.setTimeZone("Africa/Tunis")));
-        UUID initializedBy = jdbc.queryForObject("SELECT initialized_by FROM " + table("agenda_settings"),
-            UUID.class);
-        OffsetDateTime initializedAt = jdbc.queryForObject("SELECT initialized_at FROM " + table("agenda_settings"),
-            OffsetDateTime.class);
-        assertEquals(owner, initializedBy);
-        assertEquals("Africa/Tunis", inTransaction(owner, repository::lockConfiguredTimeZone));
-        assertEquals("Europe/Paris", inTransaction(coOwner, () -> repository.setTimeZone("Europe/Paris")));
-        assertEquals("Europe/Paris", inTransaction(owner, repository::lockConfiguredTimeZone));
-        assertEquals(initializedBy, jdbc.queryForObject("SELECT initialized_by FROM " + table("agenda_settings"),
-            UUID.class));
-        assertEquals(initializedAt, jdbc.queryForObject("SELECT initialized_at FROM " + table("agenda_settings"),
-            OffsetDateTime.class));
-        assertEquals("Europe/Paris", inTransaction(owner, () -> repository.setTimeZone("Europe/Paris")));
-        assertEquals(initializedBy, jdbc.queryForObject("SELECT initialized_by FROM " + table("agenda_settings"),
-            UUID.class));
-        assertEquals(initializedAt, jdbc.queryForObject("SELECT initialized_at FROM " + table("agenda_settings"),
-            OffsetDateTime.class));
-    }
-
-    @Test
-    void timezoneCorrectionIsLockedAfterAnyPersistedAppointmentIncludingCancelledHistory()
-    {
-        assertEquals("Africa/Tunis", inTransaction(owner, () -> repository.setTimeZone("Africa/Tunis")));
-        UUID patient = patient();
-        appointment(patient, OffsetDateTime.parse("2025-01-02T10:00:00Z"), 30, "CANCELLED");
-        assertThrows(AppointmentTimeZoneLocked.class, () -> inTransaction(owner, () ->
-            repository.setTimeZone("UTC")));
-        assertEquals("Africa/Tunis", inTransaction(owner, () -> repository.setTimeZone("Africa/Tunis")));
-        assertEquals("Africa/Tunis", inTransaction(owner, repository::lockConfiguredTimeZone));
-    }
-
-    @Test
-    void lockConfiguredTimezoneRequiresSetupAndLockPatientReturnsArchiveStateOrSafeNotFound()
-    {
-        assertThrows(AppointmentSetupRequired.class,
-            () -> inTransaction(owner, repository::lockConfiguredTimeZone));
-        assertEquals("UTC", inTransaction(owner, () -> repository.setTimeZone("UTC")));
-
         UUID active = patient();
         UUID archived = patient();
         jdbc.update("UPDATE " + table("patients") + " SET archived_at = ? WHERE id = ?",

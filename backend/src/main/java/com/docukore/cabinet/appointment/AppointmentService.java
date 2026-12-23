@@ -29,6 +29,8 @@ class AppointmentService
 {
     /** Wire precision is the same minute precision accepted by AgendaTime. */
     private static final DateTimeFormatter LOCAL_START = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm");
+    /** Agenda readiness and singleton timezone configuration persistence. */
+    private final AgendaSettingsRepository settings;
     /** Joined tenant persistence, including database-enforced overlap protection. */
     private final AppointmentRepository repository;
     /** Append-only operational lifecycle history on the same joined tenant transaction. */
@@ -48,12 +50,13 @@ class AppointmentService
     /** Injectable instant source; the system/browser zone is never used. */
     private final Clock clock;
 
-    AppointmentService(AppointmentRepository repository, AppointmentEventRepository events,
-        CurrentAccount currentAccount, CabinetAuthorizationService authorization,
+    AppointmentService(AgendaSettingsRepository settings, AppointmentRepository repository,
+        AppointmentEventRepository events, CurrentAccount currentAccount, CabinetAuthorizationService authorization,
         AuthorizedCabinetAccessWithPermissions cabinetAccess, AuditService audit,
         @Qualifier("tenantReadCommittedWriteTransactions") TransactionTemplate writes,
         @Qualifier("tenantReadTransactions") TransactionTemplate reads, Clock clock)
     {
+        this.settings = settings;
         this.repository = repository;
         this.events = events;
         this.currentAccount = currentAccount;
@@ -69,8 +72,8 @@ class AppointmentService
     {
         return read(() ->
         {
-            repository.requireReady();
-            var result = contextFor(repository.timeZone());
+            settings.requireReady();
+            var result = contextFor(settings.timeZone());
             audit("cabinet", cabinet(), "VIEW");
             return result;
         });
@@ -83,25 +86,16 @@ class AppointmentService
             request.validate();
             diagnostic.input = () -> "timeZone=" + request.timeZone();
             diagnostic.stage = "READINESS";
-            repository.requireReady();
-            diagnostic.stage = "AUTHORIZATION";
-            if (!authorization.isOwner(cabinet(), currentAccount.requireId()))
-            {
-                throw new AccessDeniedException("Agenda timezone setup is denied");
-            }
-            diagnostic.stage = "TIME_ZONE_LOCK";
-            String previous = repository.lockTimeZone();
-            diagnostic.stage = "AUTHORIZATION";
-            requireWrite();
+            settings.requireReady();
             diagnostic.stage = "TIME_ZONE_UPDATE";
-            String selected = repository.setTimeZone(request.timeZone());
-            if (!Objects.equals(previous, selected))
+            var change = settings.setTimeZone(request.timeZone());
+            if (change.changed())
             {
                 diagnostic.stage = "AUDIT_INSERT";
                 audit("cabinet", cabinet(), "UPDATE");
             }
             diagnostic.stage = "CONTEXT_READ";
-            return contextFor(selected);
+            return contextFor(change.selected());
         });
     }
 
@@ -110,7 +104,7 @@ class AppointmentService
         pagination(page, size);
         return read(() ->
         {
-            repository.requireReady();
+            settings.requireReady();
             String zone = configuredTimeZone();
             String selected = date == null ? LocalDate.now(clock.withZone(AgendaTime.requireTimeZone(zone)))
                 .toString() : date;
@@ -141,9 +135,9 @@ class AppointmentService
                 + " utcOffset=" + request.utcOffset() + " durationMinutes=" + request.durationMinutes()
                 + " reason=" + request.reason() + " notes=" + request.notes();
             diagnostic.stage = "READINESS";
-            repository.requireReady();
+            settings.requireReady();
             diagnostic.stage = "TIME_ZONE_LOCK";
-            String zone = repository.lockConfiguredTimeZone();
+            String zone = settings.lockConfiguredTimeZone();
             var resolved = resolve(request.localStart(), request.utcOffset(), zone, request.durationMinutes());
             diagnostic.stage = "PATIENT_LOCK";
             if (repository.lockPatient(request.patientId()))
@@ -173,7 +167,7 @@ class AppointmentService
     {
         return read(() ->
         {
-            repository.requireReady();
+            settings.requireReady();
             var row = required(id);
             String zone = configuredTimeZone();
             audit("appointment", id, "VIEW");
@@ -191,7 +185,7 @@ class AppointmentService
                 + " durationMinutes=" + request.durationMinutes() + " reason=" + request.reason()
                 + " notes=" + request.notes();
             diagnostic.stage = "READINESS";
-            repository.requireReady();
+            settings.requireReady();
             diagnostic.stage = "TIME_ZONE_READ";
             String zone = configuredTimeZone();
             diagnostic.stage = "APPOINTMENT_READ";
@@ -246,7 +240,7 @@ class AppointmentService
             diagnostic.input = () -> "requestedId=" + id + " version=" + request.version() + " status="
                 + request.status() + " cancellationReason=" + request.cancellationReason();
             diagnostic.stage = "READINESS";
-            repository.requireReady();
+            settings.requireReady();
             diagnostic.stage = "TIME_ZONE_READ";
             String zone = configuredTimeZone();
             diagnostic.stage = "APPOINTMENT_READ";
@@ -282,7 +276,7 @@ class AppointmentService
         pagination(page, size);
         return read(() ->
         {
-            repository.requireReady();
+            settings.requireReady();
             required(id);
             long total = events.countHistory(id);
             var content = events.history(id, page, size).stream().map(event ->
@@ -367,7 +361,7 @@ class AppointmentService
 
     private String configuredTimeZone()
     {
-        String zone = repository.timeZone();
+        String zone = settings.timeZone();
         if (zone == null)
         {
             throw new AppointmentSetupRequired();

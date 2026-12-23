@@ -57,6 +57,8 @@ class AppointmentServiceTest
     private final UUID patient = UUID.randomUUID();
     /** Fixed instant for exact no-show boundary assertions. */
     private final Instant now = Instant.parse("2026-12-01T10:00:00Z");
+    /** Agenda readiness and singleton timezone configuration seam. */
+    private AgendaSettingsRepository settings;
     /** Existing joined-transaction repository seam. */
     private AppointmentRepository repository;
     /** Append-only lifecycle event repository seam. */
@@ -72,6 +74,7 @@ class AppointmentServiceTest
     @SuppressWarnings("unchecked")
     void prepare()
     {
+        settings = mock(AgendaSettingsRepository.class);
         repository = mock(AppointmentRepository.class);
         eventRepository = mock(AppointmentEventRepository.class);
         CurrentAccount account = mock(CurrentAccount.class);
@@ -93,16 +96,16 @@ class AppointmentServiceTest
             .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(1)).get());
         when(access.executeWrite(eq(cabinet), any(Supplier.class)))
             .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(1)).get());
-        when(repository.timeZone()).thenReturn("UTC");
-        when(repository.lockConfiguredTimeZone()).thenReturn("UTC");
-        service = new AppointmentService(repository, eventRepository, account, authorization, access, audit, writes,
-            reads, Clock.fixed(now, ZoneOffset.UTC));
+        when(settings.timeZone()).thenReturn("UTC");
+        when(settings.lockConfiguredTimeZone()).thenReturn("UTC");
+        service = new AppointmentService(settings, repository, eventRepository, account, authorization, access, audit,
+            writes, reads, Clock.fixed(now, ZoneOffset.UTC));
     }
 
     @Test
     void unsetContextDoesNotInventZoneOrToday()
     {
-        when(repository.timeZone()).thenReturn(null);
+        when(settings.timeZone()).thenReturn(null);
         var response = service.context();
         assertNull(response.timeZone());
         assertNull(response.today());
@@ -114,7 +117,7 @@ class AppointmentServiceTest
     @Test
     void contextUsesCabinetLocalTodayAndCurrentAuthority()
     {
-        when(repository.timeZone()).thenReturn("Pacific/Kiritimati");
+        when(settings.timeZone()).thenReturn("Pacific/Kiritimati");
         when(authorization.isOwner(cabinet, actor)).thenReturn(false);
         when(authorization.hasPermission(cabinet, actor, Permission.READ_WRITE)).thenReturn(false);
         var response = service.context();
@@ -126,7 +129,7 @@ class AppointmentServiceTest
     @Test
     void dayRequiresSetupAndValidPagination()
     {
-        when(repository.timeZone()).thenReturn(null);
+        when(settings.timeZone()).thenReturn(null);
         assertThrows(AppointmentSetupRequired.class, () -> service.day(null, 0, 50));
         assertThrows(AppointmentService.InvalidInput.class, () -> service.day(null, -1, 50));
         assertThrows(AppointmentService.InvalidInput.class, () -> service.day(null, 0, 101));
@@ -135,7 +138,7 @@ class AppointmentServiceTest
     @Test
     void skippedCivilDayHasZeroTotalsAndCabinetBoundaries()
     {
-        when(repository.timeZone()).thenReturn("Pacific/Apia");
+        when(settings.timeZone()).thenReturn("Pacific/Apia");
         when(repository.findDay(any(), eq(0), eq(50))).thenReturn(List.of());
         var response = service.day("2011-12-30", 0, 50);
         assertEquals(0, response.totalElements());
@@ -147,7 +150,7 @@ class AppointmentServiceTest
     @Test
     void dayAuditUsesActualCabinetAndDefaultDateUsesCabinetClock()
     {
-        when(repository.timeZone()).thenReturn("Pacific/Kiritimati");
+        when(settings.timeZone()).thenReturn("Pacific/Kiritimati");
         when(repository.findDay(any(), eq(0), eq(50))).thenReturn(List.of());
         var response = service.day(null, 0, 50);
         assertEquals(LocalDate.parse("2026-12-02"), response.date());
@@ -157,14 +160,28 @@ class AppointmentServiceTest
     }
 
     @Test
-    void sameTimezoneIsNoOpAndMemberCannotInitialize()
+    void sameTimezoneIsNoOpChangedTimezoneAuditsOnceAndMemberCannotInitialize()
     {
-        when(repository.lockTimeZone()).thenReturn("UTC");
-        when(repository.setTimeZone("UTC")).thenReturn("UTC");
+        when(settings.setTimeZone("UTC"))
+            .thenReturn(new AgendaSettingsRepository.TimeZoneChange("UTC", "UTC"));
         service.setTimeZone(new AgendaTimeZoneRequest("UTC"));
+        verify(settings, never()).lockTimeZone();
         verify(audit, never()).recordEvent(any(), anyString(), any(), eq("UPDATE"), any());
-        when(authorization.isOwner(cabinet, actor)).thenReturn(false);
+
+        when(settings.setTimeZone("Europe/Paris"))
+            .thenReturn(new AgendaSettingsRepository.TimeZoneChange("UTC", "Europe/Paris"));
+        var updated = service.setTimeZone(new AgendaTimeZoneRequest("Europe/Paris"));
+        assertEquals("Europe/Paris", updated.timeZone());
+        verify(audit).recordEvent(cabinet, "cabinet", cabinet, "UPDATE", null);
+
+        doThrow(new AccessDeniedException("Agenda timezone setup is denied"))
+            .when(settings).setTimeZone("Africa/Tunis");
         assertThrows(AccessDeniedException.class,
+            () -> service.setTimeZone(new AgendaTimeZoneRequest("Africa/Tunis")));
+
+        doThrow(new IllegalStateException("synthetic timezone audit failure"))
+            .when(audit).recordEvent(eq(cabinet), eq("cabinet"), eq(cabinet), eq("UPDATE"), isNull());
+        assertThrows(IllegalStateException.class,
             () -> service.setTimeZone(new AgendaTimeZoneRequest("Europe/Paris")));
     }
 
@@ -457,7 +474,7 @@ class AppointmentServiceTest
         }
 
         var readinessUnavailable = new AppointmentUnavailable();
-        doThrow(readinessUnavailable).when(repository).requireReady();
+        doThrow(readinessUnavailable).when(settings).requireReady();
         try (var logs = AuditFailureLogCapture.open())
         {
             assertSame(readinessUnavailable, assertThrows(AppointmentUnavailable.class,

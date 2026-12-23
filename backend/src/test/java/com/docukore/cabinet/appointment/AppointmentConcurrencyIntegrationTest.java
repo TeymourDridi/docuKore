@@ -376,6 +376,37 @@ class AppointmentConcurrencyIntegrationTest extends SharedSpringBootTest
     }
 
     @Test
+    void timezoneSetupRechecksRevokedOwnerAuthorityAfterLockWait() throws Exception
+    {
+        var cabinet = newCabinet();
+        UUID coOwner = fixture.newOwner();
+        fixture.addMembership(cabinet, coOwner, "OWNER", "DOCTOR");
+        var browser = fixture.login(coOwner);
+        Future<HttpResponse<String>> response;
+        try (var executor = Executors.newFixedThreadPool(1);
+             Connection gate = fixture.migratorDataSource().getConnection())
+        {
+            gate.setAutoCommit(false);
+            try
+            {
+                int blocker = lockSettings(gate, cabinet);
+                response = executor.submit(() -> browser.put("/api/appointments/time-zone",
+                    "{\"timeZone\":\"UTC\"}"));
+                awaitBlocked(blocker, response);
+                revokeMembership(cabinet, coOwner);
+            } finally
+            {
+                gate.rollback();
+            }
+            error(response.get(25, TimeUnit.SECONDS), 403, "ACCESS_DENIED");
+        }
+        assertNull(jdbc.queryForObject("SELECT time_zone FROM " + table(cabinet, "agenda_settings"),
+            String.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + table(cabinet, "audit_logs")
+            + " WHERE entity_type = 'cabinet' AND operation = 'UPDATE'", Integer.class));
+    }
+
+    @Test
     void unrelatedConstraintAndMisnamedExclusionFailureAreUnavailableNotOverlap() throws Exception
     {
         var cabinet = newCabinet();
@@ -496,6 +527,30 @@ class AppointmentConcurrencyIntegrationTest extends SharedSpringBootTest
                 + fixture.platformTable("membership_permissions")
                 + " SET revoked_at = now() WHERE membership_id = ?"
                 + " AND permission_code = 'READ_WRITE' AND revoked_at IS NULL"))
+            {
+                statement.setObject(1, membership);
+                assertEquals(1, statement.executeUpdate());
+            }
+            revocation.commit();
+        }
+    }
+
+    /**
+     * Commits membership revocation independently while an owner request waits on the tenant singleton lock.
+     *
+     * @param cabinet tenant cabinet containing the owner membership
+     * @param account account whose membership is revoked
+     * @throws SQLException if the independent revocation transaction fails
+     */
+    private void revokeMembership(TestFixtures.CabinetFixture cabinet, UUID account) throws SQLException
+    {
+        UUID membership = fixture.membershipId(cabinet, account);
+        try (Connection revocation = fixture.migratorDataSource().getConnection())
+        {
+            revocation.setAutoCommit(false);
+            try (var statement = revocation.prepareStatement("UPDATE "
+                + fixture.platformTable("cabinet_memberships")
+                + " SET status = 'REVOKED', revoked_at = now() WHERE id = ? AND revoked_at IS NULL"))
             {
                 statement.setObject(1, membership);
                 assertEquals(1, statement.executeUpdate());
