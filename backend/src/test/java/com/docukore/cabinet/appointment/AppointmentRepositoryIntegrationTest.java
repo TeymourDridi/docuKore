@@ -24,6 +24,7 @@ import org.springframework.test.context.TestConstructor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -31,6 +32,7 @@ import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -97,7 +99,7 @@ class AppointmentRepositoryIntegrationTest extends SharedSpringBootTest
         jdbc.update("INSERT INTO " + table("patient_document_deletions")
             + " (id, target_kind, patient_id, accepted_by, impact_fingerprint)"
             + " VALUES (?, 'PATIENT', ?, ?, decode('00', 'hex'))", operation, patient, owner);
-        assertThrows(AppointmentRepository.Conflict.class,
+        assertThrows(AppointmentConflict.class,
             () -> inTransaction(owner, () -> repository.lockPatient(patient)));
         jdbc.update("UPDATE " + table("patient_document_deletions")
             + " SET state = 'COMPLETED', completed_at = now() WHERE id = ?", operation);
@@ -157,7 +159,7 @@ class AppointmentRepositoryIntegrationTest extends SharedSpringBootTest
         ensureMembership(incompleteOwner, "OWNER", "DOCTOR");
         assertEquals("7", jdbc.queryForObject("SELECT version FROM " + table("flyway_schema_history_tenant")
             + " WHERE success AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1", String.class));
-        assertThrows(AppointmentRepository.Unavailable.class, () -> inTransaction(incompleteOwner, () ->
+        assertThrows(AppointmentUnavailable.class, () -> inTransaction(incompleteOwner, () ->
         {
             repository.requireReady();
             return null;
@@ -199,7 +201,7 @@ class AppointmentRepositoryIntegrationTest extends SharedSpringBootTest
         assertEquals("Africa/Tunis", inTransaction(owner, () -> repository.setTimeZone("Africa/Tunis")));
         UUID patient = patient();
         appointment(patient, OffsetDateTime.parse("2025-01-02T10:00:00Z"), 30, "CANCELLED");
-        assertThrows(AppointmentRepository.TimeZoneLocked.class, () -> inTransaction(owner, () ->
+        assertThrows(AppointmentTimeZoneLocked.class, () -> inTransaction(owner, () ->
             repository.setTimeZone("UTC")));
         assertEquals("Africa/Tunis", inTransaction(owner, () -> repository.setTimeZone("Africa/Tunis")));
         assertEquals("Africa/Tunis", inTransaction(owner, repository::lockConfiguredTimeZone));
@@ -208,7 +210,7 @@ class AppointmentRepositoryIntegrationTest extends SharedSpringBootTest
     @Test
     void lockConfiguredTimezoneRequiresSetupAndLockPatientReturnsArchiveStateOrSafeNotFound()
     {
-        assertThrows(AppointmentRepository.SetupRequired.class,
+        assertThrows(AppointmentSetupRequired.class,
             () -> inTransaction(owner, repository::lockConfiguredTimeZone));
         assertEquals("UTC", inTransaction(owner, () -> repository.setTimeZone("UTC")));
 
@@ -218,12 +220,12 @@ class AppointmentRepositoryIntegrationTest extends SharedSpringBootTest
             OffsetDateTime.parse("2025-01-01T00:00:00Z"), archived);
         assertFalse(inTransaction(owner, () -> repository.lockPatient(active)));
         assertTrue(inTransaction(owner, () -> repository.lockPatient(archived)));
-        assertThrows(AppointmentRepository.PatientNotFound.class,
+        assertThrows(AppointmentPatientNotFound.class,
             () -> inTransaction(owner, () -> repository.lockPatient(UUID.randomUUID())));
     }
 
     @Test
-    void findDayIdsUsesHalfOpenBoundariesOrdersAndPaginatesWithoutCrossMidnightFalsePositives()
+    void findDayAndCountDayUseHalfOpenBoundariesOrderAndPaginateWithoutCrossMidnightFalsePositives()
     {
         AgendaTime.DayBoundaries day = AgendaTime.dayBoundaries("2025-01-02", "UTC");
         UUID patient = patient();
@@ -231,16 +233,100 @@ class AppointmentRepositoryIntegrationTest extends SharedSpringBootTest
         UUID crossing = appointment(patient, OffsetDateTime.parse("2025-01-01T23:55:00Z"), 10, "CANCELLED");
         UUID inside = appointment(patient, OffsetDateTime.parse("2025-01-02T10:00:00Z"), 30, "CANCELLED");
         UUID startsAtEnd = appointment(patient, OffsetDateTime.parse("2025-01-03T00:00:00Z"), 30, "CANCELLED");
-        assertEquals(List.of(crossing, inside), inTransaction(owner, () -> repository.findDayIds(day, 0, 100)));
-        assertEquals(List.of(crossing), inTransaction(owner, () -> repository.findDayIds(day, 0, 1)));
-        assertEquals(List.of(inside), inTransaction(owner, () -> repository.findDayIds(day, 1, 1)));
-        assertFalse(inTransaction(owner, () -> repository.findDayIds(day, 2, 1)).contains(endedAtStart));
-        assertFalse(inTransaction(owner, () -> repository.findDayIds(day, 0, 100)).contains(startsAtEnd));
+        assertEquals(2L, inTransaction(owner, () -> repository.countDay(day)));
+        assertEquals(List.of(crossing, inside), dayIds(day, 0, 100));
+        assertEquals(List.of(crossing), dayIds(day, 0, 1));
+        assertEquals(List.of(inside), dayIds(day, 1, 1));
+        assertFalse(dayIds(day, 2, 1).contains(endedAtStart));
+        assertFalse(dayIds(day, 0, 100).contains(startsAtEnd));
 
         AgendaTime.DayBoundaries skipped = AgendaTime.dayBoundaries("2011-12-30", "Pacific/Apia");
         assertTrue(skipped.isEmpty());
         appointment(patient, OffsetDateTime.parse("2011-12-30T09:55:00Z"), 10, "CANCELLED");
-        assertEquals(List.of(), inTransaction(owner, () -> repository.findDayIds(skipped, 0, 100)));
+        assertEquals(0L, inTransaction(owner, () -> repository.countDay(skipped)));
+        assertEquals(List.of(), inTransaction(owner, () -> repository.findDay(skipped, 0, 100)));
+    }
+
+    @Test
+    void findLockInsertAndUpdateMapCompleteProjectionEnforcePatientScopeAndRejectStaleVersion()
+    {
+        UUID patient = patient();
+        UUID otherPatient = patient();
+        UUID mobileContact = UUID.randomUUID();
+        UUID primaryPhone = UUID.randomUUID();
+        jdbc.update("INSERT INTO " + table("patient_contacts")
+            + " (id, patient_id, contact_type, value, value_normalized, is_primary_for_type,"
+            + " preferred_for_communications, validation_status, is_current, created_at)"
+            + " VALUES (?, ?, 'MOBILE', '+216 20 111 222', '+21620111222', false, false, 'UNVERIFIED',"
+            + " true, TIMESTAMPTZ '2025-01-01 00:00:00+00')", mobileContact, patient);
+        jdbc.update("INSERT INTO " + table("patient_contacts")
+            + " (id, patient_id, contact_type, value, value_normalized, is_primary_for_type,"
+            + " preferred_for_communications, validation_status, is_current, created_at)"
+            + " VALUES (?, ?, 'PHONE', '+216 71 333 444', '+21671333444', true, true, 'UNVERIFIED',"
+            + " true, TIMESTAMPTZ '2025-01-01 00:01:00+00')", primaryPhone, patient);
+
+        UUID appointmentId = UUID.randomUUID();
+        Instant startsAt = Instant.parse("2025-02-10T09:00:00Z");
+        Instant endsAt = Instant.parse("2025-02-10T09:30:00Z");
+        Instant createdAt = Instant.parse("2025-02-01T08:00:00Z");
+        var inserted = new AppointmentRow(appointmentId, patient, null, null, null, null, startsAt, endsAt, 30,
+            AppointmentStatus.SCHEDULED, "Fictional initial reason", "Fictional initial notes", null, 1L,
+            createdAt, createdAt, owner, owner);
+        inTransaction(owner, () ->
+        {
+            repository.insert(inserted);
+            return null;
+        });
+        assertThrows(AppointmentPatientNotFound.class, () -> inTransaction(owner, () ->
+        {
+            var missing = new AppointmentRow(UUID.randomUUID(), UUID.randomUUID(), null, null, null, null,
+                startsAt.plusSeconds(3600), endsAt.plusSeconds(3600), 30, AppointmentStatus.SCHEDULED,
+                null, null, null, 1L, createdAt, createdAt, owner, owner);
+            repository.insert(missing);
+            return null;
+        }));
+
+        AppointmentRow loaded = inTransaction(owner, () -> repository.find(appointmentId));
+        assertNotNull(loaded);
+        assertEquals(new AppointmentRow(appointmentId, patient, patient.toString(), "Fictional", "Patient",
+            "+21671333444", startsAt, endsAt, 30, AppointmentStatus.SCHEDULED, "Fictional initial reason",
+            "Fictional initial notes", null, 1L, createdAt, createdAt, owner, owner), loaded);
+        assertNull(inTransaction(owner, () -> repository.find(UUID.randomUUID())));
+
+        AppointmentRow locked = inTransaction(owner, () ->
+        {
+            repository.lockPatient(patient);
+            assertNull(repository.lock(appointmentId, otherPatient));
+            return repository.lock(appointmentId, patient);
+        });
+        assertEquals(loaded, locked);
+
+        Instant updatedAt = Instant.parse("2025-02-02T11:15:00Z");
+        Instant movedStart = Instant.parse("2025-02-10T14:00:00Z");
+        Instant movedEnd = Instant.parse("2025-02-10T14:45:00Z");
+        var updated = new AppointmentRow(appointmentId, patient, loaded.patientNumber(), loaded.firstName(),
+            loaded.familyName(), loaded.phone(), movedStart, movedEnd, 45, AppointmentStatus.CANCELLED,
+            "Fictional updated reason", "Fictional updated notes", "Fictional cancellation", 2L,
+            createdAt, updatedAt, owner, member);
+        inTransaction(owner, () ->
+        {
+            repository.update(updated, 1L);
+            return null;
+        });
+        assertThrows(AppointmentStale.class, () -> inTransaction(owner, () ->
+        {
+            repository.update(updated, 1L);
+            return null;
+        }));
+        assertEquals(updated, inTransaction(owner, () -> repository.find(appointmentId)));
+        assertEquals(List.of(updated), inTransaction(owner,
+            () -> repository.findDay(AgendaTime.dayBoundaries("2025-02-10", "UTC"), 0, 10)));
+    }
+
+    private List<UUID> dayIds(AgendaTime.DayBoundaries day, int page, int size)
+    {
+        return inTransaction(owner, () -> repository.findDay(day, page, size)).stream()
+            .map(AppointmentRow::id).toList();
     }
 
     private <T> T inTransaction(UUID actor, Supplier<T> action)

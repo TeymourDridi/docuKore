@@ -157,8 +157,9 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
         var original = as(owner, () -> service.create(request(patient, "2036-02-03T09:00")));
         var counted = new CountDownLatch(1);
         var committed = new CountDownLatch(1);
-        var observed = spy(new AppointmentRepository(new AppointmentPersistence(entityManagers), account,
-            authorization));
+        var persistence = new AppointmentPersistence(entityManagers);
+        var repository = new AppointmentRepository(persistence, account, authorization);
+        var observedEvents = spy(new AppointmentEventRepository(persistence));
         doAnswer(invocation ->
         {
             Object result = invocation.callRealMethod();
@@ -166,8 +167,8 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
             counted.countDown();
             assertTrue(committed.await(20, TimeUnit.SECONDS), "Concurrent edit did not commit");
             return result;
-        }).when(observed).countHistory(original.id());
-        var reader = observedService(observed);
+        }).when(observedEvents).countHistory(original.id());
+        var reader = observedService(repository, observedEvents);
         try (var executor = Executors.newSingleThreadExecutor())
         {
             var page = executor.submit(() -> as(owner, () -> reader.history(original.id(), 0, 20)));
@@ -231,7 +232,7 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
             var created = as(firstOwner, () -> writer.create(request(patientId, "2036-03-04T09:00")));
             assertEquals(patientId, created.patient().id());
             assertBaseline(pid.get());
-            assertThrows(AppointmentRepository.Conflict.class,
+            assertThrows(AppointmentConflict.class,
                 () -> as(firstOwner, () -> writer.create(request(patientId, "2036-03-04T09:15"))));
             assertBaseline(pid.get());
             var other = as(secondOwner, () -> writer.create(request(patientId, "2036-03-04T09:00")));
@@ -257,9 +258,63 @@ class AppointmentTransactionIntegrationTest extends SharedSpringBootTest
         }
     }
 
+    @Test
+    void appointmentRollbackOnEventOrAuditFailureLeavesNoPartiallyCommittedAppointmentOrEvent() throws Exception
+    {
+        UUID owner = fixture.newOwner();
+        var cabinet = fixture.newCabinet(owner);
+        UUID patient = fixture.insertPatient(cabinet);
+        as(owner, () -> service.setTimeZone(new AgendaTimeZoneRequest("UTC")));
+
+        var persistence = new AppointmentPersistence(entityManagers);
+        var repository = new AppointmentRepository(persistence, account, authorization);
+        var failingEvents = spy(new AppointmentEventRepository(persistence));
+        doAnswer(invocation ->
+        {
+            throw new AppointmentUnavailable();
+        }).when(failingEvents).insertEvent(any());
+        var eventFailingWriter = observedService(repository, failingEvents);
+
+        assertThrows(AppointmentUnavailable.class,
+            () -> as(owner, () -> eventFailingWriter.create(request(patient, "2036-04-05T09:00"))));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT count(*) FROM "
+            + fixture.tenantTable(cabinet, "appointments"), Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT count(*) FROM "
+            + fixture.tenantTable(cabinet, "appointment_events"), Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT count(*) FROM "
+            + fixture.tenantTable(cabinet, "audit_logs")
+            + " WHERE entity_type = 'appointment'", Long.class));
+
+        var failingAudit = spy(audit);
+        doAnswer(invocation ->
+        {
+            throw new IllegalStateException("synthetic audit failure");
+        }).when(failingAudit).recordEvent(any(), any(), any(), any(), any());
+        var auditFailingWriter = new AppointmentService(repository, new AppointmentEventRepository(persistence),
+            account, authorization, access, failingAudit, writes, reads, clock);
+
+        assertThrows(IllegalStateException.class,
+            () -> as(owner, () -> auditFailingWriter.create(request(patient, "2036-04-05T09:00"))));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT count(*) FROM "
+            + fixture.tenantTable(cabinet, "appointments"), Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT count(*) FROM "
+            + fixture.tenantTable(cabinet, "appointment_events"), Long.class));
+        assertEquals(0L, fixture.jdbc().queryForObject("SELECT count(*) FROM "
+            + fixture.tenantTable(cabinet, "audit_logs")
+            + " WHERE entity_type = 'appointment'", Long.class));
+        assertBaselinePool();
+    }
+
     private AppointmentService observedService(AppointmentRepository observed)
     {
-        return new AppointmentService(observed, account, authorization, access, audit, writes, reads, clock);
+        return observedService(observed, new AppointmentEventRepository(new AppointmentPersistence(entityManagers)));
+    }
+
+    private AppointmentService observedService(AppointmentRepository observed,
+        AppointmentEventRepository observedEvents)
+    {
+        return new AppointmentService(observed, observedEvents, account, authorization, access, audit, writes, reads,
+            clock);
     }
 
     private CreateAppointmentRequest request(UUID patient, String start)

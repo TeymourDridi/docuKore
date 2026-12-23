@@ -9,7 +9,6 @@ import org.springframework.stereotype.Repository;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Types;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -66,7 +65,7 @@ class AppointmentRepository
                 {
                     if (!rows.next() || !rows.getBoolean(1))
                     {
-                        throw new Unavailable();
+                        throw new AppointmentUnavailable();
                     }
                 }
             }
@@ -103,27 +102,38 @@ class AppointmentRepository
             {
                 return existing;
             }
-            try (var statement = statements.prepareStatement("TIME_ZONE_LOCK_CHECK",
-                "SELECT EXISTS (SELECT 1 FROM " + schema() + ".appointments)"))
+            String schema = schema();
+            String checkSql = """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM %s.appointments
+                )
+                """.formatted(schema);
+            try (var statement = statements.prepareStatement("TIME_ZONE_LOCK_CHECK", checkSql))
             {
                 try (var rows = statement.executeQuery())
                 {
                     rows.next();
                     if (rows.getBoolean(1))
                     {
-                        throw new TimeZoneLocked();
+                        throw new AppointmentTimeZoneLocked();
                     }
                 }
             }
-            try (var statement = statements.prepareStatement("TIME_ZONE_UPDATE", "UPDATE " + schema()
-                    + ".agenda_settings SET time_zone = ?, initialized_by = COALESCE(initialized_by, ?),"
-                    + " initialized_at = COALESCE(initialized_at, CURRENT_TIMESTAMP) WHERE id"))
+            String updateSql = """
+                UPDATE %s.agenda_settings
+                SET time_zone = ?,
+                    initialized_by = COALESCE(initialized_by, ?),
+                    initialized_at = COALESCE(initialized_at, CURRENT_TIMESTAMP)
+                WHERE id
+                """.formatted(schema);
+            try (var statement = statements.prepareStatement("TIME_ZONE_UPDATE", updateSql))
             {
                 statement.setString(1, selected);
                 statement.setObject(2, actor);
                 if (statement.executeUpdate() != 1)
                 {
-                    throw new Unavailable();
+                    throw new AppointmentUnavailable();
                 }
             }
             return selected;
@@ -154,7 +164,7 @@ class AppointmentRepository
             String timeZone = readTimeZone(statements, true);
             if (timeZone == null)
             {
-                throw new SetupRequired();
+                throw new AppointmentSetupRequired();
             }
             return timeZone;
         });
@@ -171,8 +181,15 @@ class AppointmentRepository
     {
         return persistence.execute("PATIENT_LOCK", statements ->
         {
-            try (var statement = statements.prepareStatement("SELECT archived_at IS NOT NULL FROM " + schema()
-                    + ".patients WHERE cabinet_id = ? AND id = ? FOR KEY SHARE"))
+            String schema = schema();
+            String lockSql = """
+                SELECT archived_at IS NOT NULL AS archived
+                FROM %s.patients
+                WHERE cabinet_id = ?
+                    AND id = ?
+                FOR KEY SHARE
+                """.formatted(schema);
+            try (var statement = statements.prepareStatement(lockSql))
             {
                 statement.setObject(1, TenantContext.requireCabinetId());
                 statement.setObject(2, patientId);
@@ -180,14 +197,14 @@ class AppointmentRepository
                 {
                     if (!rows.next())
                     {
-                        throw new PatientNotFound();
+                        throw new AppointmentPatientNotFound();
                     }
-                    boolean archived = rows.getBoolean(1);
+                    boolean archived = rows.getBoolean("archived");
                     // Preserve appointment support for pre-document schemas; V19 adds the erasure journal.
                     try (var relation = statements.prepareStatement("PATIENT_ERASURE_CHECK",
                         "SELECT pg_catalog.to_regclass(?) IS NOT NULL"))
                     {
-                        relation.setString(1, schema() + ".patient_document_deletions");
+                        relation.setString(1, schema + ".patient_document_deletions");
                         try (var catalog = relation.executeQuery())
                         {
                             catalog.next();
@@ -197,10 +214,16 @@ class AppointmentRepository
                             }
                         }
                     }
-                    try (var pending = statements.prepareStatement("PATIENT_ERASURE_CHECK",
-                        "SELECT EXISTS (SELECT 1 FROM " + schema()
-                            + ".patient_document_deletions WHERE patient_id = ? AND target_kind = 'PATIENT'"
-                            + " AND state <> 'COMPLETED')"))
+                    String pendingSql = """
+                        SELECT EXISTS (
+                            SELECT 1
+                            FROM %s.patient_document_deletions
+                            WHERE patient_id = ?
+                                AND target_kind = 'PATIENT'
+                                AND state <> 'COMPLETED'
+                        )
+                        """.formatted(schema);
+                    try (var pending = statements.prepareStatement("PATIENT_ERASURE_CHECK", pendingSql))
                     {
                         pending.setObject(1, patientId);
                         try (var intents = pending.executeQuery())
@@ -208,56 +231,11 @@ class AppointmentRepository
                             intents.next();
                             if (intents.getBoolean(1))
                             {
-                                throw new Conflict();
+                                throw new AppointmentConflict();
                             }
                         }
                     }
                     return archived;
-                }
-            }
-        });
-    }
-
-    /**
-     * Reads a bounded stable page of identifiers overlapping the backend-computed civil day.
-     * A skipped civil date is empty, not a point against which cross-midnight intervals can match.
-     *
-     * @param day the cabinet-zone day boundaries
-     * @param page the zero-based page
-     * @param size the bounded page size, 1 through 100
-     * @return ordered appointment identifiers, including cancelled history
-     */
-    List<UUID> findDayIds(AgendaTime.DayBoundaries day, int page, int size)
-    {
-        if (day == null || day.dayStart() == null || day.dayEnd() == null
-                || day.dayEnd().isBefore(day.dayStart()) || page < 0 || size < 1 || size > 100)
-        {
-            throw new IllegalArgumentException("Agenda day and pagination must be valid");
-        }
-        return persistence.execute("DAY_IDS_READ", statements ->
-        {
-            if (day.isEmpty())
-            {
-                return List.of();
-            }
-            String sql = "SELECT a.id FROM " + schema() + ".appointments a JOIN " + schema()
-                + ".patients p ON p.id = a.patient_id WHERE p.cabinet_id = ?"
-                + " AND a.starts_at < ? AND a.ends_at > ? ORDER BY a.starts_at, a.id LIMIT ? OFFSET ?";
-            try (var statement = statements.prepareStatement(sql))
-            {
-                statement.setObject(1, TenantContext.requireCabinetId());
-                statement.setObject(2, OffsetDateTime.ofInstant(day.dayEnd(), ZoneOffset.UTC));
-                statement.setObject(3, OffsetDateTime.ofInstant(day.dayStart(), ZoneOffset.UTC));
-                statement.setInt(4, size);
-                statement.setLong(5, (long) page * size);
-                try (var rows = statement.executeQuery())
-                {
-                    List<UUID> ids = new ArrayList<>();
-                    while (rows.next())
-                    {
-                        ids.add(rows.getObject(1, UUID.class));
-                    }
-                    return List.copyOf(ids);
                 }
             }
         });
@@ -269,7 +247,7 @@ class AppointmentRepository
      * @param id the appointment identifier
      * @return the current row, or null for a missing or foreign appointment
      */
-    Row find(UUID id)
+    AppointmentRow find(UUID id)
     {
         return findRow(id, null, false);
     }
@@ -282,7 +260,7 @@ class AppointmentRepository
      * @param patientId the already locked patient identifier
      * @return the locked row, or null for a missing or foreign appointment
      */
-    Row lock(UUID id, UUID patientId)
+    AppointmentRow lock(UUID id, UUID patientId)
     {
         return findRow(id, patientId, true);
     }
@@ -295,7 +273,7 @@ class AppointmentRepository
      * @param size the bounded page size, 1 through 100
      * @return ordered appointment rows, including cancelled history
      */
-    List<Row> findDay(AgendaTime.DayBoundaries day, int page, int size)
+    List<AppointmentRow> findDay(AgendaTime.DayBoundaries day, int page, int size)
     {
         validateDayPage(day, page, size);
         return persistence.execute("DAY_READ", statements ->
@@ -304,18 +282,20 @@ class AppointmentRepository
             {
                 return List.of();
             }
-            String sql = rowSelect(schema(), "p.cabinet_id = ? AND a.starts_at < ? AND a.ends_at > ?",
-                " ORDER BY a.starts_at ASC, a.id ASC LIMIT ? OFFSET ?");
+            String sql = rowSelect(schema(),
+                "p.cabinet_id = ? AND a.starts_at < ? AND a.ends_at > ?",
+                "\nORDER BY a.starts_at ASC, a.id ASC\nLIMIT ? OFFSET ?");
             try (var statement = statements.prepareStatement(sql))
             {
-                statement.setObject(1, TenantContext.requireCabinetId());
-                statement.setObject(2, OffsetDateTime.ofInstant(day.dayEnd(), ZoneOffset.UTC));
-                statement.setObject(3, OffsetDateTime.ofInstant(day.dayStart(), ZoneOffset.UTC));
-                statement.setInt(4, size);
-                statement.setLong(5, (long) page * size);
+                int index = 0;
+                statement.setObject(++index, TenantContext.requireCabinetId());
+                statement.setObject(++index, timestamp(day.dayEnd()));
+                statement.setObject(++index, timestamp(day.dayStart()));
+                statement.setInt(++index, size);
+                statement.setLong(++index, (long) page * size);
                 try (var rows = statement.executeQuery())
                 {
-                    List<Row> appointments = new ArrayList<>();
+                    List<AppointmentRow> appointments = new ArrayList<>();
                     while (rows.next())
                     {
                         appointments.add(readRow(rows));
@@ -341,18 +321,25 @@ class AppointmentRepository
             {
                 return 0L;
             }
-            String sql = "SELECT count(*) FROM " + schema() + ".appointments a JOIN " + schema()
-                + ".patients p ON p.id = a.patient_id WHERE p.cabinet_id = ?"
-                + " AND a.starts_at < ? AND a.ends_at > ?";
+            String schema = schema();
+            String sql = """
+                SELECT count(*) AS total
+                FROM %s.appointments a
+                JOIN %s.patients p ON p.id = a.patient_id
+                WHERE p.cabinet_id = ?
+                    AND a.starts_at < ?
+                    AND a.ends_at > ?
+                """.formatted(schema, schema);
             try (var statement = statements.prepareStatement(sql))
             {
-                statement.setObject(1, TenantContext.requireCabinetId());
-                statement.setObject(2, OffsetDateTime.ofInstant(day.dayEnd(), ZoneOffset.UTC));
-                statement.setObject(3, OffsetDateTime.ofInstant(day.dayStart(), ZoneOffset.UTC));
+                int index = 0;
+                statement.setObject(++index, TenantContext.requireCabinetId());
+                statement.setObject(++index, timestamp(day.dayEnd()));
+                statement.setObject(++index, timestamp(day.dayStart()));
                 try (var rows = statement.executeQuery())
                 {
                     rows.next();
-                    return rows.getLong(1);
+                    return rows.getLong("total");
                 }
             }
         });
@@ -363,22 +350,29 @@ class AppointmentRepository
      *
      * @param row the complete new appointment row
      */
-    void insert(Row row)
+    void insert(AppointmentRow row)
     {
         persistence.execute("APPOINTMENT_INSERT", statements ->
         {
-            String sql = "INSERT INTO " + schema() + ".appointments (id, patient_id, starts_at, ends_at,"
-                + " duration_minutes, status, reason, notes, cancellation_reason, version, created_at, updated_at,"
-                + " created_by, updated_by) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM "
-                + schema() + ".patients p WHERE p.id = ? AND p.cabinet_id = ?";
+            String schema = schema();
+            String sql = """
+                INSERT INTO %s.appointments (
+                    id, patient_id, starts_at, ends_at, duration_minutes, status, reason, notes,
+                    cancellation_reason, version, created_at, updated_at, created_by, updated_by
+                )
+                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                FROM %s.patients p
+                WHERE p.id = ?
+                    AND p.cabinet_id = ?
+                """.formatted(schema, schema);
             try (var statement = statements.prepareStatement(sql))
             {
-                bindInsert(statement, row);
-                statement.setObject(15, row.patientId());
-                statement.setObject(16, TenantContext.requireCabinetId());
+                int index = bindInsert(statement, row);
+                statement.setObject(++index, row.patientId());
+                statement.setObject(++index, TenantContext.requireCabinetId());
                 if (statement.executeUpdate() != 1)
                 {
-                    throw new PatientNotFound();
+                    throw new AppointmentPatientNotFound();
                 }
             }
             return null;
@@ -392,147 +386,51 @@ class AppointmentRepository
      * @param row the row containing the new mutable values and version
      * @param expectedVersion the version supplied by the caller
      */
-    void update(Row row, long expectedVersion)
+    void update(AppointmentRow row, long expectedVersion)
     {
         persistence.execute("APPOINTMENT_UPDATE", statements ->
         {
-            String sql = "UPDATE " + schema() + ".appointments AS a SET starts_at = ?, ends_at = ?,"
-                + " duration_minutes = ?, status = ?, reason = ?, notes = ?, cancellation_reason = ?, version = ?,"
-                + " updated_at = ?, updated_by = ? FROM " + schema() + ".patients AS p"
-                + " WHERE p.id = a.patient_id AND p.cabinet_id = ? AND a.id = ? AND a.version = ?";
+            String schema = schema();
+            String sql = """
+                UPDATE %s.appointments AS a
+                SET starts_at = ?,
+                    ends_at = ?,
+                    duration_minutes = ?,
+                    status = ?,
+                    reason = ?,
+                    notes = ?,
+                    cancellation_reason = ?,
+                    version = ?,
+                    updated_at = ?,
+                    updated_by = ?
+                FROM %s.patients AS p
+                WHERE p.id = a.patient_id
+                    AND p.cabinet_id = ?
+                    AND a.id = ?
+                    AND a.version = ?
+                """.formatted(schema, schema);
             try (var statement = statements.prepareStatement(sql))
             {
-                statement.setObject(1, timestamp(row.startsAt()));
-                statement.setObject(2, timestamp(row.endsAt()));
-                statement.setInt(3, row.durationMinutes());
-                statement.setString(4, row.status().name());
-                statement.setString(5, row.reason());
-                statement.setString(6, row.notes());
-                statement.setString(7, row.cancellationReason());
-                statement.setLong(8, row.version());
-                statement.setObject(9, timestamp(row.updatedAt()));
-                statement.setObject(10, row.updatedBy());
-                statement.setObject(11, TenantContext.requireCabinetId());
-                statement.setObject(12, row.id());
-                statement.setLong(13, expectedVersion);
+                int index = 0;
+                statement.setObject(++index, timestamp(row.startsAt()));
+                statement.setObject(++index, timestamp(row.endsAt()));
+                statement.setInt(++index, row.durationMinutes());
+                statement.setString(++index, row.status().name());
+                statement.setString(++index, row.reason());
+                statement.setString(++index, row.notes());
+                statement.setString(++index, row.cancellationReason());
+                statement.setLong(++index, row.version());
+                statement.setObject(++index, timestamp(row.updatedAt()));
+                statement.setObject(++index, row.updatedBy());
+                statement.setObject(++index, TenantContext.requireCabinetId());
+                statement.setObject(++index, row.id());
+                statement.setLong(++index, expectedVersion);
                 if (statement.executeUpdate() != 1)
                 {
-                    throw new Stale();
+                    throw new AppointmentStale();
                 }
             }
             return null;
-        });
-    }
-
-    /**
-     * Inserts one append-only operational event.
-     *
-     * @param event the event to persist
-     */
-    void insertEvent(Event event)
-    {
-        persistence.execute("HISTORY_INSERT", statements ->
-        {
-            String sql = "INSERT INTO " + schema() + ".appointment_events (id, appointment_id, version,"
-                + " event_kind, actor_id, actor_role, occurred_at, previous_starts_at, previous_ends_at,"
-                + " previous_status, new_starts_at, new_ends_at, new_status, changed_fields)"
-                + " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM " + schema()
-                + ".appointments a JOIN " + schema() + ".patients p ON p.id = a.patient_id"
-                + " WHERE a.id = ? AND p.cabinet_id = ?";
-            var changedFields = statements.createArrayOf("text", event.changedFields().toArray(String[]::new));
-            try
-            {
-                try (var statement = statements.prepareStatement(sql))
-                {
-                    statement.setObject(1, event.id());
-                    statement.setObject(2, event.appointmentId());
-                    statement.setLong(3, event.version());
-                    statement.setString(4, event.eventKind());
-                    statement.setObject(5, event.actorId());
-                    statement.setString(6, event.actorRole());
-                    statement.setObject(7, timestamp(event.occurredAt()));
-                    setTimestamp(statement, 8, event.previousStartsAt());
-                    setTimestamp(statement, 9, event.previousEndsAt());
-                    setNullableStatus(statement, 10, event.previousStatus());
-                    statement.setObject(11, timestamp(event.newStartsAt()));
-                    statement.setObject(12, timestamp(event.newEndsAt()));
-                    statement.setString(13, event.newStatus().name());
-                    statement.setArray(14, changedFields);
-                    statement.setObject(15, event.appointmentId());
-                    statement.setObject(16, TenantContext.requireCabinetId());
-                    if (statement.executeUpdate() != 1)
-                    {
-                        throw new Unavailable();
-                    }
-                }
-            } finally
-            {
-                changedFields.free();
-            }
-            return null;
-        });
-    }
-
-    /**
-     * Reads append-only history in deterministic newest-version-first order.
-     *
-     * @param id the appointment identifier
-     * @param page the zero-based page
-     * @param size the bounded page size, 1 through 100
-     * @return history for an appointment in the trusted cabinet
-     */
-    List<Event> history(UUID id, int page, int size)
-    {
-        if (page < 0 || size < 1 || size > 100)
-        {
-            throw new IllegalArgumentException("History pagination must be valid");
-        }
-        return persistence.execute("HISTORY_READ", statements ->
-        {
-            String sql = eventSelect(schema()) + " WHERE p.cabinet_id = ? AND e.appointment_id = ?"
-                + " ORDER BY e.version DESC LIMIT ? OFFSET ?";
-            try (var statement = statements.prepareStatement(sql))
-            {
-                statement.setObject(1, TenantContext.requireCabinetId());
-                statement.setObject(2, id);
-                statement.setInt(3, size);
-                statement.setLong(4, (long) page * size);
-                try (var rows = statement.executeQuery())
-                {
-                    List<Event> events = new ArrayList<>();
-                    while (rows.next())
-                    {
-                        events.add(readEvent(rows));
-                    }
-                    return List.copyOf(events);
-                }
-            }
-        });
-    }
-
-    /**
-     * Counts history only through an appointment belonging to the trusted cabinet.
-     *
-     * @param id the appointment identifier
-     * @return the history count, or zero for a missing or foreign appointment
-     */
-    long countHistory(UUID id)
-    {
-        return persistence.execute("HISTORY_COUNT", statements ->
-        {
-            String sql = "SELECT count(*) FROM " + schema() + ".appointment_events e JOIN " + schema()
-                + ".appointments a ON a.id = e.appointment_id JOIN " + schema()
-                + ".patients p ON p.id = a.patient_id WHERE p.cabinet_id = ? AND e.appointment_id = ?";
-            try (var statement = statements.prepareStatement(sql))
-            {
-                statement.setObject(1, TenantContext.requireCabinetId());
-                statement.setObject(2, id);
-                try (var rows = statement.executeQuery())
-                {
-                    rows.next();
-                    return rows.getLong(1);
-                }
-            }
         });
     }
 
@@ -544,23 +442,22 @@ class AppointmentRepository
      * @param lock whether to lock the appointment row for update
      * @return the appointment projection, or null when it is outside the trusted scope
      */
-    private Row findRow(UUID id, UUID patientId, boolean lock)
+    private AppointmentRow findRow(UUID id, UUID patientId, boolean lock)
     {
         return persistence.execute(lock ? "APPOINTMENT_LOCK" : "APPOINTMENT_READ", statements ->
         {
-            String predicate = "p.cabinet_id = ? AND a.id = ?";
-            if (lock)
-            {
-                predicate += " AND a.patient_id = ?";
-            }
-            String suffix = lock ? " FOR UPDATE OF a" : "";
+            String predicate = lock
+                ? "p.cabinet_id = ? AND a.id = ? AND a.patient_id = ?"
+                : "p.cabinet_id = ? AND a.id = ?";
+            String suffix = lock ? "\nFOR UPDATE OF a" : "";
             try (var statement = statements.prepareStatement(rowSelect(schema(), predicate, suffix)))
             {
-                statement.setObject(1, TenantContext.requireCabinetId());
-                statement.setObject(2, id);
+                int index = 0;
+                statement.setObject(++index, TenantContext.requireCabinetId());
+                statement.setObject(++index, id);
                 if (lock)
                 {
-                    statement.setObject(3, patientId);
+                    statement.setObject(++index, patientId);
                 }
                 try (var rows = statement.executeQuery())
                 {
@@ -581,36 +478,39 @@ class AppointmentRepository
     private static String rowSelect(String schema, String predicate, String suffix)
     {
         return """
-            SELECT a.id, a.patient_id, p.patient_number, p.legal_given_name, p.legal_family_name,
-                (SELECT contact.value_normalized FROM %s.patient_contacts contact
-                 WHERE contact.patient_id = p.id AND contact.contact_type IN ('PHONE', 'MOBILE')
-                     AND contact.is_current = true
-                 ORDER BY contact.is_primary_for_type DESC NULLS LAST,
-                     CASE WHEN contact.contact_type = 'PHONE' THEN 0 ELSE 1 END,
-                     contact.created_at DESC, contact.id DESC LIMIT 1),
-                a.starts_at, a.ends_at, a.duration_minutes, a.status, a.reason, a.notes,
-                a.cancellation_reason, a.version, a.created_at, a.updated_at, a.created_by, a.updated_by
-            FROM %s.appointments a JOIN %s.patients p ON p.id = a.patient_id
+            SELECT a.id AS appointment_id,
+                a.patient_id AS patient_id,
+                p.patient_number AS patient_number,
+                p.legal_given_name AS first_name,
+                p.legal_family_name AS family_name,
+                (
+                    SELECT contact.value_normalized
+                    FROM %s.patient_contacts contact
+                    WHERE contact.patient_id = p.id
+                        AND contact.contact_type IN ('PHONE', 'MOBILE')
+                        AND contact.is_current = true
+                    ORDER BY contact.is_primary_for_type DESC NULLS LAST,
+                        CASE WHEN contact.contact_type = 'PHONE' THEN 0 ELSE 1 END,
+                        contact.created_at DESC,
+                        contact.id DESC
+                    LIMIT 1
+                ) AS phone,
+                a.starts_at AS starts_at,
+                a.ends_at AS ends_at,
+                a.duration_minutes AS duration_minutes,
+                a.status AS status,
+                a.reason AS reason,
+                a.notes AS notes,
+                a.cancellation_reason AS cancellation_reason,
+                a.version AS version,
+                a.created_at AS created_at,
+                a.updated_at AS updated_at,
+                a.created_by AS created_by,
+                a.updated_by AS updated_by
+            FROM %s.appointments a
+            JOIN %s.patients p ON p.id = a.patient_id
             WHERE %s%s
             """.formatted(schema, schema, schema, predicate, suffix);
-    }
-
-    /**
-     * Builds the fixed event projection through the trusted appointment and patient ownership chain.
-     *
-     * @param schema the trusted, quoted tenant schema
-     * @return the fully qualified event query
-     */
-    private static String eventSelect(String schema)
-    {
-        return """
-            SELECT e.id, e.appointment_id, e.version, e.event_kind, e.actor_id, e.actor_role, e.occurred_at,
-                e.previous_starts_at, e.previous_ends_at, e.previous_status, e.new_starts_at, e.new_ends_at,
-                e.new_status, e.changed_fields
-            FROM %s.appointment_events e
-            JOIN %s.appointments a ON a.id = e.appointment_id
-            JOIN %s.patients p ON p.id = a.patient_id
-            """.formatted(schema, schema, schema);
     }
 
     /**
@@ -620,82 +520,41 @@ class AppointmentRepository
      * @return the appointment projection
      * @throws SQLException if the row cannot be read
      */
-    private static Row readRow(ResultSet rows) throws SQLException
+    private static AppointmentRow readRow(ResultSet rows) throws SQLException
     {
-        return new Row(rows.getObject(1, UUID.class), rows.getObject(2, UUID.class), rows.getString(3),
-            rows.getString(4), rows.getString(5), rows.getString(6), instant(rows, 7), instant(rows, 8),
-            rows.getInt(9), AppointmentStatus.valueOf(rows.getString(10)), rows.getString(11), rows.getString(12),
-            rows.getString(13), rows.getLong(14), instant(rows, 15), instant(rows, 16),
-            rows.getObject(17, UUID.class), rows.getObject(18, UUID.class));
-    }
-
-    /**
-     * Maps event metadata and prior-state fields without reading appointment free text.
-     *
-     * @param rows the current result-set row
-     * @return the operational event projection
-     * @throws SQLException if the row cannot be read
-     */
-    private static Event readEvent(ResultSet rows) throws SQLException
-    {
-        return new Event(rows.getObject(1, UUID.class), rows.getObject(2, UUID.class), rows.getLong(3),
-            rows.getString(4), rows.getObject(5, UUID.class), rows.getString(6), instant(rows, 7),
-            instant(rows, 8), instant(rows, 9), nullableStatus(rows.getString(10)), instant(rows, 11),
-            instant(rows, 12), AppointmentStatus.valueOf(rows.getString(13)), readChangedFields(rows));
-    }
-
-    /**
-     * Copies the text-array field names and releases the JDBC array resource.
-     *
-     * @param rows the current event result-set row
-     * @return immutable changed-field names
-     * @throws SQLException if the array cannot be read or freed
-     */
-    private static List<String> readChangedFields(ResultSet rows) throws SQLException
-    {
-        var array = rows.getArray(14);
-        if (array == null)
-        {
-            return List.of();
-        }
-        try
-        {
-            Object[] values = (Object[]) array.getArray();
-            List<String> changedFields = new ArrayList<>(values.length);
-            for (Object value : values)
-            {
-                changedFields.add((String) value);
-            }
-            return List.copyOf(changedFields);
-        } finally
-        {
-            array.free();
-        }
+        return new AppointmentRow(
+            rows.getObject("appointment_id", UUID.class),
+            rows.getObject("patient_id", UUID.class),
+            rows.getString("patient_number"),
+            rows.getString("first_name"),
+            rows.getString("family_name"),
+            rows.getString("phone"),
+            instant(rows, "starts_at"),
+            instant(rows, "ends_at"),
+            rows.getInt("duration_minutes"),
+            AppointmentStatus.valueOf(rows.getString("status")),
+            rows.getString("reason"),
+            rows.getString("notes"),
+            rows.getString("cancellation_reason"),
+            rows.getLong("version"),
+            instant(rows, "created_at"),
+            instant(rows, "updated_at"),
+            rows.getObject("created_by", UUID.class),
+            rows.getObject("updated_by", UUID.class));
     }
 
     /**
      * Converts a nullable PostgreSQL timestamptz column using the returned offset, never the JVM zone.
      *
      * @param rows the current result-set row
-     * @param index the one-based timestamp column index
+     * @param columnLabel the explicit SQL column alias
      * @return the timestamp instant, or null for SQL NULL
      * @throws SQLException if the value cannot be read
      */
-    private static Instant instant(ResultSet rows, int index) throws SQLException
+    private static Instant instant(ResultSet rows, String columnLabel) throws SQLException
     {
-        OffsetDateTime value = rows.getObject(index, OffsetDateTime.class);
+        OffsetDateTime value = rows.getObject(columnLabel, OffsetDateTime.class);
         return value == null ? null : value.toInstant();
-    }
-
-    /**
-     * Converts a nullable event status without inventing a creation predecessor.
-     *
-     * @param value the persisted status text, or null for a creation event
-     * @return the status, or null when no previous status exists
-     */
-    private static AppointmentStatus nullableStatus(String value)
-    {
-        return value == null ? null : AppointmentStatus.valueOf(value);
     }
 
     /**
@@ -703,58 +562,27 @@ class AppointmentRepository
      *
      * @param statement the appointment insert statement
      * @param row the appointment values to bind
+     * @return the final bound parameter index
      * @throws SQLException if a value cannot be bound
      */
-    private static void bindInsert(PreparedStatement statement, Row row) throws SQLException
+    private static int bindInsert(PreparedStatement statement, AppointmentRow row) throws SQLException
     {
-        statement.setObject(1, row.id());
-        statement.setObject(2, row.patientId());
-        statement.setObject(3, timestamp(row.startsAt()));
-        statement.setObject(4, timestamp(row.endsAt()));
-        statement.setInt(5, row.durationMinutes());
-        statement.setString(6, row.status().name());
-        statement.setString(7, row.reason());
-        statement.setString(8, row.notes());
-        statement.setString(9, row.cancellationReason());
-        statement.setLong(10, row.version());
-        statement.setObject(11, timestamp(row.createdAt()));
-        statement.setObject(12, timestamp(row.updatedAt()));
-        statement.setObject(13, row.createdBy());
-        statement.setObject(14, row.updatedBy());
-    }
-
-    /**
-     * Binds an event predecessor timestamp with an explicit JDBC null type for creation events.
-     *
-     * @param statement the event insert statement
-     * @param index the one-based timestamp parameter index
-     * @param value the instant to bind, or null for a creation event
-     * @throws SQLException if the value cannot be bound
-     */
-    private static void setTimestamp(PreparedStatement statement, int index, Instant value) throws SQLException
-    {
-        OffsetDateTime timestamp = timestamp(value);
-        if (timestamp == null)
-        {
-            statement.setNull(index, Types.TIMESTAMP_WITH_TIMEZONE);
-        } else
-        {
-            statement.setObject(index, timestamp);
-        }
-    }
-
-    /**
-     * Binds the nullable previous status used only by creation events.
-     *
-     * @param statement the event insert statement
-     * @param index the one-based status parameter index
-     * @param value the prior status, or null for a creation event
-     * @throws SQLException if the value cannot be bound
-     */
-    private static void setNullableStatus(PreparedStatement statement, int index, AppointmentStatus value)
-        throws SQLException
-    {
-        statement.setString(index, value == null ? null : value.name());
+        int index = 0;
+        statement.setObject(++index, row.id());
+        statement.setObject(++index, row.patientId());
+        statement.setObject(++index, timestamp(row.startsAt()));
+        statement.setObject(++index, timestamp(row.endsAt()));
+        statement.setInt(++index, row.durationMinutes());
+        statement.setString(++index, row.status().name());
+        statement.setString(++index, row.reason());
+        statement.setString(++index, row.notes());
+        statement.setString(++index, row.cancellationReason());
+        statement.setLong(++index, row.version());
+        statement.setObject(++index, timestamp(row.createdAt()));
+        statement.setObject(++index, timestamp(row.updatedAt()));
+        statement.setObject(++index, row.createdBy());
+        statement.setObject(++index, row.updatedBy());
+        return index;
     }
 
     /**
@@ -800,122 +628,23 @@ class AppointmentRepository
 
     private String readTimeZone(AppointmentPersistence.Statements statements, boolean lock) throws SQLException
     {
-        String sql = "SELECT time_zone FROM " + schema() + ".agenda_settings WHERE id" + (lock ? " FOR UPDATE" : "");
+        String sql = """
+            SELECT time_zone
+            FROM %s.agenda_settings
+            WHERE id%s
+            """.formatted(schema(), lock ? "\nFOR UPDATE" : "");
         try (var statement = statements.prepareStatement(sql); var rows = statement.executeQuery())
         {
             if (!rows.next())
             {
-                throw new Unavailable();
+                throw new AppointmentUnavailable();
             }
-            return rows.getString(1);
+            return rows.getString("time_zone");
         }
     }
 
     private String schema()
     {
         return persistence.schema();
-    }
-
-    /** A write violated the trusted appointment interval exclusion constraint. */
-    static final class Conflict extends RuntimeException
-    {
-        Conflict()
-        {
-        }
-
-        Conflict(SQLException failure)
-        {
-            super("Appointment interval conflict", failure);
-        }
-    }
-
-    /** The appointment version no longer matches the caller's expected version. */
-    static final class Stale extends RuntimeException
-    {
-    }
-
-    /** The tenant has not been upgraded or appointment persistence is unavailable. */
-    static final class Unavailable extends RuntimeException
-    {
-        Unavailable()
-        {
-        }
-
-        Unavailable(SQLException failure)
-        {
-            super("Appointment persistence is unavailable", failure);
-        }
-    }
-
-    /** A persisted appointment permanently locks the selected timezone, including cancelled appointments. */
-    static final class TimeZoneLocked extends RuntimeException
-    {
-    }
-
-    /** An owner must explicitly select a timezone before appointment times can be resolved. */
-    static final class SetupRequired extends RuntimeException
-    {
-    }
-
-    /** Unknown and foreign patient targets are intentionally indistinguishable. */
-    static final class PatientNotFound extends RuntimeException
-    {
-    }
-
-    /**
-     * Complete appointment projection joined to current patient identity and contact data.
-     *
-     * @param id appointment identifier
-     * @param patientId immutable patient identifier
-     * @param patientNumber current patient number
-     * @param firstName current legal given name
-     * @param familyName current legal family name
-     * @param phone current normalized phone or null
-     * @param startsAt inclusive appointment start
-     * @param endsAt exclusive appointment end
-     * @param durationMinutes elapsed appointment duration
-     * @param status persisted appointment status
-     * @param reason optional appointment reason
-     * @param notes optional appointment notes
-     * @param cancellationReason optional cancellation reason
-     * @param version optimistic-lock version
-     * @param createdAt appointment creation timestamp
-     * @param updatedAt latest appointment update timestamp
-     * @param createdBy creating actor identifier
-     * @param updatedBy latest updating actor identifier
-     */
-    record Row(UUID id, UUID patientId, String patientNumber, String firstName, String familyName, String phone,
-            Instant startsAt, Instant endsAt, int durationMinutes, AppointmentStatus status, String reason,
-            String notes, String cancellationReason, long version, Instant createdAt, Instant updatedAt,
-            UUID createdBy, UUID updatedBy)
-    {
-    }
-
-    /**
-     * Append-only appointment lifecycle event projection.
-     *
-     * @param id event identifier
-     * @param appointmentId appointment identifier
-     * @param version appointment version represented by this event
-     * @param eventKind allowlisted lifecycle event kind
-     * @param actorId authenticated actor identifier
-     * @param actorRole authenticated actor role
-     * @param occurredAt event timestamp
-     * @param previousStartsAt previous appointment start, or null for creation
-     * @param previousEndsAt previous appointment end, or null for creation
-     * @param previousStatus previous status, or null for creation
-     * @param newStartsAt resulting appointment start
-     * @param newEndsAt resulting appointment end
-     * @param newStatus resulting appointment status
-     * @param changedFields allowlisted changed appointment field names
-     */
-    record Event(UUID id, UUID appointmentId, long version, String eventKind, UUID actorId, String actorRole,
-            Instant occurredAt, Instant previousStartsAt, Instant previousEndsAt, AppointmentStatus previousStatus,
-            Instant newStartsAt, Instant newEndsAt, AppointmentStatus newStatus, List<String> changedFields)
-    {
-        Event
-        {
-            changedFields = List.copyOf(changedFields);
-        }
     }
 }

@@ -31,6 +31,8 @@ class AppointmentService
     private static final DateTimeFormatter LOCAL_START = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm");
     /** Joined tenant persistence, including database-enforced overlap protection. */
     private final AppointmentRepository repository;
+    /** Append-only operational lifecycle history on the same joined tenant transaction. */
+    private final AppointmentEventRepository events;
     /** Trusted authenticated actor resolver. */
     private final CurrentAccount currentAccount;
     /** Fresh cabinet authority, never client-supplied context. */
@@ -46,13 +48,14 @@ class AppointmentService
     /** Injectable instant source; the system/browser zone is never used. */
     private final Clock clock;
 
-    AppointmentService(AppointmentRepository repository, CurrentAccount currentAccount,
-        CabinetAuthorizationService authorization, AuthorizedCabinetAccessWithPermissions cabinetAccess,
-        AuditService audit,
+    AppointmentService(AppointmentRepository repository, AppointmentEventRepository events,
+        CurrentAccount currentAccount, CabinetAuthorizationService authorization,
+        AuthorizedCabinetAccessWithPermissions cabinetAccess, AuditService audit,
         @Qualifier("tenantReadCommittedWriteTransactions") TransactionTemplate writes,
         @Qualifier("tenantReadTransactions") TransactionTemplate reads, Clock clock)
     {
         this.repository = repository;
+        this.events = events;
         this.currentAccount = currentAccount;
         this.authorization = authorization;
         this.cabinetAccess = cabinetAccess;
@@ -151,7 +154,7 @@ class AppointmentService
             requireWrite();
             UUID actor = currentAccount.requireId();
             Instant at = timestamp();
-            var row = new AppointmentRepository.Row(UUID.randomUUID(), request.patientId(), null, null, null, null,
+            var row = new AppointmentRow(UUID.randomUUID(), request.patientId(), null, null, null, null,
                 resolved.startsAt(), resolved.endsAt(), request.durationMinutes(), AppointmentStatus.SCHEDULED,
                 optional(request.reason(), 255), optional(request.notes(), 2000), null, 1, at, at, actor, actor);
             diagnostic.row = row;
@@ -281,8 +284,8 @@ class AppointmentService
         {
             repository.requireReady();
             required(id);
-            long total = repository.countHistory(id);
-            var content = repository.history(id, page, size).stream().map(event ->
+            long total = events.countHistory(id);
+            var content = events.history(id, page, size).stream().map(event ->
                 new AppointmentHistoryResponse.Event(event.id(), event.appointmentId(), event.version(),
                     event.eventKind(), event.actorId(), event.actorRole(), event.occurredAt(),
                     event.previousStartsAt(), event.previousEndsAt(), event.previousStatus(), event.newStartsAt(),
@@ -292,7 +295,7 @@ class AppointmentService
         });
     }
 
-    private void persist(AppointmentRepository.Row original, AppointmentRepository.Row updated,
+    private void persist(AppointmentRow original, AppointmentRow updated,
         String kind, List<String> changed, AppointmentWriteDiagnostics diagnostic)
     {
         diagnostic.row = updated;
@@ -303,21 +306,21 @@ class AppointmentService
         audit("appointment", updated.id(), "UPDATE");
     }
 
-    private void event(AppointmentRepository.Row previous, AppointmentRepository.Row updated,
+    private void event(AppointmentRow previous, AppointmentRow updated,
         String kind, List<String> changed, AppointmentWriteDiagnostics diagnostic)
     {
         diagnostic.stage = "HISTORY_ATTRIBUTION";
         UUID actor = currentAccount.requireId();
-        var entry = new AppointmentRepository.Event(UUID.randomUUID(), updated.id(), updated.version(),
+        var entry = new AppointmentEvent(UUID.randomUUID(), updated.id(), updated.version(),
             kind, actor, authorization.isOwner(cabinet(), actor) ? "OWNER" : "MEMBER", updated.updatedAt(),
             previous == null ? null : previous.startsAt(), previous == null ? null : previous.endsAt(),
             previous == null ? null : previous.status(), updated.startsAt(), updated.endsAt(), updated.status(),
             List.copyOf(changed));
         diagnostic.stage = "HISTORY_INSERT";
-        repository.insertEvent(entry);
+        events.insertEvent(entry);
     }
 
-    private AppointmentRepository.Row revised(AppointmentRepository.Row row, Instant start, Instant end,
+    private AppointmentRow revised(AppointmentRow row, Instant start, Instant end,
         int duration, AppointmentStatus status, String reason, String notes, String cancellation)
     {
         Instant at = timestamp();
@@ -325,12 +328,12 @@ class AppointmentService
         {
             at = row.updatedAt();
         }
-        return new AppointmentRepository.Row(row.id(), row.patientId(), row.patientNumber(), row.firstName(),
+        return new AppointmentRow(row.id(), row.patientId(), row.patientNumber(), row.firstName(),
             row.familyName(), row.phone(), start, end, duration, status, reason, notes, cancellation,
             Math.addExact(row.version(), 1), row.createdAt(), at, row.createdBy(), currentAccount.requireId());
     }
 
-    private AppointmentResponse response(AppointmentRepository.Row row, String zone, Instant at)
+    private AppointmentResponse response(AppointmentRow row, String zone, Instant at)
     {
         var local = row.startsAt().atZone(AgendaTime.requireTimeZone(zone));
         return new AppointmentResponse(row.id(), new AppointmentResponse.PatientSummary(row.patientId(),
@@ -340,7 +343,7 @@ class AppointmentService
             row.cancellationReason());
     }
 
-    private static List<AppointmentStatus> nextStatuses(AppointmentRepository.Row row, Instant at)
+    private static List<AppointmentStatus> nextStatuses(AppointmentRow row, Instant at)
     {
         return switch (row.status())
         {
@@ -367,12 +370,12 @@ class AppointmentService
         String zone = repository.timeZone();
         if (zone == null)
         {
-            throw new AppointmentRepository.SetupRequired();
+            throw new AppointmentSetupRequired();
         }
         return zone;
     }
 
-    private AppointmentRepository.Row required(UUID id)
+    private AppointmentRow required(UUID id)
     {
         var row = repository.find(id);
         if (row == null)
@@ -382,7 +385,7 @@ class AppointmentService
         return row;
     }
 
-    private AppointmentRepository.Row locked(UUID id, UUID patient)
+    private AppointmentRow locked(UUID id, UUID patient)
     {
         var row = repository.lock(id, patient);
         if (row == null)
@@ -484,7 +487,7 @@ class AppointmentService
         }
     }
 
-    private static void version(AppointmentRepository.Row row, long expected)
+    private static void version(AppointmentRow row, long expected)
     {
         if (row.version() != expected)
         {
@@ -512,11 +515,6 @@ class AppointmentService
 
     /** Missing and foreign appointment identities deliberately share the same safe response. */
     static final class NotFound extends RuntimeException
-    {
-    }
-
-    /** The exact database scheduling invariant rejected an overlapping interval. */
-    static final class Conflict extends RuntimeException
     {
     }
 

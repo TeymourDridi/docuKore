@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -70,7 +71,7 @@ class AppointmentPersistenceTest
 
         var repository = repository(factory, mock(CurrentAccount.class), mock(CabinetAuthorizationService.class));
         Instant start = Instant.parse("2026-12-10T09:00:00Z");
-        var row = new AppointmentRepository.Row(UUID.randomUUID(), UUID.randomUUID(), null, null, null, null,
+        var row = new AppointmentRow(UUID.randomUUID(), UUID.randomUUID(), null, null, null, null,
             start, start.plusSeconds(1800), 30, AppointmentStatus.SCHEDULED, null, null, null, 1, start, start,
             UUID.randomUUID(), UUID.randomUUID());
 
@@ -79,8 +80,61 @@ class AppointmentPersistenceTest
             tenant.when(TenantContext::requireCabinetId).thenReturn(UUID.randomUUID());
             tenant.when(TenantContext::getSchemaName).thenReturn(SCHEMA);
 
-            var conflict = assertThrows(AppointmentRepository.Conflict.class, () -> repository.insert(row));
+            var conflict = assertThrows(AppointmentConflict.class, () -> repository.insert(row));
             assertSame(overlap, conflict.getCause());
+        } finally
+        {
+            TransactionSynchronizationManager.unbindResource(factory);
+        }
+    }
+
+    @Test
+    void passesUnquotedTenantSchemaToConflictClassifierWhileQuotingSqlIdentifiers() throws SQLException
+    {
+        var factory = mock(EntityManagerFactory.class);
+        var connection = bindJoinedSession(factory, Connection.TRANSACTION_READ_COMMITTED);
+        var statement = mock(PreparedStatement.class);
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+        var persistence = new AppointmentPersistence(factory);
+
+        try (var tenant = mockStatic(TenantContext.class))
+        {
+            tenant.when(TenantContext::requireCabinetId).thenReturn(UUID.randomUUID());
+            tenant.when(TenantContext::getSchemaName).thenReturn(SCHEMA);
+
+            assertEquals('"' + SCHEMA + '"', persistence.schema());
+
+            var unquotedOverlap = new PSQLException(new ServerErrorMessage(String.join("\0",
+                "SERROR", "C23P01", "Mfictional overlap",
+                "s" + SCHEMA, "tappointments", "nappointments_no_overlap", "")));
+            when(statement.executeUpdate()).thenThrow(unquotedOverlap);
+            var conflict = assertThrows(AppointmentConflict.class, () ->
+                persistence.execute("APPOINTMENT_INSERT", statements ->
+                {
+                    try (var prepared = statements.prepareStatement(
+                        "INSERT INTO " + persistence.schema() + ".appointments VALUES (?)"))
+                    {
+                        return prepared.executeUpdate();
+                    }
+                }));
+            assertSame(unquotedOverlap, conflict.getCause());
+
+            var quotedSchemaMismatch = new PSQLException(new ServerErrorMessage(String.join("\0",
+                "SERROR", "C23P01", "Mfictional quoted schema mismatch",
+                "s\"" + SCHEMA + "\"", "tappointments", "nappointments_no_overlap", "")));
+            assertFalse(AppointmentConflictClassifier.isOverlapConflict(quotedSchemaMismatch, SCHEMA));
+            org.mockito.Mockito.reset(statement);
+            when(statement.executeUpdate()).thenThrow(quotedSchemaMismatch);
+            var unavailable = assertThrows(AppointmentUnavailable.class, () ->
+                persistence.execute("APPOINTMENT_INSERT", statements ->
+                {
+                    try (var prepared = statements.prepareStatement(
+                        "INSERT INTO " + persistence.schema() + ".appointments VALUES (?)"))
+                    {
+                        return prepared.executeUpdate();
+                    }
+                }));
+            assertSame(quotedSchemaMismatch, unavailable.getCause());
         } finally
         {
             TransactionSynchronizationManager.unbindResource(factory);
@@ -114,7 +168,7 @@ class AppointmentPersistenceTest
         });
         when(lockStatement.executeQuery()).thenReturn(lockRows);
         when(lockRows.next()).thenReturn(true);
-        when(lockRows.getString(1)).thenReturn(null);
+        when(lockRows.getString("time_zone")).thenReturn(null);
         when(checkStatement.executeQuery()).thenReturn(checkRows);
         when(checkRows.next()).thenReturn(true);
         when(checkRows.getBoolean(1)).thenReturn(false);
@@ -137,7 +191,7 @@ class AppointmentPersistenceTest
             tenant.when(TenantContext::requireCabinetId).thenReturn(cabinet);
             tenant.when(TenantContext::getSchemaName).thenReturn(SCHEMA);
 
-            var unavailable = assertThrows(AppointmentRepository.Unavailable.class,
+            var unavailable = assertThrows(AppointmentUnavailable.class,
                 () -> repository.setTimeZone("UTC"));
             assertSame(sqlFailure, unavailable.getCause());
 
@@ -164,6 +218,83 @@ class AppointmentPersistenceTest
     }
 
     @Test
+    void recordsFirstAndIntermediateStatementStageAndSqlTemplateWhenEarlierStepFails() throws SQLException
+    {
+        var factory = mock(EntityManagerFactory.class);
+        var connection = bindJoinedSession(factory, Connection.TRANSACTION_READ_COMMITTED);
+        var lockStatement = mock(PreparedStatement.class);
+        var lockRows = mock(ResultSet.class);
+        var relationStatement = mock(PreparedStatement.class);
+        var relationRows = mock(ResultSet.class);
+        var pendingStatement = mock(PreparedStatement.class);
+        var lockTimeout = new SQLException("patient lock failed", "55P03", 7);
+        var checkTimeout = new SQLException("erasure check failed", "57014", 8);
+
+        when(connection.prepareStatement(anyString())).thenAnswer(invocation ->
+        {
+            String sql = invocation.getArgument(0, String.class);
+            if (sql.startsWith("SELECT archived_at"))
+            {
+                return lockStatement;
+            }
+            if (sql.startsWith("SELECT pg_catalog.to_regclass"))
+            {
+                return relationStatement;
+            }
+            return pendingStatement;
+        });
+
+        UUID cabinet = UUID.randomUUID();
+        UUID patientId = UUID.randomUUID();
+        var repository = repository(factory, mock(CurrentAccount.class), mock(CabinetAuthorizationService.class));
+        String firstRequest = UUID.randomUUID().toString();
+        String secondRequest = UUID.randomUUID().toString();
+        String previousMdc = MDC.get("requestId");
+        try (var tenant = mockStatic(TenantContext.class); var logs = AuditFailureLogCapture.open())
+        {
+            tenant.when(TenantContext::requireCabinetId).thenReturn(cabinet);
+            tenant.when(TenantContext::getSchemaName).thenReturn(SCHEMA);
+
+            MDC.put("requestId", firstRequest);
+            when(lockStatement.executeQuery()).thenThrow(lockTimeout);
+            var first = assertThrows(AppointmentUnavailable.class, () -> repository.lockPatient(patientId));
+            assertSame(lockTimeout, first.getCause());
+            logs.event(firstRequest, "APPOINTMENT_JDBC_FAILED",
+                "stage=PATIENT_LOCK",
+                "sqlState=55P03",
+                "SELECT archived_at IS NOT NULL AS archived",
+                "FROM \"" + SCHEMA + "\".patients");
+
+            MDC.put("requestId", secondRequest);
+            org.mockito.Mockito.reset(lockStatement);
+            when(lockStatement.executeQuery()).thenReturn(lockRows);
+            when(lockRows.next()).thenReturn(true);
+            when(lockRows.getBoolean("archived")).thenReturn(false);
+            when(relationStatement.executeQuery()).thenReturn(relationRows);
+            when(relationRows.next()).thenReturn(true);
+            when(relationRows.getBoolean(1)).thenReturn(true);
+            when(pendingStatement.executeQuery()).thenThrow(checkTimeout);
+            var second = assertThrows(AppointmentUnavailable.class, () -> repository.lockPatient(patientId));
+            assertSame(checkTimeout, second.getCause());
+            logs.event(secondRequest, "APPOINTMENT_JDBC_FAILED",
+                "stage=PATIENT_ERASURE_CHECK",
+                "sqlState=57014",
+                "SELECT EXISTS (",
+                "FROM \"" + SCHEMA + "\".patient_document_deletions");
+        } finally
+        {
+            if (previousMdc == null)
+            {
+                MDC.remove("requestId");
+            } else
+            {
+                MDC.put("requestId", previousMdc);
+            }
+            TransactionSynchronizationManager.unbindResource(factory);
+        }
+    }
+
+    @Test
     void enforcesReadCommittedOnlyWhereRequiredWhilePermittingRepeatableReadQueries() throws SQLException
     {
         var factory = mock(EntityManagerFactory.class);
@@ -173,7 +304,7 @@ class AppointmentPersistenceTest
         when(connection.prepareStatement(anyString())).thenReturn(statement);
         when(statement.executeQuery()).thenReturn(rows);
         when(rows.next()).thenReturn(true);
-        when(rows.getString(1)).thenReturn("UTC");
+        when(rows.getString("time_zone")).thenReturn("UTC");
 
         var repository = repository(factory, mock(CurrentAccount.class), mock(CabinetAuthorizationService.class));
         try (var tenant = mockStatic(TenantContext.class))
@@ -184,6 +315,66 @@ class AppointmentPersistenceTest
             assertEquals("UTC", repository.timeZone());
             assertThrows(IllegalStateException.class, repository::lockTimeZone);
             assertThrows(IllegalStateException.class, repository::lockConfiguredTimeZone);
+        } finally
+        {
+            TransactionSynchronizationManager.unbindResource(factory);
+        }
+    }
+
+    @Test
+    void mapsNamedColumnsForAppointmentRow() throws SQLException
+    {
+        var factory = mock(EntityManagerFactory.class);
+        var connection = bindJoinedSession(factory, Connection.TRANSACTION_READ_COMMITTED);
+        var rowStatement = mock(PreparedStatement.class);
+        var rowSet = mock(ResultSet.class);
+        when(connection.prepareStatement(anyString())).thenReturn(rowStatement);
+
+        UUID cabinet = UUID.randomUUID();
+        UUID appointmentId = UUID.randomUUID();
+        UUID patientId = UUID.randomUUID();
+        UUID createdBy = UUID.randomUUID();
+        UUID updatedBy = UUID.randomUUID();
+        Instant startsAt = Instant.parse("2026-12-10T09:00:00Z");
+        Instant endsAt = Instant.parse("2026-12-10T09:45:00Z");
+        Instant createdAt = Instant.parse("2026-12-01T08:00:00Z");
+        Instant updatedAt = Instant.parse("2026-12-02T10:30:00Z");
+        when(rowStatement.executeQuery()).thenReturn(rowSet);
+        when(rowSet.next()).thenReturn(true, false);
+        when(rowSet.getObject("appointment_id", UUID.class)).thenReturn(appointmentId);
+        when(rowSet.getObject("patient_id", UUID.class)).thenReturn(patientId);
+        when(rowSet.getString("patient_number")).thenReturn("P-00042");
+        when(rowSet.getString("first_name")).thenReturn("Fictional");
+        when(rowSet.getString("family_name")).thenReturn("Patient");
+        when(rowSet.getString("phone")).thenReturn("+21671000111");
+        when(rowSet.getObject("starts_at", java.time.OffsetDateTime.class))
+            .thenReturn(java.time.OffsetDateTime.ofInstant(startsAt, java.time.ZoneOffset.UTC));
+        when(rowSet.getObject("ends_at", java.time.OffsetDateTime.class))
+            .thenReturn(java.time.OffsetDateTime.ofInstant(endsAt, java.time.ZoneOffset.UTC));
+        when(rowSet.getInt("duration_minutes")).thenReturn(45);
+        when(rowSet.getString("status")).thenReturn("CANCELLED");
+        when(rowSet.getString("reason")).thenReturn("Fictional follow-up");
+        when(rowSet.getString("notes")).thenReturn("Fictional scheduling note");
+        when(rowSet.getString("cancellation_reason")).thenReturn("Fictional cancellation");
+        when(rowSet.getLong("version")).thenReturn(3L);
+        when(rowSet.getObject("created_at", java.time.OffsetDateTime.class))
+            .thenReturn(java.time.OffsetDateTime.ofInstant(createdAt, java.time.ZoneOffset.UTC));
+        when(rowSet.getObject("updated_at", java.time.OffsetDateTime.class))
+            .thenReturn(java.time.OffsetDateTime.ofInstant(updatedAt, java.time.ZoneOffset.UTC));
+        when(rowSet.getObject("created_by", UUID.class)).thenReturn(createdBy);
+        when(rowSet.getObject("updated_by", UUID.class)).thenReturn(updatedBy);
+
+        var repository = repository(factory, mock(CurrentAccount.class), mock(CabinetAuthorizationService.class));
+        try (var tenant = mockStatic(TenantContext.class))
+        {
+            tenant.when(TenantContext::requireCabinetId).thenReturn(cabinet);
+            tenant.when(TenantContext::getSchemaName).thenReturn(SCHEMA);
+
+            AppointmentRow mappedRow = repository.find(appointmentId);
+            assertEquals(new AppointmentRow(appointmentId, patientId, "P-00042", "Fictional", "Patient",
+                "+21671000111", startsAt, endsAt, 45, AppointmentStatus.CANCELLED, "Fictional follow-up",
+                "Fictional scheduling note", "Fictional cancellation", 3L, createdAt, updatedAt,
+                createdBy, updatedBy), mappedRow);
         } finally
         {
             TransactionSynchronizationManager.unbindResource(factory);

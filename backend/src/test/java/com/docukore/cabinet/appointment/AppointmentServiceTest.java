@@ -59,6 +59,8 @@ class AppointmentServiceTest
     private final Instant now = Instant.parse("2026-12-01T10:00:00Z");
     /** Existing joined-transaction repository seam. */
     private AppointmentRepository repository;
+    /** Append-only lifecycle event repository seam. */
+    private AppointmentEventRepository eventRepository;
     /** Real policy service with isolated external boundaries. */
     private AppointmentService service;
     /** Metadata-only audit boundary. */
@@ -71,6 +73,7 @@ class AppointmentServiceTest
     void prepare()
     {
         repository = mock(AppointmentRepository.class);
+        eventRepository = mock(AppointmentEventRepository.class);
         CurrentAccount account = mock(CurrentAccount.class);
         authorization = mock(CabinetAuthorizationService.class);
         var access = mock(AuthorizedCabinetAccessWithPermissions.class);
@@ -92,8 +95,8 @@ class AppointmentServiceTest
             .thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(1)).get());
         when(repository.timeZone()).thenReturn("UTC");
         when(repository.lockConfiguredTimeZone()).thenReturn("UTC");
-        service = new AppointmentService(repository, account, authorization, access, audit, writes, reads,
-            Clock.fixed(now, ZoneOffset.UTC));
+        service = new AppointmentService(repository, eventRepository, account, authorization, access, audit, writes,
+            reads, Clock.fixed(now, ZoneOffset.UTC));
     }
 
     @Test
@@ -124,7 +127,7 @@ class AppointmentServiceTest
     void dayRequiresSetupAndValidPagination()
     {
         when(repository.timeZone()).thenReturn(null);
-        assertThrows(AppointmentRepository.SetupRequired.class, () -> service.day(null, 0, 50));
+        assertThrows(AppointmentSetupRequired.class, () -> service.day(null, 0, 50));
         assertThrows(AppointmentService.InvalidInput.class, () -> service.day(null, -1, 50));
         assertThrows(AppointmentService.InvalidInput.class, () -> service.day(null, 0, 101));
     }
@@ -174,14 +177,14 @@ class AppointmentServiceTest
             30, " Fictional reason ", " Fictional notes "));
         assertEquals(AppointmentStatus.SCHEDULED, response.status());
         assertEquals(1, response.version());
-        var rows = org.mockito.ArgumentCaptor.forClass(AppointmentRepository.Row.class);
+        var rows = org.mockito.ArgumentCaptor.forClass(AppointmentRow.class);
         verify(repository).insert(rows.capture());
         assertEquals(actor, rows.getValue().createdBy());
         assertEquals(actor, rows.getValue().updatedBy());
         assertEquals(patient, rows.getValue().patientId());
         assertEquals("Fictional reason", rows.getValue().reason());
-        var events = org.mockito.ArgumentCaptor.forClass(AppointmentRepository.Event.class);
-        verify(repository).insertEvent(events.capture());
+        var events = org.mockito.ArgumentCaptor.forClass(AppointmentEvent.class);
+        verify(eventRepository).insertEvent(events.capture());
         assertEquals("CREATED", events.getValue().eventKind());
         assertEquals(1, events.getValue().version());
         assertEquals(actor, events.getValue().actorId());
@@ -209,7 +212,7 @@ class AppointmentServiceTest
         assertThrows(AppointmentService.Stale.class,
             () -> service.update(original.id(), patch(1L, Map.of())));
         verify(repository, never()).update(any(), anyLong());
-        verify(repository, never()).insertEvent(any());
+        verify(eventRepository, never()).insertEvent(any());
     }
 
     @Test
@@ -220,7 +223,7 @@ class AppointmentServiceTest
             () -> service.status(original.id(), new UpdateAppointmentStatusRequest(1L,
                 AppointmentStatus.CANCELLED, null)));
         verify(repository, never()).update(any(), anyLong());
-        verify(repository, never()).insertEvent(any());
+        verify(eventRepository, never()).insertEvent(any());
         verify(audit, never()).recordEvent(any(), anyString(), any(), anyString(), any());
     }
 
@@ -233,7 +236,7 @@ class AppointmentServiceTest
         assertEquals(original.createdAt(), unchanged.createdAt());
         assertEquals(original.updatedAt(), unchanged.updatedAt());
         verify(repository, never()).update(any(), anyLong());
-        verify(repository, never()).insertEvent(any());
+        verify(eventRepository, never()).insertEvent(any());
         verify(audit, never()).recordEvent(any(), anyString(), any(), anyString(), any());
         Map<String, Object> clear = new HashMap<>();
         clear.put("reason", null);
@@ -241,7 +244,7 @@ class AppointmentServiceTest
         assertEquals(2, changed.version());
         assertNull(changed.reason());
         assertEquals("Fictional notes", changed.notes());
-        var capture = org.mockito.ArgumentCaptor.forClass(AppointmentRepository.Row.class);
+        var capture = org.mockito.ArgumentCaptor.forClass(AppointmentRow.class);
         verify(repository).update(capture.capture(), eq(1L));
         assertEquals(original.id(), capture.getValue().id());
         assertEquals(patient, capture.getValue().patientId());
@@ -265,8 +268,8 @@ class AppointmentServiceTest
         assertEquals(original.id(), changed.id());
         assertEquals(Instant.parse("2026-12-01T11:00:00Z"), changed.startsAt());
         assertEquals(2, changed.version());
-        var capture = org.mockito.ArgumentCaptor.forClass(AppointmentRepository.Event.class);
-        verify(repository).insertEvent(capture.capture());
+        var capture = org.mockito.ArgumentCaptor.forClass(AppointmentEvent.class);
+        verify(eventRepository).insertEvent(capture.capture());
         assertEquals("RESCHEDULED", capture.getValue().eventKind());
         assertEquals(original.startsAt(), capture.getValue().previousStartsAt());
         assertEquals(changed.startsAt(), capture.getValue().newStartsAt());
@@ -315,11 +318,11 @@ class AppointmentServiceTest
                 assertEquals(from == to ? 1 : 2, response.version());
                 if (from == to)
                 {
-                    verify(repository, never()).insertEvent(any());
+                    verify(eventRepository, never()).insertEvent(any());
                     verify(audit, never()).recordEvent(any(), anyString(), any(), anyString(), any());
                 } else
                 {
-                    verify(repository).insertEvent(any());
+                    verify(eventRepository).insertEvent(any());
                     verify(audit).recordEvent(cabinet, "appointment", original.id(), "UPDATE", null);
                 }
             }
@@ -344,11 +347,11 @@ class AppointmentServiceTest
     void historyReturnsBoundedVersionMetadataAndAuditsTheAppointment()
     {
         var original = existing(AppointmentStatus.SCHEDULED, now.minusSeconds(3600), 2);
-        var event = new AppointmentRepository.Event(UUID.randomUUID(), original.id(), 2, "EDITED", actor,
+        var event = new AppointmentEvent(UUID.randomUUID(), original.id(), 2, "EDITED", actor,
             "OWNER", now, original.startsAt(), original.endsAt(), original.status(), original.startsAt(),
             original.endsAt(), original.status(), List.of("notes"));
-        when(repository.countHistory(original.id())).thenReturn(3L);
-        when(repository.history(original.id(), 1, 2)).thenReturn(List.of(event));
+        when(eventRepository.countHistory(original.id())).thenReturn(3L);
+        when(eventRepository.history(original.id(), 1, 2)).thenReturn(List.of(event));
         var response = service.history(original.id(), 1, 2);
         assertEquals(3, response.totalElements());
         assertEquals(2, response.totalPages());
@@ -380,8 +383,8 @@ class AppointmentServiceTest
         assertEquals(2, response.version());
         assertEquals(original.startsAt(), response.startsAt());
         assertEquals(original.endsAt(), response.endsAt());
-        var capture = org.mockito.ArgumentCaptor.forClass(AppointmentRepository.Event.class);
-        verify(repository).insertEvent(capture.capture());
+        var capture = org.mockito.ArgumentCaptor.forClass(AppointmentEvent.class);
+        verify(eventRepository).insertEvent(capture.capture());
         assertEquals("EDITED", capture.getValue().eventKind());
         assertEquals(List.of("notes"), capture.getValue().changedFields());
     }
@@ -403,7 +406,7 @@ class AppointmentServiceTest
         var original = existing(AppointmentStatus.SCHEDULED, now, 1);
         var driver = new SQLException("Fictional event insert failure", "23514");
         var failure = new DataIntegrityViolationException("Fictional history rejection", driver);
-        doThrow(failure).when(repository).insertEvent(any());
+        doThrow(failure).when(eventRepository).insertEvent(any());
         try (var logs = AuditFailureLogCapture.open())
         {
             var rejected = assertThrows(DataIntegrityViolationException.class,
@@ -426,7 +429,7 @@ class AppointmentServiceTest
     {
         var driver = new SQLException("Fictional creation history failure", "23514");
         var failure = new DataIntegrityViolationException("Fictional event rejection", driver);
-        doThrow(failure).when(repository).insertEvent(any());
+        doThrow(failure).when(eventRepository).insertEvent(any());
         try (var logs = AuditFailureLogCapture.open())
         {
             assertSame(failure, assertThrows(DataIntegrityViolationException.class, () -> service.create(create())));
@@ -435,6 +438,49 @@ class AppointmentServiceTest
             assertEquals(driver.getMessage(), entry.getThrowableProxy().getCause().getMessage());
         }
         verify(audit, never()).recordEvent(any(), anyString(), any(), anyString(), any());
+    }
+
+    @Test
+    void appointmentUnavailableLogsWriteDiagnosticWhileSkippingStackForJdbcCauseAndIgnoresExpectedConflicts()
+    {
+        var original = existing(AppointmentStatus.SCHEDULED, now, 1);
+        var jdbcUnavailable = new AppointmentUnavailable(new SQLException("Fictional driver outage", "08006"));
+        doThrow(jdbcUnavailable).when(repository).update(any(), eq(1L));
+        try (var logs = AuditFailureLogCapture.open())
+        {
+            assertSame(jdbcUnavailable, assertThrows(AppointmentUnavailable.class,
+                () -> service.update(original.id(), patch(1, Map.of("notes", "Fictional unavailable note")))));
+            var entry = logs.event(null, "APPOINTMENT_WRITE_FAILED", "stage=APPOINTMENT_UPDATE",
+                "operation=UPDATE", "entityId=" + original.id(), "patientId=" + patient,
+                "notes=Fictional unavailable note");
+            assertNull(entry.getThrowableProxy());
+        }
+
+        var readinessUnavailable = new AppointmentUnavailable();
+        doThrow(readinessUnavailable).when(repository).requireReady();
+        try (var logs = AuditFailureLogCapture.open())
+        {
+            assertSame(readinessUnavailable, assertThrows(AppointmentUnavailable.class,
+                () -> service.create(create())));
+            var entry = logs.event(null, "APPOINTMENT_WRITE_FAILED", "stage=READINESS", "operation=CREATE");
+            assertNotNull(entry.getThrowableProxy());
+            assertEquals(AppointmentUnavailable.class.getName(), entry.getThrowableProxy().getClassName());
+        }
+
+        var diagnostic = new AppointmentWriteDiagnostics("UPDATE", actor, cabinet);
+        diagnostic.stage = "APPOINTMENT_UPDATE";
+        diagnostic.row = original;
+        try (var logs = AuditFailureLogCapture.open())
+        {
+            diagnostic.failed(new AppointmentConflict());
+            diagnostic.failed(new AppointmentStale());
+            diagnostic.failed(new AppointmentPatientNotFound());
+            diagnostic.failed(new AppointmentSetupRequired());
+            diagnostic.failed(new AppointmentTimeZoneLocked());
+            diagnostic.failed(readinessUnavailable);
+            logs.event(null, "APPOINTMENT_WRITE_FAILED", "stage=APPOINTMENT_UPDATE",
+                "entityId=" + original.id());
+        }
     }
 
     private CreateAppointmentRequest create()
@@ -449,7 +495,7 @@ class AppointmentServiceTest
         return new UpdateAppointmentRequest(values);
     }
 
-    private AppointmentRepository.Row existing(AppointmentStatus status, Instant start, long version)
+    private AppointmentRow existing(AppointmentStatus status, Instant start, long version)
     {
         var row = row(UUID.randomUUID(), status, start, version);
         when(repository.find(row.id())).thenReturn(row);
@@ -457,9 +503,9 @@ class AppointmentServiceTest
         return row;
     }
 
-    private AppointmentRepository.Row row(UUID id, AppointmentStatus status, Instant start, long version)
+    private AppointmentRow row(UUID id, AppointmentStatus status, Instant start, long version)
     {
-        return new AppointmentRepository.Row(id, patient, "P-FICTIONAL", "Fictional", "Patient", null,
+        return new AppointmentRow(id, patient, "P-FICTIONAL", "Fictional", "Patient", null,
             start, start.plusSeconds(1800), 30, status, "Fictional reason", "Fictional notes", null,
             version, now.minusSeconds(7200), now.minusSeconds(7200), actor, actor);
     }

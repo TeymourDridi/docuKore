@@ -60,7 +60,7 @@ public class AppointmentErrors
      *
      * @return fixed public error response
      */
-    @ExceptionHandler(AppointmentRepository.PatientNotFound.class)
+    @ExceptionHandler(AppointmentPatientNotFound.class)
     ResponseEntity<ApiError> patientNotFound()
     {
         return ApiError.response(HttpStatus.NOT_FOUND, "PATIENT_NOT_FOUND", "Patient not found.");
@@ -83,7 +83,7 @@ public class AppointmentErrors
      *
      * @return fixed public error response
      */
-    @ExceptionHandler({AppointmentService.Conflict.class, AppointmentRepository.Conflict.class})
+    @ExceptionHandler(AppointmentConflict.class)
     ResponseEntity<ApiError> conflict()
     {
         return ApiError.response(HttpStatus.CONFLICT, "APPOINTMENT_CONFLICT",
@@ -95,7 +95,7 @@ public class AppointmentErrors
      *
      * @return fixed public error response
      */
-    @ExceptionHandler({AppointmentService.Stale.class, AppointmentRepository.Stale.class})
+    @ExceptionHandler({AppointmentService.Stale.class, AppointmentStale.class})
     ResponseEntity<ApiError> stale()
     {
         return ApiError.response(HttpStatus.CONFLICT, "APPOINTMENT_STALE",
@@ -119,7 +119,7 @@ public class AppointmentErrors
      *
      * @return fixed public error response
      */
-    @ExceptionHandler(AppointmentRepository.SetupRequired.class)
+    @ExceptionHandler(AppointmentSetupRequired.class)
     ResponseEntity<ApiError> setupRequired()
     {
         return ApiError.response(HttpStatus.CONFLICT, "AGENDA_SETUP_REQUIRED",
@@ -131,7 +131,7 @@ public class AppointmentErrors
      *
      * @return fixed public error response
      */
-    @ExceptionHandler(AppointmentRepository.TimeZoneLocked.class)
+    @ExceptionHandler(AppointmentTimeZoneLocked.class)
     ResponseEntity<ApiError> timeZoneLocked()
     {
         return ApiError.response(HttpStatus.CONFLICT, "AGENDA_TIME_ZONE_LOCKED",
@@ -158,7 +158,7 @@ public class AppointmentErrors
      *
      * @return fixed public error response
      */
-    @ExceptionHandler({AppointmentRepository.Unavailable.class, DataAccessException.class,
+    @ExceptionHandler({AppointmentUnavailable.class, DataAccessException.class,
                        PersistenceException.class, TransactionException.class})
     ResponseEntity<ApiError> unavailable()
     {

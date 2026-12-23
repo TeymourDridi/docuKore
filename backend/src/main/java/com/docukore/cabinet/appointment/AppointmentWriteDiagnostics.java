@@ -32,7 +32,7 @@ final class AppointmentWriteDiagnostics
     /** Only known, validated command fields, rendered only on a persistence failure. */
     Supplier<String> input;
     /** Latest server-resolved or proposed row, never the raw request. */
-    AppointmentRepository.Row row;
+    AppointmentRow row;
 
     AppointmentWriteDiagnostics(String operation, UUID actor, UUID cabinet)
     {
@@ -44,13 +44,13 @@ final class AppointmentWriteDiagnostics
     void failed(RuntimeException failure)
     {
         boolean audit = AuditInsertFailure.isIn(failure);
-        if (!audit && !(failure instanceof AppointmentRepository.Unavailable)
+        if (!audit && !(failure instanceof AppointmentUnavailable)
             && !(failure instanceof DataAccessException) && !(failure instanceof PersistenceException)
             && !(failure instanceof TransactionException))
         {
             return; // Validation, authorization and expected lifecycle conflicts are not storage outages.
         }
-        boolean jdbc = failure instanceof AppointmentRepository.Unavailable
+        boolean jdbc = failure instanceof AppointmentUnavailable
             && failure.getCause() instanceof SQLException;
         LOG.error("event=APPOINTMENT_WRITE_FAILED operation={} stage={} cabinetId={} schema={} actorId={} "
             + "entityId={} patientId={} startsAt={} endsAt={} status={} version={} reason={} notes={} "

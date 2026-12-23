@@ -2,11 +2,17 @@ package com.docukore.cabinet.appointment;
 
 import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.json.JsonMapper;
+
+import java.sql.SQLException;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -58,6 +64,46 @@ class AppointmentErrorsTest
         assertThat(body.get("code").asString()).isEqualTo("APPOINTMENTS_UNAVAILABLE");
         assertThat(body.get("message").asString()).isEqualTo("Appointments are temporarily unavailable.");
         assertThat(response.getContentAsString()).doesNotContain(PRIVATE);
+    }
+
+    @ParameterizedTest
+    @MethodSource("extractedPersistenceExceptions")
+    void extractedPersistenceExceptionsKeepExactHttpStatusCodeAndMessage(RuntimeException failure,
+        int expectedStatus, String expectedCode, String expectedMessage) throws Exception
+    {
+        var service = mock(AppointmentService.class);
+        when(service.create(any())).thenThrow(failure);
+        var mvc = mvc(service);
+
+        var response = mvc.perform(post("/api/appointments").contentType(MediaType.APPLICATION_JSON)
+            .content(REQUEST)).andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(expectedStatus);
+        assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
+        var body = JSON.readTree(response.getContentAsByteArray());
+        assertThat(body.propertyNames()).containsExactlyInAnyOrder("code", "message");
+        assertThat(body.get("code").asString()).isEqualTo(expectedCode);
+        assertThat(body.get("message").asString()).isEqualTo(expectedMessage);
+        assertThat(response.getContentAsString()).doesNotContain(PRIVATE);
+    }
+
+    private static Stream<Arguments> extractedPersistenceExceptions()
+    {
+        return Stream.of(
+            Arguments.of(new AppointmentPatientNotFound(), 404, "PATIENT_NOT_FOUND",
+                "Patient not found."),
+            Arguments.of(new AppointmentConflict(new SQLException(PRIVATE, "23P01")), 409, "APPOINTMENT_CONFLICT",
+                "This appointment time is no longer available."),
+            Arguments.of(new AppointmentStale(), 409, "APPOINTMENT_STALE",
+                "Refresh this appointment and try again."),
+            Arguments.of(new AppointmentService.Stale(), 409, "APPOINTMENT_STALE",
+                "Refresh this appointment and try again."),
+            Arguments.of(new AppointmentSetupRequired(), 409, "AGENDA_SETUP_REQUIRED",
+                "An owner must set the agenda time zone."),
+            Arguments.of(new AppointmentTimeZoneLocked(), 409, "AGENDA_TIME_ZONE_LOCKED",
+                "The agenda time zone cannot change after an appointment is created."),
+            Arguments.of(new AppointmentUnavailable(new SQLException(PRIVATE, "08006")), 503,
+                "APPOINTMENTS_UNAVAILABLE", "Appointments are temporarily unavailable."));
     }
 
     private static MockMvc mvc(AppointmentService service)

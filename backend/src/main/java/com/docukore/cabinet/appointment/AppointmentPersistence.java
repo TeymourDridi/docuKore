@@ -80,9 +80,9 @@ class AppointmentPersistence
                 AppointmentWriteDiagnostics.jdbcFailed(statements.stage, statements.sql, failure, overlap);
                 if (overlap)
                 {
-                    throw new AppointmentRepository.Conflict(failure);
+                    throw new AppointmentConflict(failure);
                 }
-                throw new AppointmentRepository.Unavailable(failure);
+                throw new AppointmentUnavailable(failure);
             }
         });
     }
