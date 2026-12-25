@@ -32,6 +32,10 @@
     <logger name="com.docukore.diagnostics.internal" level="DEBUG" additivity="false">
         <appender-ref ref="DIAGNOSTIC_FILE"/><appender-ref ref="DIAGNOSTIC_CONSOLE"/>
     </logger>
+    <!-- Flyway logs tenant schema names, script names and connection URLs; isolate from ordinary FILE appender. -->
+    <logger name="org.flywaydb" level="INFO" additivity="false">
+        <appender-ref ref="DIAGNOSTIC_FILE"/><appender-ref ref="DIAGNOSTIC_CONSOLE"/>
+    </logger>
 
     <!-- Hibernate can independently print unclassified rejected rows (including credential/document columns).
          Keep the existing fictional-only raw ORM probe separate from the classified feature events above. -->

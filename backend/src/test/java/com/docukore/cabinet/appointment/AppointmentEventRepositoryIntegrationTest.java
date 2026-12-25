@@ -39,8 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AppointmentEventRepositoryIntegrationTest extends SharedSpringBootTest
 {
     /** Fully migrated invocation-owned platform shared by this class only. */
-    private static final TestFixtures.OwnedPlatform PLATFORM =
-        TestFixtures.createPlatform("appointment_event_platform");
+    private static final TestFixtures.OwnedPlatform PLATFORM = TestFixtures.createPlatform("appointment_event");
     /** Runtime pool closed before invocation-owned namespaces are removed. */
     private final HikariDataSource dataSource;
     /** Production event repository under test. */

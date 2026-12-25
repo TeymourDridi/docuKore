@@ -179,12 +179,12 @@ class AppointmentRepositoryIntegrationTest extends SharedSpringBootTest
         jdbc.update("INSERT INTO " + table("patient_contacts")
             + " (id, patient_id, contact_type, value, value_normalized, is_primary_for_type,"
             + " preferred_for_communications, validation_status, is_current, created_at)"
-            + " VALUES (?, ?, 'MOBILE', '+216 20 111 222', '+21620111222', false, false, 'UNVERIFIED',"
+            + " VALUES (?, ?, 'MOBILE', '+216 20 111 222', '+21620111222', false, false, 'NOT_VERIFIED',"
             + " true, TIMESTAMPTZ '2025-01-01 00:00:00+00')", mobileContact, patient);
         jdbc.update("INSERT INTO " + table("patient_contacts")
             + " (id, patient_id, contact_type, value, value_normalized, is_primary_for_type,"
             + " preferred_for_communications, validation_status, is_current, created_at)"
-            + " VALUES (?, ?, 'PHONE', '+216 71 333 444', '+21671333444', true, true, 'UNVERIFIED',"
+            + " VALUES (?, ?, 'PHONE', '+216 71 333 444', '+21671333444', true, true, 'NOT_VERIFIED',"
             + " true, TIMESTAMPTZ '2025-01-01 00:01:00+00')", primaryPhone, patient);
 
         UUID appointmentId = UUID.randomUUID();

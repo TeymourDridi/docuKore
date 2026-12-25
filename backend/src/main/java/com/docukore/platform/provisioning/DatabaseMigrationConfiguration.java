@@ -2,6 +2,10 @@ package com.docukore.platform.provisioning;
 
 import com.docukore.platform.DatabaseRoleVerifier;
 import com.docukore.infrastructure.configuration.PlatformProperties;
+import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
+import org.flywaydb.core.api.FlywayException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.flyway.autoconfigure.FlywayConfigurationCustomizer;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.boot.flyway.autoconfigure.FlywayProperties;
@@ -19,6 +23,11 @@ import java.util.Objects;
 @Configuration(proxyBeanMethods = false)
 public class DatabaseMigrationConfiguration
 {
+    /** Ordinary class-local summaries never include connection configuration, SQL, credentials or throwables. */
+    private static final Logger LOG = LoggerFactory.getLogger(DatabaseMigrationConfiguration.class);
+    /** Dedicated private diagnostic channel preserves original startup migration failures and stacks. */
+    private static final Logger INTERNAL = PrivateDiagnostics.logger("migration");
+
     @Bean
     FlywayConfigurationCustomizer explicitMigrationCredentials(FlywayProperties flyway,
             DataSourceProperties runtime, CabinetProvisioningProperties provisioning)
@@ -34,23 +43,77 @@ public class DatabaseMigrationConfiguration
         validateConfiguration(flyway, runtime, provisioning);
         return migrations ->
         {
+            String stage = "MIGRATION_ROLE";
             try (Connection migration = DriverManager.getConnection(
                     flyway.getUrl(), flyway.getUser(), flyway.getPassword());
                  Connection application = DriverManager.getConnection(
                     runtime.getUrl(), runtime.getUsername(), runtime.getPassword()))
             {
+                stage = "MIGRATION_ROLE";
                 DatabaseRoleVerifier.verifyMigration(migration);
+                stage = "RUNTIME_ROLE";
                 DatabaseRoleVerifier.verifyRuntime(application);
+                stage = "PLATFORM_FLYWAY";
                 migrations.migrate();
+                stage = "PLATFORM_GRANTS";
                 DatabaseRoleVerifier.verifyPlatformAccess(application, platform.schema());
+                stage = "TENANT_STARTUP";
                 // The initializer cannot finish (or publish application readiness) until every tenant attempt ends.
                 new TenantStartupMigrations(provisioning, platform).migrate();
             } catch (SQLException | RuntimeException failure)
             {
+                recordStartupFailure(stage, failure);
                 // Never propagate connection configuration, SQL, credentials or provider error text.
                 throw new IllegalStateException("DATABASE_MIGRATION_STARTUP_FAILED");
             }
         };
+    }
+
+    private static void recordStartupFailure(String stage, Exception failure)
+    {
+        String code = classifyStartupFailure(stage, failure);
+        try
+        {
+            INTERNAL.error("event=DATABASE_MIGRATION_STARTUP_FAILED stage={} code={} exceptionClass={} "
+                + "exceptionMessage={}", stage, code, failure.getClass().getName(), failure.getMessage(), failure);
+        } catch (RuntimeException diagnosticFailure)
+        {
+            // Never mask the original startup failure if private diagnostic delivery fails.
+            failure.addSuppressed(diagnosticFailure);
+        }
+        try
+        {
+            LOG.error("event=DATABASE_MIGRATION_STARTUP_FAILED stage={} outcome=FAILED code={}", stage, code);
+        } catch (RuntimeException diagnosticFailure)
+        {
+            failure.addSuppressed(diagnosticFailure);
+        }
+    }
+
+    private static String classifyStartupFailure(String stage, Exception failure)
+    {
+        if ("MIGRATION_ROLE".equals(stage) && "DATABASE_MIGRATION_ROLE_INVALID".equals(failure.getMessage()))
+        {
+            return "DATABASE_MIGRATION_ROLE_INVALID";
+        }
+        if ("RUNTIME_ROLE".equals(stage) && "DATABASE_RUNTIME_ROLE_INVALID".equals(failure.getMessage()))
+        {
+            return "DATABASE_RUNTIME_ROLE_INVALID";
+        }
+        if ("PLATFORM_GRANTS".equals(stage)
+            && "DATABASE_PLATFORM_RUNTIME_GRANTS_MISSING".equals(failure.getMessage()))
+        {
+            return "DATABASE_PLATFORM_RUNTIME_GRANTS_MISSING";
+        }
+        if ("PLATFORM_FLYWAY".equals(stage) && failure instanceof FlywayException)
+        {
+            return "PLATFORM_FLYWAY_FAILED";
+        }
+        if (failure instanceof SQLException)
+        {
+            return "DATABASE_STARTUP_SQL_ERROR";
+        }
+        return "DATABASE_MIGRATION_STARTUP_FAILED";
     }
 
     /**

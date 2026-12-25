@@ -16,6 +16,7 @@ import org.mockito.MockedStatic;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -23,11 +24,14 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.List;
+import java.util.Properties;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -140,9 +144,10 @@ class CabinetProvisioningDiagnosticsTest
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void ownershipRejectionLogsSafeWarningWithoutAllocationOrConnection()
     {
-        when(jdbc.queryForObject(anyString(), eq(UUID.class), eq(REGISTRATION_ID))).thenReturn(RESERVATION_ID);
+        when(jdbc.query(anyString(), any(RowMapper.class), eq(REGISTRATION_ID))).thenReturn(List.of(RESERVATION_ID));
         try (MockedStatic<DriverManager> driver = mockStatic(DriverManager.class))
         {
             CabinetProvisioningException failure = assertThrows(CabinetProvisioningException.class,
@@ -166,8 +171,8 @@ class CabinetProvisioningDiagnosticsTest
         var connectionFailure = new SQLException(SENSITIVE[8] + " " + SENSITIVE[10], cause);
         try (MockedStatic<DriverManager> driver = mockStatic(DriverManager.class))
         {
-            driver.when(() -> DriverManager.getConnection(properties.url(), properties.username(),
-                properties.password())).thenThrow(connectionFailure);
+            driver.when(() -> DriverManager.getConnection(eq(properties.url()), any(Properties.class)))
+                .thenThrow(connectionFailure);
 
             CabinetProvisioningException failure = assertThrows(CabinetProvisioningException.class,
                 () -> service.provision(REGISTRATION_ID, ACCOUNT_ID));
@@ -176,8 +181,7 @@ class CabinetProvisioningDiagnosticsTest
             assertThat(failure.getCause()).isNull();
             assertThat(failure.getSuppressed()).isEmpty();
             verify(registrations).allocate(REGISTRATION_ID);
-            driver.verify(() -> DriverManager.getConnection(properties.url(), properties.username(),
-                properties.password()));
+            driver.verify(() -> DriverManager.getConnection(eq(properties.url()), any(Properties.class)));
             driver.verifyNoMoreInteractions();
         }
         assertEvents("event=CABINET_PROVISIONING_BEGIN phase=CONFIGURATION",
@@ -201,8 +205,8 @@ class CabinetProvisioningDiagnosticsTest
         MDC.remove("requestId");
         try (MockedStatic<DriverManager> driver = mockStatic(DriverManager.class))
         {
-            driver.when(() -> DriverManager.getConnection(properties.url(), properties.username(),
-                properties.password())).thenReturn(connection);
+            driver.when(() -> DriverManager.getConnection(eq(properties.url()), any(Properties.class)))
+                .thenReturn(connection);
 
             ProvisioningResult result = service.provision(REGISTRATION_ID, ACCOUNT_ID);
 
@@ -211,8 +215,7 @@ class CabinetProvisioningDiagnosticsTest
             verify(connection).close();
             verify(connection, never()).commit();
             verify(connection, never()).rollback();
-            driver.verify(() -> DriverManager.getConnection(properties.url(), properties.username(),
-                properties.password()));
+            driver.verify(() -> DriverManager.getConnection(eq(properties.url()), any(Properties.class)));
             driver.verifyNoMoreInteractions();
         }
         assertEvents("event=CABINET_PROVISIONING_BEGIN phase=CONFIGURATION",
@@ -226,9 +229,10 @@ class CabinetProvisioningDiagnosticsTest
 
     @ParameterizedTest
     @ValueSource(strings = {"SYNTHETIC_UNKNOWN_FAILURE_CODE", "SELECT_PRIVATE_DATA"})
+    @SuppressWarnings("unchecked")
     void arbitraryUppercaseCodeUsesFixedDiagnosticFallbackAndPreservesOriginalFailure(String unknownCode)
     {
-        when(jdbc.queryForObject(anyString(), eq(UUID.class), eq(REGISTRATION_ID))).thenReturn(ACCOUNT_ID);
+        when(jdbc.query(anyString(), any(RowMapper.class), eq(REGISTRATION_ID))).thenReturn(List.of(ACCOUNT_ID));
         var original = new CabinetProvisioningException(unknownCode);
         when(registrations.allocate(REGISTRATION_ID)).thenThrow(original);
         try (MockedStatic<DriverManager> driver = mockStatic(DriverManager.class))
@@ -300,8 +304,8 @@ class CabinetProvisioningDiagnosticsTest
         }
         try (MockedStatic<DriverManager> driver = mockStatic(DriverManager.class))
         {
-            driver.when(() -> DriverManager.getConnection(properties.url(), properties.username(),
-                properties.password())).thenReturn(lockConnection, claimConnection, failureConnection);
+            driver.when(() -> DriverManager.getConnection(eq(properties.url()), any(Properties.class)))
+                .thenReturn(lockConnection, claimConnection, failureConnection);
 
             CabinetProvisioningException failure = assertThrows(CabinetProvisioningException.class,
                 () -> service.provision(REGISTRATION_ID, ACCOUNT_ID));
@@ -340,16 +344,17 @@ class CabinetProvisioningDiagnosticsTest
         return statement;
     }
 
+    @SuppressWarnings("unchecked")
     private void allowAllocation()
     {
-        when(jdbc.queryForObject(anyString(), eq(UUID.class), eq(REGISTRATION_ID))).thenReturn(ACCOUNT_ID);
+        when(jdbc.query(anyString(), any(RowMapper.class), eq(REGISTRATION_ID))).thenReturn(List.of(ACCOUNT_ID));
         when(registrations.allocate(REGISTRATION_ID)).thenReturn(
             new CabinetRegistrationRepository.Allocation(CABINET_ID, RESERVATION_ID, 54321L, SENSITIVE[4]));
     }
 
     private CabinetProvisioningService service(CabinetProvisioningProperties configuration)
     {
-        return new CabinetProvisioningService(registrations, configuration, jdbc,
+        return CabinetProvisioningService.create(registrations, configuration, jdbc,
             new PlatformProperties("synthetic_platform_schema"),
             new DeploymentProperties(DeploymentProperties.Mode.HOSTED));
     }

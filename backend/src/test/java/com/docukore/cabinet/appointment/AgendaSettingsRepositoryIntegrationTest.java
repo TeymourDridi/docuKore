@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -31,6 +32,7 @@ import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -112,10 +114,13 @@ class AgendaSettingsRepositoryIntegrationTest extends SharedSpringBootTest
         }));
 
         assertNull(inRepeatableRead(owner, settings::timeZone));
-        assertThrows(IllegalStateException.class, () -> inRepeatableRead(owner, settings::lockTimeZone));
-        assertThrows(IllegalStateException.class, () -> inRepeatableRead(owner, settings::lockConfiguredTimeZone));
-        assertThrows(IllegalStateException.class,
-            () -> inRepeatableRead(owner, () -> settings.setTimeZone("UTC")));
+        assertRepeatableReadRejected(() -> inRepeatableRead(owner, settings::lockTimeZone));
+        assertRepeatableReadRejected(() -> inRepeatableRead(owner, settings::lockConfiguredTimeZone));
+        assertRepeatableReadRejected(() -> inRepeatableRead(owner, () -> settings.setTimeZone("UTC")));
+        assertNull(inTransaction(owner, settings::timeZone));
+        assertNull(jdbc.queryForObject("SELECT initialized_by FROM " + table("agenda_settings"), UUID.class));
+        assertNull(jdbc.queryForObject("SELECT initialized_at FROM " + table("agenda_settings"),
+            OffsetDateTime.class));
     }
 
     @Test
@@ -204,6 +209,15 @@ class AgendaSettingsRepositoryIntegrationTest extends SharedSpringBootTest
     {
         RuntimeException failure = assertThrows(RuntimeException.class, action::get);
         assertTrue(failure instanceof IllegalStateException || hasIllegalStateCause(failure));
+    }
+
+    private void assertRepeatableReadRejected(Supplier<?> action)
+    {
+        InvalidDataAccessApiUsageException failure = assertThrows(
+            InvalidDataAccessApiUsageException.class, action::get);
+        IllegalStateException cause = assertInstanceOf(IllegalStateException.class, failure.getCause());
+        assertEquals("Agenda writes require read-committed isolation", cause.getMessage());
+        assertTrue(failure.getMessage().contains("Agenda writes require read-committed isolation"));
     }
 
     private boolean hasIllegalStateCause(Throwable failure)

@@ -550,7 +550,7 @@ class AppointmentConcurrencyIntegrationTest extends SharedSpringBootTest
             revocation.setAutoCommit(false);
             try (var statement = revocation.prepareStatement("UPDATE "
                 + fixture.platformTable("cabinet_memberships")
-                + " SET status = 'REVOKED', revoked_at = now() WHERE id = ? AND revoked_at IS NULL"))
+                + " SET status = 'INACTIVE', revoked_at = now() WHERE id = ? AND revoked_at IS NULL"))
             {
                 statement.setObject(1, membership);
                 assertEquals(1, statement.executeUpdate());

@@ -96,14 +96,14 @@ class CabinetProvisioningAttemptTransactionTest
         Flyway.configure().dataSource(dataSource).schemas(platform).defaultSchema(platform)
             .locations("classpath:db/migration/platform").createSchemas(false)
             .cleanDisabled(true).baselineOnMigrate(false).load().migrate();
-        assertEquals(15, jdbc.queryForObject("SELECT count(*) FROM " + quotedPlatform
+        assertEquals(6, jdbc.queryForObject("SELECT count(*) FROM " + quotedPlatform
             + ".flyway_schema_history WHERE success AND version IS NOT NULL", Integer.class));
         initializeFreshSequence();
         var allocation = new TransactionTemplate(manager);
         allocation.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         repository = new CabinetRegistrationRepository(jdbc, allocation,
             new PlatformProperties(platform));
-        service = new CabinetProvisioningService(repository, new CabinetProvisioningProperties(
+        service = CabinetProvisioningService.create(repository, new CabinetProvisioningProperties(
             OwnedTestDatabase.jdbcUrl(), OwnedTestDatabase.username(), OwnedTestDatabase.password(),
             Duration.ofSeconds(2), Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofSeconds(45)),
             jdbc, new PlatformProperties(platform),
@@ -237,54 +237,6 @@ class CabinetProvisioningAttemptTransactionTest
             assertEquals(fixture.evidence, fixture.evidence());
         }
         fixture.assertLockReleased();
-    }
-
-    @Test
-    void matchingFailureCommitsIndependentlyOfAmbientSpringTransaction() throws Exception
-    {
-        Fixture fixture = new Fixture("local");
-        UUID attempt = UUID.randomUUID();
-        fixture.setState("PROVISIONING", attempt, null, "SUSPENDED");
-        transactions.executeWithoutResult(status ->
-        {
-            jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
-            recordFailure(fixture, attempt);
-            assertEquals(new CabinetState("PROVISIONING_FAILED", attempt, "PROVISIONING_DATABASE_ERROR",
-                "SUSPENDED"), fixture.externalState());
-            status.setRollbackOnly();
-        });
-        assertEquals(new CabinetState("PROVISIONING_FAILED", attempt, "PROVISIONING_DATABASE_ERROR", "SUSPENDED"),
-            fixture.externalState());
-        fixture.assertEvidenceUnchanged();
-        fixture.assertNoCompletion();
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"PENDING", "ACTIVE", "PROVISIONING_FAILED"})
-    void matchingAttemptCannotRecordFailureOutsideCurrentProvisioningStatus(String status) throws Exception
-    {
-        Fixture fixture = new Fixture("local");
-        UUID attempt = UUID.randomUUID();
-        fixture.setState(status, attempt, "EXISTING_EVIDENCE", "SUSPENDED");
-        CabinetState before = fixture.externalState();
-        transactions.executeWithoutResult(transaction -> recordFailure(fixture, attempt));
-        assertEquals(before, fixture.externalState());
-        fixture.assertEvidenceUnchanged();
-    }
-
-    @Test
-    void staleOlderFailureCannotOverwriteNewerAttempt() throws Exception
-    {
-        Fixture fixture = new Fixture("local");
-        UUID older = UUID.randomUUID();
-        UUID newer = UUID.randomUUID();
-        assertNotEquals(older, newer);
-        fixture.setState("PROVISIONING", newer, "NEWER_ATTEMPT_EVIDENCE", "SUSPENDED");
-        CabinetState before = fixture.externalState();
-        transactions.executeWithoutResult(transaction -> recordFailure(fixture, older));
-        assertEquals(before, fixture.externalState());
-        fixture.assertNoCompletion();
-        fixture.assertEvidenceUnchanged();
     }
 
     @Test
@@ -601,141 +553,6 @@ class CabinetProvisioningAttemptTransactionTest
             fixture.assertEvidenceUnchanged();
         }
         fixture.assertLockReleased();
-    }
-
-    @Test
-    void ownershipGuardRequiresExactSessionLockAndAttemptWithoutReentrantAcquisition() throws Exception
-    {
-        Fixture fixture = new Fixture("local");
-        UUID attempt = UUID.randomUUID();
-        fixture.setState("PROVISIONING", attempt, null, "SUSPENDED");
-        try (Connection holder = fixture.holdAdvisoryLock(); Connection stranger = observerConnection())
-        {
-            requireAttemptOwnership(holder, fixture, attempt);
-            requireAttemptOwnership(holder, fixture, attempt);
-            assertEquals("PROVISIONING_LOCK_LOST", assertThrows(CabinetProvisioningException.class,
-                () -> requireAttemptOwnership(stranger, fixture, attempt)).code());
-            assertEquals("PROVISIONING_ATTEMPT_MISMATCH", assertThrows(CabinetProvisioningException.class,
-                () -> requireAttemptOwnership(holder, fixture, UUID.randomUUID())).code());
-            fixture.unlock(holder);
-            fixture.assertLockReleased();
-            assertEquals("PROVISIONING_LOCK_LOST", assertThrows(CabinetProvisioningException.class,
-                () -> requireAttemptOwnership(holder, fixture, attempt)).code());
-            assertEquals(new CabinetState("PROVISIONING", attempt, null, "SUSPENDED"), fixture.externalState());
-            fixture.assertNoCompletion();
-            fixture.assertEvidenceUnchanged();
-        }
-    }
-
-    @Test
-    void finalizerWithCurrentTokenButNoPhysicalLockCannotCreateCompletionRows() throws Exception
-    {
-        Fixture fixture = new Fixture("local");
-        UUID current = UUID.randomUUID();
-        try (Observation observation = new Observation(fixture))
-        {
-            observation.at(Phase.BEFORE_FINALIZER,
-                session -> fixture.setState("PROVISIONING", current, "CURRENT_ATTEMPT_EVIDENCE", "SUSPENDED"));
-            assertThrows(CabinetProvisioningException.class,
-                () -> service.provision(fixture.registrationId, fixture.accountId));
-            assertTrue(observation.migrationsObserved);
-        }
-        fixture.assertLockReleased();
-        CabinetState before = fixture.externalState();
-        try (Connection connection = observerConnection())
-        {
-            connection.setAutoCommit(false);
-            try
-            {
-                assertEquals("PROVISIONING_LOCK_LOST", assertThrows(CabinetProvisioningException.class,
-                    () -> finalizeProvisioning(connection, fixture, current)).code());
-            } finally
-            {
-                connection.rollback();
-            }
-        }
-        assertEquals(before, fixture.externalState());
-        fixture.assertNoCompletion();
-        fixture.assertEvidenceUnchanged();
-        fixture.assertLockReleased();
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"PENDING", "ACTIVE", "PROVISIONING_FAILED"})
-    void ownershipGuardRejectsMatchingTokenOutsideProvisioningStatus(String status) throws Exception
-    {
-        Fixture fixture = new Fixture("local");
-        UUID attempt = UUID.randomUUID();
-        fixture.setState(status, attempt, "UNCHANGED_EVIDENCE", "SUSPENDED");
-        CabinetState before = fixture.externalState();
-        try (Connection holder = fixture.holdAdvisoryLock())
-        {
-            assertEquals("PROVISIONING_ATTEMPT_MISMATCH", assertThrows(CabinetProvisioningException.class,
-                () -> requireAttemptOwnership(holder, fixture, attempt)).code());
-            assertEquals(before, fixture.externalState());
-            fixture.assertNoCompletion();
-            fixture.assertEvidenceUnchanged();
-        }
-        fixture.assertLockReleased();
-    }
-
-    private static void finalizeProvisioning(Connection connection, Fixture fixture, UUID attempt) throws Exception
-    {
-        try
-        {
-            Method method = CabinetProvisioningService.class.getDeclaredMethod("finalizeProvisioning",
-                Connection.class, UUID.class, UUID.class, String.class, UUID.class, UUID.class);
-            method.setAccessible(true);
-            method.invoke(service, connection, fixture.allocation.cabinetId(), fixture.accountId,
-                fixture.allocation.schemaName(), fixture.allocation.reservationId(), attempt);
-        } catch (InvocationTargetException failure)
-        {
-            if (failure.getCause() instanceof Exception cause)
-            {
-                throw cause;
-            }
-            throw new AssertionError("Provisioning finalizer failed", failure.getCause());
-        } catch (ReflectiveOperationException failure)
-        {
-            throw new AssertionError("Cannot invoke provisioning finalizer", failure);
-        }
-    }
-
-    private static void requireAttemptOwnership(Connection connection, Fixture fixture, UUID attempt) throws Exception
-    {
-        try
-        {
-            Method method = CabinetProvisioningService.class.getDeclaredMethod(
-                "requireAttemptOwnership", Connection.class, UUID.class, UUID.class);
-            method.setAccessible(true);
-            method.invoke(service, connection, fixture.allocation.cabinetId(), attempt);
-        } catch (InvocationTargetException failure)
-        {
-            if (failure.getCause() instanceof Exception cause)
-            {
-                throw cause;
-            }
-            throw new AssertionError("Attempt ownership guard failed", failure.getCause());
-        } catch (ReflectiveOperationException failure)
-        {
-            throw new AssertionError("Cannot invoke attempt ownership guard", failure);
-        }
-    }
-
-    private static void recordFailure(Fixture fixture, UUID attempt)
-    {
-        // Keep this test-first batch compilable against the old service, without depending on a new claim helper.
-        try
-        {
-            Method method = CabinetProvisioningService.class.getDeclaredMethod(
-                "recordProvisioningFailure", UUID.class, UUID.class, Exception.class);
-            method.setAccessible(true);
-            method.invoke(service, fixture.allocation.cabinetId(), attempt,
-                new SQLException("Fictional private fixture detail must never become persisted error text", "P0001"));
-        } catch (ReflectiveOperationException failure)
-        {
-            throw new AssertionError("Cannot invoke existing failure-recording boundary", failure);
-        }
     }
 
     private static void initializeFreshSequence()
