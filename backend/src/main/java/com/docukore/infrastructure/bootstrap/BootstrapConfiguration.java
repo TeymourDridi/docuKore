@@ -25,6 +25,9 @@ final class BootstrapConfiguration
     /** Deployment category used only to authorize explicit development reset. */
     private final String environment;
 
+    /** Validated platform schema name; defaults to public when omitted or blank. */
+    private final String platformSchema;
+
     /** Selected-mode role credentials only. */
     private final Map<String, String> passwords;
 
@@ -36,16 +39,18 @@ final class BootstrapConfiguration
      * @param bootstrapPassword supplied administrator credential
      * @param expectedVersion server-version policy
      * @param environment explicit reset deployment category
+     * @param platformSchema validated platform schema name
      * @param passwords selected restricted-role credentials
      */
     private BootstrapConfiguration(URI endpoint, String bootstrapUsername, String bootstrapPassword,
-        String expectedVersion, String environment, Map<String, String> passwords)
+        String expectedVersion, String environment, String platformSchema, Map<String, String> passwords)
     {
         this.endpoint = endpoint;
         this.bootstrapUsername = bootstrapUsername;
         this.bootstrapPassword = bootstrapPassword;
         this.expectedVersion = expectedVersion;
         this.environment = environment;
+        this.platformSchema = platformSchema;
         this.passwords = Map.copyOf(passwords);
     }
 
@@ -100,8 +105,9 @@ final class BootstrapConfiguration
             requireIdentity(values, "DOCUKORE_TEST_RUNTIME_USERNAME", "docukore_app");
             requireSamePassword(passwords, "docukore_app", credential(values, "DOCUKORE_TEST_RUNTIME_PASSWORD"));
         }
+        String platformSchema = parsePlatformSchema(values.get("DOCUKORE_PLATFORM_SCHEMA"));
         BootstrapConfiguration configuration = new BootstrapConfiguration(endpoint, administrator,
-            administratorPassword, version, values.get("DOCUKORE_BOOTSTRAP_ENVIRONMENT"), passwords);
+            administratorPassword, version, values.get("DOCUKORE_BOOTSTRAP_ENVIRONMENT"), platformSchema, passwords);
         configuration.validateMode(mode);
         return configuration;
     }
@@ -143,6 +149,36 @@ final class BootstrapConfiguration
     String expectedVersion()
     {
         return expectedVersion;
+    }
+
+    /**
+     * Return the validated platform schema identifier; {@code public} is the default.
+     *
+     * @return platform schema name
+     */
+    String platformSchema()
+    {
+        return platformSchema;
+    }
+
+    /**
+     * Validate an optional platform schema identifier without Spring dependencies.
+     *
+     * @param value optional raw environment value
+     * @return validated schema name, defaulting to {@code public} when null or blank
+     */
+    static String parsePlatformSchema(String value)
+    {
+        if (value == null || value.isBlank())
+        {
+            return "public";
+        }
+        if (!value.matches("[a-z][a-z0-9_]{0,62}")
+            || value.startsWith("pg_") || "information_schema".equals(value))
+        {
+            throw new BootstrapFailure("BOOTSTRAP_PLATFORM_SCHEMA_INVALID");
+        }
+        return value;
     }
 
     /**

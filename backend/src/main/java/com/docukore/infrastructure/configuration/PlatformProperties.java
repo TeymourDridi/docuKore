@@ -15,7 +15,8 @@ public record PlatformProperties(String schema)
     public PlatformProperties
     {
         schema = schema == null ? "public" : schema;
-        if (!schema.matches("[a-z][a-z0-9_]{0,62}"))
+        if (!schema.matches("[a-z][a-z0-9_]{0,62}")
+            || schema.startsWith("pg_") || "information_schema".equals(schema))
         {
             throw new IllegalArgumentException("Invalid platform schema identifier");
         }

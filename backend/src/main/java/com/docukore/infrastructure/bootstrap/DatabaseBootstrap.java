@@ -295,7 +295,7 @@ public final class DatabaseBootstrap
                     try (Connection database = connect(target.database(), configuration.bootstrapUsername(),
                         configuration.bootstrapPassword()))
                     {
-                        verifyExistingOwnership(database, target.writer());
+                        verifyExistingOwnership(database, target);
                     }
                 }
             }
@@ -503,52 +503,93 @@ public final class DatabaseBootstrap
         try (Connection database = connect(target.database(), configuration.bootstrapUsername(),
             configuration.bootstrapPassword()))
         {
-            database.setAutoCommit(false);
-            try
+            configureTargetDatabase(database, target, fresh, configuration.bootstrapUsername());
+        }
+    }
+
+    /**
+     * Apply transactional database and platform-schema ownership/ACL setup on an open target connection.
+     *
+     * @param database target database connection
+     * @param target selected fixed database and platform schema target
+     * @param fresh whether bootstrap just created the empty database
+     * @param bootstrapUsername configured administrator identity
+     * @throws SQLException when setup fails
+     */
+    static void configureTargetDatabase(Connection database, Target target, boolean fresh, String bootstrapUsername)
+        throws SQLException
+    {
+        database.setAutoCommit(false);
+        try
+        {
+            verifyExistingOwnership(database, target, bootstrapUsername);
+            executeSql(database, "REVOKE ALL ON DATABASE " + target.database() + " FROM PUBLIC");
+            executeSql(database,
+                "REVOKE CREATE, TEMPORARY ON DATABASE " + target.database() + " FROM " + RUNTIME_ROLE);
+            executeSql(database, "GRANT CONNECT ON DATABASE " + target.database() + " TO " + RUNTIME_ROLE);
+            executeSql(database,
+                "GRANT CONNECT, CREATE ON DATABASE " + target.database() + " TO " + target.writer());
+            executeSql(database, "REVOKE CREATE ON SCHEMA public FROM PUBLIC");
+            executeSql(database, "REVOKE CREATE ON SCHEMA public FROM " + RUNTIME_ROLE);
+            String platformSchema = target.platformSchema();
+            if ("public".equals(platformSchema))
             {
-                verifyExistingOwnership(database, target.writer());
-                executeSql(database, "REVOKE ALL ON DATABASE " + target.database() + " FROM PUBLIC");
-                executeSql(database,
-                    "REVOKE CREATE, TEMPORARY ON DATABASE " + target.database() + " FROM " + RUNTIME_ROLE);
-                executeSql(database, "GRANT CONNECT ON DATABASE " + target.database() + " TO " + RUNTIME_ROLE);
-                executeSql(database,
-                    "GRANT CONNECT, CREATE ON DATABASE " + target.database() + " TO " + target.writer());
-                executeSql(database, "REVOKE CREATE ON SCHEMA public FROM PUBLIC");
-                executeSql(database, "REVOKE CREATE ON SCHEMA public FROM " + RUNTIME_ROLE);
                 executeSql(database, "GRANT USAGE ON SCHEMA public TO " + RUNTIME_ROLE);
                 executeSql(database, "GRANT USAGE, CREATE ON SCHEMA public TO " + target.writer());
                 if (fresh)
                 {
                     executeSql(database, "ALTER SCHEMA public OWNER TO " + target.writer());
                 }
-                verifyRuntimeBoundary(database, target.database());
-                database.commit();
-            } catch (SQLException | RuntimeException failure)
+            } else
             {
-                database.rollback();
-                throw failure;
+                String quotedSchema = quoteIdentifier(platformSchema);
+                if (!schemaExists(database, platformSchema))
+                {
+                    executeSql(database, "CREATE SCHEMA " + quotedSchema + " AUTHORIZATION " + target.writer());
+                }
+                executeSql(database, "REVOKE ALL ON SCHEMA " + quotedSchema + " FROM PUBLIC");
+                executeSql(database, "REVOKE CREATE ON SCHEMA " + quotedSchema + " FROM " + RUNTIME_ROLE);
+                executeSql(database, "GRANT USAGE ON SCHEMA " + quotedSchema + " TO " + RUNTIME_ROLE);
+                executeSql(database, "GRANT USAGE, CREATE ON SCHEMA " + quotedSchema + " TO " + target.writer());
             }
+            verifyRuntimeBoundary(database, target.database());
+            database.commit();
+        } catch (SQLException | RuntimeException failure)
+        {
+            database.rollback();
+            throw failure;
         }
     }
 
     /**
-     * Reject silent legacy adoption and unexpected public ownership before ordinary setup.
+     * Reject silent legacy adoption and unexpected public or configured platform schema ownership.
      *
      * @param connection target connection
-     * @param writer fixed migration/test role
+     * @param target selected fixed database and schema target
      * @throws SQLException when ownership inspection fails
      */
-    private void verifyExistingOwnership(Connection connection, String writer) throws SQLException
+    private void verifyExistingOwnership(Connection connection, Target target) throws SQLException
     {
-        String schema = "SELECT pg_catalog.pg_get_userbyid(nspowner) FROM pg_catalog.pg_namespace "
-            + "WHERE nspname = 'public'";
-        try (Statement statement = connection.createStatement(); ResultSet row = statement.executeQuery(schema))
+        verifyExistingOwnership(connection, target, configuration.bootstrapUsername());
+    }
+
+    /**
+     * Reject silent legacy adoption and unexpected public or configured platform schema ownership.
+     *
+     * @param connection target connection
+     * @param target selected fixed database and schema target
+     * @param bootstrapUsername configured administrator identity
+     * @throws SQLException when ownership inspection fails
+     */
+    static void verifyExistingOwnership(Connection connection, Target target, String bootstrapUsername)
+        throws SQLException
+    {
+        String writer = target.writer();
+        verifySchemaOwner(connection, "public",
+            List.of("pg_database_owner", bootstrapUsername, writer), true);
+        if (!"public".equals(target.platformSchema()))
         {
-            if (!row.next() || !List.of("pg_database_owner", configuration.bootstrapUsername(), writer)
-                .contains(row.getString(1)))
-            {
-                throw new BootstrapFailure("BOOTSTRAP_SCHEMA_OWNER_INVALID");
-            }
+            verifySchemaOwner(connection, target.platformSchema(), List.of(writer), false);
         }
         String sql = "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class c "
             + "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
@@ -567,6 +608,40 @@ public final class DatabaseBootstrap
                 if (!row.next() || row.getBoolean(1))
                 {
                     throw new BootstrapFailure("BOOTSTRAP_LEGACY_OWNERSHIP_REQUIRES_EXPLICIT_RESET");
+                }
+            }
+        }
+    }
+
+    /**
+     * Inspect schema ownership using a bound catalog lookup before granting privileges.
+     *
+     * @param connection target connection
+     * @param schema validated schema identifier
+     * @param allowedOwners permitted PostgreSQL role names
+     * @param mustExist whether absence is a schema-owner failure
+     * @throws SQLException when catalog inspection fails
+     */
+    static void verifySchemaOwner(Connection connection, String schema, List<String> allowedOwners, boolean mustExist)
+        throws SQLException
+    {
+        String sql = "SELECT pg_catalog.pg_get_userbyid(nspowner) FROM pg_catalog.pg_namespace WHERE nspname = ?";
+        try (PreparedStatement statement = connection.prepareStatement(sql))
+        {
+            statement.setString(1, schema);
+            try (ResultSet row = statement.executeQuery())
+            {
+                if (!row.next())
+                {
+                    if (mustExist)
+                    {
+                        throw new BootstrapFailure("BOOTSTRAP_SCHEMA_OWNER_INVALID");
+                    }
+                    return;
+                }
+                if (!allowedOwners.contains(row.getString(1)))
+                {
+                    throw new BootstrapFailure("BOOTSTRAP_SCHEMA_OWNER_INVALID");
                 }
             }
         }
@@ -615,6 +690,19 @@ public final class DatabaseBootstrap
     private static boolean databaseExists(Connection connection, String database) throws SQLException
     {
         return exists(connection, "SELECT 1 FROM pg_catalog.pg_database WHERE datname = ?", database);
+    }
+
+    /**
+     * Check schema existence in the connected target database using bound catalog lookup.
+     *
+     * @param connection target connection
+     * @param schema validated schema name
+     * @return whether it exists
+     * @throws SQLException when lookup fails
+     */
+    private static boolean schemaExists(Connection connection, String schema) throws SQLException
+    {
+        return exists(connection, "SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = ?", schema);
     }
 
     /**
@@ -724,14 +812,15 @@ public final class DatabaseBootstrap
     }
 
     /**
-     * Determine immutable internal target identifiers; no file/CLI database or schema names are trusted.
+     * Determine immutable internal target identifiers and validated platform schema targets.
      *
      * @return fixed selected databases
      */
     private List<Target> targets()
     {
-        Target development = new Target("docukore", MIGRATION_ROLE, "migration.password");
-        Target test = new Target("docukore_test", TEST_ROLE, "test.password");
+        Target development = new Target("docukore", MIGRATION_ROLE, "migration.password",
+            configuration.platformSchema());
+        Target test = new Target("docukore_test", TEST_ROLE, "test.password", "public");
         return switch (mode)
         {
             case DEVELOPMENT -> List.of(development);
@@ -771,8 +860,9 @@ public final class DatabaseBootstrap
      * @param database fixed database identifier
      * @param writer fixed schema-creation role
      * @param passwordKey fixed credential property key
+     * @param platformSchema validated platform schema name
      */
-    private record Target(String database, String writer, String passwordKey)
+    record Target(String database, String writer, String passwordKey, String platformSchema)
     {
     }
 }

@@ -265,6 +265,12 @@ class CabinetProvisioningLedgerIntegrationTest
             assertEquals("ACTIVE", jdbc.queryForObject(
                 "SELECT provisioning_status FROM " + quotedPlatform + ".cabinets WHERE id = ?",
                 String.class, cabinetId));
+            assertEquals("READY", jdbc.queryForObject(
+                "SELECT migration_status FROM " + quotedPlatform + ".cabinets WHERE id = ?",
+                String.class, cabinetId));
+            assertEquals(TenantFlyway.LATEST_VERSION, jdbc.queryForObject(
+                "SELECT migration_version FROM " + quotedPlatform + ".cabinets WHERE id = ?",
+                String.class, cabinetId));
             assertEquals(1, jdbc.queryForObject(
                 "SELECT count(*) FROM " + quotedPlatform + ".cabinet_schema_allocations WHERE cabinet_id = ?",
                 Integer.class, cabinetId));

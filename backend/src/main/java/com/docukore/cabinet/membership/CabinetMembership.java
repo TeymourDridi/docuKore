@@ -3,11 +3,6 @@ package com.docukore.cabinet.membership;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
-
 /**
  * Cabinet membership record.
  *
@@ -15,45 +10,34 @@ import jakarta.persistence.Table;
  * Each membership has a role (OWNER or MEMBER) and status (ACTIVE, INACTIVE,
  * PENDING_INVITATION).
  */
-@Entity
-@Table(name = "cabinet_memberships", schema = "public")
 public class CabinetMembership
 {
 
     /** Membership identifier. */
-    @Id
     private UUID id;
 
     /** Cabinet associated with this membership. */
-    @Column(name = "cabinet_id", nullable = false)
     private UUID cabinetId;
 
     /** Account associated with this membership. */
-    @Column(name = "user_id", nullable = false)
     private UUID userId;
 
     /** Membership role, OWNER or MEMBER. */
-    @Column(name = "membership_role", nullable = false, length = 50)
     private String membershipRole;
 
     /** Staff type, or null when not specified. */
-    @Column(name = "staff_type", length = 50)
     private String staffType;
 
     /** Membership lifecycle status. */
-    @Column(name = "status", nullable = false, length = 50)
     private String status;
 
     /** Time the membership invitation was issued. */
-    @Column(name = "invited_at")
     private OffsetDateTime invitedAt;
 
     /** Time the membership was activated. */
-    @Column(name = "activated_at")
     private OffsetDateTime activatedAt;
 
     /** Time the membership was revoked, or null if not revoked. */
-    @Column(name = "revoked_at")
     private OffsetDateTime revokedAt;
 
     protected CabinetMembership()

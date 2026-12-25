@@ -277,11 +277,14 @@ class CabinetProvisioningRegistrationLookupTest
                     when(row.next()).thenReturn(true, false);
                     when(row.getLong(1)).thenReturn(11L);
                     when(row.getLong(2)).thenReturn(12L);
-                } else if (sql.contains("flyway_schema_history_tenant WHERE success = true"))
+                } else if (sql.contains("flyway_schema_history_tenant"))
                 {
                     when(row.getInt(1)).thenReturn(12);
-                    when(row.getInt(2)).thenReturn(1);
+                    when(row.getInt(2)).thenReturn(0);
                     when(row.getInt(3)).thenReturn(12);
+                    when(row.getInt(4)).thenReturn(12);
+                    when(row.getInt(5)).thenReturn(1);
+                    when(row.getInt(6)).thenReturn(12);
                 } else if (sql.contains("cabinet_memberships WHERE cabinet_id") && sql.contains("status = 'ACTIVE'"))
                 {
                     when(row.getInt(1)).thenReturn(1);

@@ -274,11 +274,13 @@ class CabinetProvisioningLedger
         try (PreparedStatement activateStmt = lockConn.prepareStatement(
             "UPDATE " + quotedPlatformSchema
                 + ".cabinets SET provisioning_status = 'ACTIVE', provisioned_at = CURRENT_TIMESTAMP, "
-                + "migration_status = 'READY', migration_finished_at = CURRENT_TIMESTAMP "
+                + "migration_status = 'READY', migration_finished_at = CURRENT_TIMESTAMP, "
+                + "migration_version = ? "
                 + "WHERE id = ? AND provisioning_attempt_id = ? AND provisioning_status = 'PROVISIONING'"))
         {
-            activateStmt.setObject(1, cabinetId);
-            activateStmt.setObject(2, attemptId);
+            activateStmt.setString(1, TenantFlyway.LATEST_VERSION);
+            activateStmt.setObject(2, cabinetId);
+            activateStmt.setObject(3, attemptId);
             int updated = activateStmt.executeUpdate();
             if (updated != 1)
             {

@@ -187,7 +187,9 @@ class CabinetSchemaProvisioner
     }
 
     /**
-     * Runs versioned tenant Flyway migrations on Flyway's own privileged connections.
+     * Runs versioned tenant Flyway migrations on Flyway's own privileged connections after verifying
+     * that the full expected classpath migration inventory is discoverable, and validates that Flyway's
+     * resulting current version matches {@link TenantFlyway#LATEST_VERSION}.
      * The caller must commit prior DDL and release platform row locks before calling this method.
      *
      * @param schemaName validated tenant schema name
@@ -195,7 +197,9 @@ class CabinetSchemaProvisioner
     void applyTenantMigrations(String schemaName)
     {
         Flyway flyway = TenantFlyway.configure(properties, schemaName).load();
+        TenantFlyway.validateDiscoveredInventory(flyway.info());
         flyway.migrate();
+        TenantFlyway.verifyCurrentAtLatest(flyway.info());
     }
 
     /**
@@ -208,19 +212,6 @@ class CabinetSchemaProvisioner
      */
     void validateTenantMigrations(Connection conn, String schemaName) throws SQLException
     {
-        try (PreparedStatement history = conn.prepareStatement(
-            "SELECT COUNT(*), MIN(version::int), MAX(version::int) FROM \"" + schemaName
-                + "\".flyway_schema_history_tenant WHERE success = true AND type = 'SQL' "
-                + "AND version ~ '^[0-9]+$'"))
-        {
-            try (ResultSet rs = history.executeQuery())
-            {
-                if (!rs.next() || rs.getInt(1) != TenantFlyway.MIGRATION_COUNT
-                    || rs.getInt(2) != 1 || rs.getInt(3) != TenantFlyway.MIGRATION_COUNT)
-                {
-                    throw new CabinetProvisioningException("TENANT_MIGRATIONS_INCOMPLETE");
-                }
-            }
-        }
+        TenantFlyway.validateAppliedHistory(conn, schemaName);
     }
 }

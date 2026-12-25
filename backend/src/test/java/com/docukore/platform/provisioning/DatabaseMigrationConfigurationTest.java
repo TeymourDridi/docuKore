@@ -14,6 +14,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
@@ -25,9 +29,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -36,7 +44,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -44,8 +55,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-/** Pure startup validation and five-stage diagnostic routing for platform and tenant migration startup. */
+/** Pure startup validation, bounded connection lifecycle and five-stage diagnostic routing for startup migrations. */
 @ExtendWith(ApplicationLoggingExtension.class)
+@Execution(ExecutionMode.SAME_THREAD)
+@ResourceLock("java.sql.DriverManager")
 class DatabaseMigrationConfigurationTest
 {
     /** Configured private diagnostic log file populated through DiagnosticEncoder. */
@@ -136,163 +149,303 @@ class DatabaseMigrationConfigurationTest
     }
 
     @Test
-    void migrationRoleFailureRecordsStagePrivatelyStopsBeforeRuntimeRoleAndScrubsCredentials() throws Exception
+    void customizerAlignsPlatformFlywaySchemaDisablesCreateSchemasAndLocksClean()
+    {
+        FlywayProperties migrations = migrations("docukore", "docukore_migrator");
+        DataSourceProperties runtime = runtime("docukore", "docukore_app");
+        CabinetProvisioningProperties provisioning = new CabinetProvisioningProperties(
+            migrations.getUrl(), migrations.getUser(), MIGRATION_SECRET, null, null, null, null);
+        var fluent = Flyway.configure();
+
+        new DatabaseMigrationConfiguration()
+            .explicitMigrationCredentials(migrations, runtime, provisioning,
+                new PlatformProperties("docukore_platform"))
+            .customize(fluent);
+
+        assertEquals("docukore_platform", fluent.getDefaultSchema());
+        assertEquals(List.of("docukore_platform"), List.of(fluent.getSchemas()));
+        assertFalse(fluent.isCreateSchemas());
+        assertTrue(fluent.isCleanDisabled());
+        assertEquals("flyway_schema_history", fluent.getTable());
+    }
+
+    @Test
+    void verificationConnectionsUseBoundedSecondsPropertiesAndCloseBeforeSubsequentStages() throws Exception
+    {
+        Connection migrationConn = mock(Connection.class);
+        Connection initialRuntimeConn = mock(Connection.class);
+        Connection postMigrationRuntimeConn = mock(Connection.class);
+        Flyway flyway = mock(Flyway.class);
+        TenantStartupMigrations tenantStartup = mock(TenantStartupMigrations.class);
+        List<Properties> capturedProps = new ArrayList<>();
+        CabinetProvisioningProperties bounded = new CabinetProvisioningProperties(
+            "jdbc:postgresql://localhost:5432/docukore", "docukore_migrator", MIGRATION_SECRET,
+            Duration.ofSeconds(8), Duration.ofSeconds(7), Duration.ofSeconds(40), Duration.ofSeconds(65));
+
+        try (MockedStatic<DriverManager> driver = mockBoundedDriverManager(
+                capturedProps, migrationConn, initialRuntimeConn, postMigrationRuntimeConn);
+             MockedStatic<DatabaseRoleVerifier> verifier = mockStatic(DatabaseRoleVerifier.class))
+        {
+            assertDoesNotThrow(() -> strategy(bounded, tenantStartup).migrate(flyway));
+
+            assertEquals(3, capturedProps.size(), "Expected three distinct short-lived verification connections");
+            assertConnectionProps(capturedProps.get(0), "docukore_migrator", MIGRATION_SECRET, "7", "65");
+            assertConnectionProps(capturedProps.get(1), "docukore_app", RUNTIME_SECRET, "7", "65");
+            assertConnectionProps(capturedProps.get(2), "docukore_app", RUNTIME_SECRET, "7", "65");
+
+            InOrder order = inOrder(migrationConn, initialRuntimeConn, flyway, postMigrationRuntimeConn, tenantStartup);
+            order.verify(migrationConn).close();
+            order.verify(initialRuntimeConn).close();
+            order.verify(flyway).migrate();
+            order.verify(postMigrationRuntimeConn).close();
+            order.verify(tenantStartup).migrate();
+
+            verifier.verify(() -> DatabaseRoleVerifier.verifyMigration(migrationConn));
+            verifier.verify(() -> DatabaseRoleVerifier.verifyRuntime(initialRuntimeConn));
+            verifier.verify(() -> DatabaseRoleVerifier.verifyPlatformAccess(postMigrationRuntimeConn, "public"));
+            verifier.verify(() -> DatabaseRoleVerifier.verifyPlatformAccess(initialRuntimeConn, "public"), never());
+        }
+    }
+
+    @Test
+    void openingMigrationConnectionFailureRecordsMigrationRoleStageAndDoesNotOpenRuntime() throws Exception
+    {
+        String secretMarker = "fictional-open-mig-secret-" + UUID.randomUUID();
+        Flyway flyway = mock(Flyway.class);
+        TenantStartupMigrations tenantStartup = mock(TenantStartupMigrations.class);
+        SQLException cause = new SQLException("Connection refused password=" + secretMarker, "08001", 0);
+        AtomicInteger attempts = new AtomicInteger();
+
+        try (MockedStatic<DriverManager> driver = mockStatic(DriverManager.class);
+             MockedStatic<DatabaseRoleVerifier> verifier = mockStatic(DatabaseRoleVerifier.class))
+        {
+            driver.when(() -> DriverManager.getConnection(
+                eq("jdbc:postgresql://localhost:5432/docukore"), any(Properties.class)))
+                .thenAnswer(inv ->
+                {
+                    attempts.incrementAndGet();
+                    throw cause;
+                });
+
+            IllegalStateException thrown = assertThrows(IllegalStateException.class,
+                () -> strategy(tenantStartup).migrate(flyway));
+
+            assertGenericOutwardFailure(thrown);
+            assertEquals(1, attempts.get());
+            verifier.verifyNoInteractions();
+            verifyNoInteractions(flyway, tenantStartup);
+        }
+
+        assertStageDiagnostics("MIGRATION_ROLE", "DATABASE_STARTUP_SQL_ERROR", cause, secretMarker);
+    }
+
+    @Test
+    void migrationRoleFailureClosesConnectionStopsBeforeRuntimeRoleAndScrubsCredentials() throws Exception
     {
         String secretMarker = "fictional-migration-role-secret-" + UUID.randomUUID();
         Connection migrationConn = mock(Connection.class);
         Connection runtimeConn = mock(Connection.class);
         Flyway flyway = mock(Flyway.class);
+        TenantStartupMigrations tenantStartup = mock(TenantStartupMigrations.class);
         SQLException cause = new SQLException("DATABASE_MIGRATION_ROLE_INVALID");
         cause.addSuppressed(new SQLException(
             "password=" + secretMarker + " url=jdbc:postgresql://migrator:" + secretMarker + "@db.invalid/docukore"));
+        List<Properties> capturedProps = new ArrayList<>();
 
-        try (MockedStatic<DriverManager> driver = mockDriverManager(migrationConn, runtimeConn);
+        try (MockedStatic<DriverManager> driver = mockBoundedDriverManager(capturedProps, migrationConn, runtimeConn);
              MockedStatic<DatabaseRoleVerifier> verifier = mockStatic(DatabaseRoleVerifier.class))
         {
             verifier.when(() -> DatabaseRoleVerifier.verifyMigration(migrationConn)).thenThrow(cause);
 
             IllegalStateException thrown = assertThrows(IllegalStateException.class,
-                () -> strategy().migrate(flyway));
+                () -> strategy(tenantStartup).migrate(flyway));
 
             assertGenericOutwardFailure(thrown);
+            assertEquals(1, capturedProps.size(), "Runtime connection must not open when migration role check fails");
+            verify(migrationConn).close();
             verifier.verify(() -> DatabaseRoleVerifier.verifyMigration(migrationConn));
-            verifier.verify(() -> DatabaseRoleVerifier.verifyRuntime(runtimeConn), never());
-            verifier.verify(() -> DatabaseRoleVerifier.verifyPlatformAccess(runtimeConn, "public"), never());
-            verifyNoInteractions(flyway);
+            verifier.verify(() -> DatabaseRoleVerifier.verifyRuntime(any()), never());
+            verifier.verify(() -> DatabaseRoleVerifier.verifyPlatformAccess(any(), eq("public")), never());
+            verifyNoInteractions(runtimeConn, flyway, tenantStartup);
         }
 
         assertStageDiagnostics("MIGRATION_ROLE", "DATABASE_MIGRATION_ROLE_INVALID", cause, secretMarker);
     }
 
     @Test
-    void runtimeRoleFailureRecordsStagePrivatelyAndStopsBeforePlatformFlyway() throws Exception
+    void openingRuntimeConnectionFailureRecordsRuntimeRoleStageAndClosesPriorMigrationConnection() throws Exception
+    {
+        String detailMarker = "fictional-open-runtime-detail-" + UUID.randomUUID();
+        Connection migrationConn = mock(Connection.class);
+        Flyway flyway = mock(Flyway.class);
+        TenantStartupMigrations tenantStartup = mock(TenantStartupMigrations.class);
+        SQLException cause = new SQLException("Runtime socket timeout " + detailMarker, "08006", 0);
+        AtomicInteger call = new AtomicInteger();
+
+        try (MockedStatic<DriverManager> driver = mockStatic(DriverManager.class);
+             MockedStatic<DatabaseRoleVerifier> verifier = mockStatic(DatabaseRoleVerifier.class))
+        {
+            driver.when(() -> DriverManager.getConnection(
+                eq("jdbc:postgresql://localhost:5432/docukore"), any(Properties.class)))
+                .thenAnswer(inv ->
+                {
+                    if (call.getAndIncrement() == 0)
+                    {
+                        return migrationConn;
+                    }
+                    throw cause;
+                });
+
+            IllegalStateException thrown = assertThrows(IllegalStateException.class,
+                () -> strategy(tenantStartup).migrate(flyway));
+
+            assertGenericOutwardFailure(thrown);
+            verify(migrationConn).close();
+            verifier.verify(() -> DatabaseRoleVerifier.verifyMigration(migrationConn));
+            verifyNoInteractions(flyway, tenantStartup);
+        }
+
+        assertStageDiagnostics("RUNTIME_ROLE", "DATABASE_STARTUP_SQL_ERROR", cause, detailMarker);
+    }
+
+    @Test
+    void runtimeRoleFailureClosesRuntimeConnectionRecordsStagePrivatelyAndStopsBeforePlatformFlyway() throws Exception
     {
         String detailMarker = "fictional-runtime-role-detail-" + UUID.randomUUID();
         Connection migrationConn = mock(Connection.class);
         Connection runtimeConn = mock(Connection.class);
         Flyway flyway = mock(Flyway.class);
+        TenantStartupMigrations tenantStartup = mock(TenantStartupMigrations.class);
         SQLException cause = new SQLException("DATABASE_RUNTIME_ROLE_INVALID");
         cause.initCause(new IllegalStateException(detailMarker));
+        List<Properties> capturedProps = new ArrayList<>();
 
-        try (MockedStatic<DriverManager> driver = mockDriverManager(migrationConn, runtimeConn);
+        try (MockedStatic<DriverManager> driver = mockBoundedDriverManager(capturedProps, migrationConn, runtimeConn);
              MockedStatic<DatabaseRoleVerifier> verifier = mockStatic(DatabaseRoleVerifier.class))
         {
             verifier.when(() -> DatabaseRoleVerifier.verifyRuntime(runtimeConn)).thenThrow(cause);
 
             IllegalStateException thrown = assertThrows(IllegalStateException.class,
-                () -> strategy().migrate(flyway));
+                () -> strategy(tenantStartup).migrate(flyway));
 
             assertGenericOutwardFailure(thrown);
+            assertEquals(2, capturedProps.size());
+            verify(migrationConn).close();
+            verify(runtimeConn).close();
             verifier.verify(() -> DatabaseRoleVerifier.verifyMigration(migrationConn));
             verifier.verify(() -> DatabaseRoleVerifier.verifyRuntime(runtimeConn));
-            verifier.verify(() -> DatabaseRoleVerifier.verifyPlatformAccess(runtimeConn, "public"), never());
-            verifyNoInteractions(flyway);
+            verifier.verify(() -> DatabaseRoleVerifier.verifyPlatformAccess(any(), eq("public")), never());
+            verifyNoInteractions(flyway, tenantStartup);
         }
 
         assertStageDiagnostics("RUNTIME_ROLE", "DATABASE_RUNTIME_ROLE_INVALID", cause, detailMarker);
     }
 
     @Test
-    void platformFlywayFailureRecordsStagePrivatelyAndStopsBeforePlatformGrants() throws Exception
+    void platformFlywayFailureHasNoOpenVerificationConnectionsAndStopsBeforePlatformGrants() throws Exception
     {
         String detailMarker = "fictional-platform-flyway-sql-error-" + UUID.randomUUID();
         Connection migrationConn = mock(Connection.class);
         Connection runtimeConn = mock(Connection.class);
+        Connection postMigrationRuntimeConn = mock(Connection.class);
         Flyway flyway = mock(Flyway.class);
+        TenantStartupMigrations tenantStartup = mock(TenantStartupMigrations.class);
         FlywayException cause = new FlywayException("Migration V6 failed: " + detailMarker);
         when(flyway.migrate()).thenThrow(cause);
+        List<Properties> capturedProps = new ArrayList<>();
 
-        try (MockedStatic<DriverManager> driver = mockDriverManager(migrationConn, runtimeConn);
+        try (MockedStatic<DriverManager> driver = mockBoundedDriverManager(
+                capturedProps, migrationConn, runtimeConn, postMigrationRuntimeConn);
              MockedStatic<DatabaseRoleVerifier> verifier = mockStatic(DatabaseRoleVerifier.class))
         {
             IllegalStateException thrown = assertThrows(IllegalStateException.class,
-                () -> strategy().migrate(flyway));
+                () -> strategy(tenantStartup).migrate(flyway));
 
             assertGenericOutwardFailure(thrown);
+            assertEquals(2, capturedProps.size(),
+                "Post-migration runtime connection must not open when platform Flyway fails");
+            InOrder order = inOrder(migrationConn, runtimeConn, flyway);
+            order.verify(migrationConn).close();
+            order.verify(runtimeConn).close();
+            order.verify(flyway).migrate();
             verifier.verify(() -> DatabaseRoleVerifier.verifyMigration(migrationConn));
             verifier.verify(() -> DatabaseRoleVerifier.verifyRuntime(runtimeConn));
-            verify(flyway).migrate();
-            verifier.verify(() -> DatabaseRoleVerifier.verifyPlatformAccess(runtimeConn, "public"), never());
+            verifier.verify(() -> DatabaseRoleVerifier.verifyPlatformAccess(any(), eq("public")), never());
+            verifyNoInteractions(postMigrationRuntimeConn, tenantStartup);
         }
 
         assertStageDiagnostics("PLATFORM_FLYWAY", "PLATFORM_FLYWAY_FAILED", cause, detailMarker);
     }
 
     @Test
-    void platformGrantsFailureRecordsStagePrivatelyAndStopsBeforeTenantStartup() throws Exception
+    void platformGrantsFailureClosesFreshRuntimeConnectionRecordsStagePrivatelyAndStopsBeforeTenantStartup()
+        throws Exception
     {
         String detailMarker = "fictional-platform-grants-detail-" + UUID.randomUUID();
         Connection migrationConn = mock(Connection.class);
-        Connection runtimeConn = mock(Connection.class);
-        Connection unexpectedTenantConn = mock(Connection.class);
+        Connection initialRuntimeConn = mock(Connection.class);
+        Connection postMigrationRuntimeConn = mock(Connection.class);
         Flyway flyway = mock(Flyway.class);
+        TenantStartupMigrations tenantStartup = mock(TenantStartupMigrations.class);
         SQLException cause = new SQLException("DATABASE_PLATFORM_RUNTIME_GRANTS_MISSING");
         cause.addSuppressed(new IllegalStateException(detailMarker));
+        List<Properties> capturedProps = new ArrayList<>();
 
-        try (MockedStatic<DriverManager> driver = mockStatic(DriverManager.class);
+        try (MockedStatic<DriverManager> driver = mockBoundedDriverManager(
+                capturedProps, migrationConn, initialRuntimeConn, postMigrationRuntimeConn);
              MockedStatic<DatabaseRoleVerifier> verifier = mockStatic(DatabaseRoleVerifier.class))
         {
-            driver.when(() -> DriverManager.getConnection(
-                "jdbc:postgresql://localhost:5432/docukore", "docukore_migrator", MIGRATION_SECRET))
-                .thenReturn(migrationConn);
-            driver.when(() -> DriverManager.getConnection(
-                "jdbc:postgresql://localhost:5432/docukore", "docukore_app", RUNTIME_SECRET))
-                .thenReturn(runtimeConn);
-            driver.when(() -> DriverManager.getConnection(
-                org.mockito.ArgumentMatchers.eq("jdbc:postgresql://localhost:5432/docukore"),
-                org.mockito.ArgumentMatchers.any(java.util.Properties.class)))
-                .thenReturn(unexpectedTenantConn);
-            verifier.when(() -> DatabaseRoleVerifier.verifyPlatformAccess(runtimeConn, "public")).thenThrow(cause);
+            verifier.when(() -> DatabaseRoleVerifier.verifyPlatformAccess(postMigrationRuntimeConn, "public"))
+                .thenThrow(cause);
 
             IllegalStateException thrown = assertThrows(IllegalStateException.class,
-                () -> strategy().migrate(flyway));
+                () -> strategy(tenantStartup).migrate(flyway));
 
             assertGenericOutwardFailure(thrown);
+            assertEquals(3, capturedProps.size());
+            verify(migrationConn).close();
+            verify(initialRuntimeConn).close();
             verify(flyway).migrate();
-            verifier.verify(() -> DatabaseRoleVerifier.verifyPlatformAccess(runtimeConn, "public"));
-            verifyNoInteractions(unexpectedTenantConn);
+            verifier.verify(() -> DatabaseRoleVerifier.verifyPlatformAccess(postMigrationRuntimeConn, "public"));
+            verify(postMigrationRuntimeConn).close();
+            verifyNoInteractions(tenantStartup);
         }
 
         assertStageDiagnostics("PLATFORM_GRANTS", "DATABASE_PLATFORM_RUNTIME_GRANTS_MISSING", cause, detailMarker);
     }
 
     @Test
-    void tenantStartupOrchestrationFailureRecordsTenantStartupStagePrivately() throws Exception
+    void tenantStartupOrchestrationFailureRecordsTenantStartupStagePrivatelyAfterAllVerificationConnectionsClosed()
+        throws Exception
     {
         String detailMarker = "fictional-registry-unreadable-" + UUID.randomUUID();
         String secretMarker = "fictional-tenant-conn-secret-" + UUID.randomUUID();
         Connection migrationConn = mock(Connection.class);
-        Connection runtimeConn = mock(Connection.class);
-        Connection tenantRegistryConn = mock(Connection.class);
-        PreparedStatement registryQuery = mock(PreparedStatement.class);
+        Connection initialRuntimeConn = mock(Connection.class);
+        Connection postMigrationRuntimeConn = mock(Connection.class);
         Flyway flyway = mock(Flyway.class);
+        TenantStartupMigrations tenantStartup = mock(TenantStartupMigrations.class);
         SQLException cause = new SQLException(detailMarker + " password=" + secretMarker, "42P01", 0);
-        when(tenantRegistryConn.prepareStatement(anyString())).thenReturn(registryQuery);
-        when(registryQuery.executeQuery()).thenThrow(cause);
+        doThrow(cause).when(tenantStartup).migrate();
+        List<Properties> capturedProps = new ArrayList<>();
 
-        try (MockedStatic<DriverManager> driver = mockStatic(DriverManager.class);
+        try (MockedStatic<DriverManager> driver = mockBoundedDriverManager(
+                capturedProps, migrationConn, initialRuntimeConn, postMigrationRuntimeConn);
              MockedStatic<DatabaseRoleVerifier> verifier = mockStatic(DatabaseRoleVerifier.class))
         {
-            driver.when(() -> DriverManager.getConnection(
-                "jdbc:postgresql://localhost:5432/docukore", "docukore_migrator", MIGRATION_SECRET))
-                .thenReturn(migrationConn);
-            driver.when(() -> DriverManager.getConnection(
-                "jdbc:postgresql://localhost:5432/docukore", "docukore_app", RUNTIME_SECRET))
-                .thenReturn(runtimeConn);
-            driver.when(() -> DriverManager.getConnection(
-                org.mockito.ArgumentMatchers.eq("jdbc:postgresql://localhost:5432/docukore"),
-                org.mockito.ArgumentMatchers.any(java.util.Properties.class)))
-                .thenReturn(tenantRegistryConn);
-
             IllegalStateException thrown = assertThrows(IllegalStateException.class,
-                () -> strategy().migrate(flyway));
+                () -> strategy(tenantStartup).migrate(flyway));
 
             assertGenericOutwardFailure(thrown);
+            InOrder order = inOrder(migrationConn, initialRuntimeConn, flyway, postMigrationRuntimeConn, tenantStartup);
+            order.verify(migrationConn).close();
+            order.verify(initialRuntimeConn).close();
+            order.verify(flyway).migrate();
+            order.verify(postMigrationRuntimeConn).close();
+            order.verify(tenantStartup).migrate();
             verifier.verify(() -> DatabaseRoleVerifier.verifyMigration(migrationConn));
-            verifier.verify(() -> DatabaseRoleVerifier.verifyRuntime(runtimeConn));
-            verify(flyway).migrate();
-            verifier.verify(() -> DatabaseRoleVerifier.verifyPlatformAccess(runtimeConn, "public"));
-            verify(registryQuery).executeQuery();
+            verifier.verify(() -> DatabaseRoleVerifier.verifyRuntime(initialRuntimeConn));
+            verifier.verify(() -> DatabaseRoleVerifier.verifyPlatformAccess(postMigrationRuntimeConn, "public"));
         }
 
         assertStageDiagnostics("TENANT_STARTUP", "DATABASE_STARTUP_SQL_ERROR", cause, secretMarker);
@@ -300,26 +453,52 @@ class DatabaseMigrationConfigurationTest
         assertTrue(fileText.contains(detailMarker), "Non-credential SQL failure detail must remain in private file");
     }
 
-    private FlywayMigrationStrategy strategy()
+    private FlywayMigrationStrategy strategy(TenantStartupMigrations tenantStartup)
+    {
+        FlywayProperties flyway = migrations("docukore", "docukore_migrator");
+        CabinetProvisioningProperties provisioning = new CabinetProvisioningProperties(
+            flyway.getUrl(), flyway.getUser(), flyway.getPassword(), null, null, null, null);
+        return strategy(provisioning, tenantStartup);
+    }
+
+    private FlywayMigrationStrategy strategy(CabinetProvisioningProperties provisioning,
+                                             TenantStartupMigrations tenantStartup)
     {
         FlywayProperties flyway = migrations("docukore", "docukore_migrator");
         DataSourceProperties runtime = runtime("docukore", "docukore_app");
-        CabinetProvisioningProperties provisioning = new CabinetProvisioningProperties(
-            flyway.getUrl(), flyway.getUser(), flyway.getPassword(), null, null, null, null);
         return new DatabaseMigrationConfiguration().verifiedPlatformMigration(
-            flyway, runtime, provisioning, new PlatformProperties("public"));
+            flyway, runtime, provisioning, new PlatformProperties("public"), tenantStartup);
     }
 
-    private MockedStatic<DriverManager> mockDriverManager(Connection migrationConn, Connection runtimeConn)
+    private static MockedStatic<DriverManager> mockBoundedDriverManager(List<Properties> captured,
+                                                                        Connection... connections)
     {
         MockedStatic<DriverManager> driver = mockStatic(DriverManager.class);
+        AtomicInteger index = new AtomicInteger();
         driver.when(() -> DriverManager.getConnection(
-            "jdbc:postgresql://localhost:5432/docukore", "docukore_migrator", MIGRATION_SECRET))
-            .thenReturn(migrationConn);
-        driver.when(() -> DriverManager.getConnection(
-            "jdbc:postgresql://localhost:5432/docukore", "docukore_app", RUNTIME_SECRET))
-            .thenReturn(runtimeConn);
+            eq("jdbc:postgresql://localhost:5432/docukore"), any(Properties.class)))
+            .thenAnswer(invocation ->
+            {
+                Properties copy = new Properties();
+                copy.putAll(invocation.getArgument(1));
+                captured.add(copy);
+                int current = index.getAndIncrement();
+                if (current >= connections.length)
+                {
+                    throw new AssertionError("Unexpected extra DriverManager.getConnection call #" + (current + 1));
+                }
+                return connections[current];
+            });
         return driver;
+    }
+
+    private static void assertConnectionProps(Properties props, String expectedUser, String expectedPassword,
+                                              String expectedConnectSeconds, String expectedSocketSeconds)
+    {
+        assertEquals(expectedUser, props.getProperty("user"));
+        assertEquals(expectedPassword, props.getProperty("password"));
+        assertEquals(expectedConnectSeconds, props.getProperty("connectTimeout"));
+        assertEquals(expectedSocketSeconds, props.getProperty("socketTimeout"));
     }
 
     private static void assertGenericOutwardFailure(IllegalStateException thrown)

@@ -17,13 +17,13 @@ public class AccountRepository
     /** JdbcTemplate for the schema-specific data source. */
     private final JdbcTemplate jdbc;
 
-    /** Database schema name (platform or tenant). */
+    /** Validated, quoted platform schema identifier. */
     private final String schema;
 
     public AccountRepository(JdbcTemplate jdbc, PlatformProperties platform)
     {
         this.jdbc = jdbc;
-        this.schema = platform.schema();
+        this.schema = '"' + platform.schema() + '"';
     }
 
     public Optional<Account> find(String username)

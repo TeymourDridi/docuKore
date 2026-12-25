@@ -1,11 +1,13 @@
 package com.docukore.platform.provisioning;
 
-import com.docukore.platform.DatabaseRoleVerifier;
 import com.docukore.infrastructure.configuration.PlatformProperties;
 import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
+import com.docukore.platform.DatabaseRoleVerifier;
 import com.docukore.tenant.CabinetTenantSchemaMapper;
+import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
 import org.flywaydb.core.api.MigrationInfo;
+import org.flywaydb.core.api.MigrationInfoService;
 import org.flywaydb.core.api.callback.BaseCallback;
 import org.flywaydb.core.api.callback.Context;
 import org.flywaydb.core.api.callback.Event;
@@ -13,19 +15,24 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.AbstractDataSource;
+import org.springframework.stereotype.Component;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 /** Synchronous startup attempts; platform metadata and cabinet session locks coordinate every backend instance. */
-final class TenantStartupMigrations
+@Component
+class TenantStartupMigrations
 {
     /** Ordinary class-local summaries carry only fixed event, phase, outcome and failure codes. */
     private static final Logger LOG = LoggerFactory.getLogger(TenantStartupMigrations.class);
@@ -33,33 +40,64 @@ final class TenantStartupMigrations
     private static final Logger INTERNAL = PrivateDiagnostics.logger("migration");
     /** Cabinet rows must be completely provisioned regardless of administrative suspension. */
     private static final String ELIGIBLE = "provisioning_status = 'ACTIVE' AND provisioned_at IS NOT NULL";
-    /** Privileged, unpooled connections; never lend session locks or schema state to runtime persistence. */
-    private final DriverManagerDataSource source;
+
+    /** Shared unpooled privileged connection factory and per-cabinet advisory-lock protocol. */
+    private final ProvisioningLockSession lockSession;
     /** Shared tenant Flyway credentials and connection bounds. */
     private final CabinetProvisioningProperties properties;
     /** Validated, quoted platform namespace. */
     private final String platform;
-    /** Receipt/catalog-backed mapping, also used by ordinary tenant access. */
+    /** Clock for deterministic startup attempt timestamps. */
+    private final Clock clock;
+    /** Bounded per-cabinet advisory-lock wait window during startup. */
+    private Duration lockWaitTimeout = ProvisioningLockSession.DEFAULT_STARTUP_LOCK_WAIT;
+    /** Sleep interval between non-blocking startup advisory-lock probes. */
+    private Duration lockRetryInterval = ProvisioningLockSession.DEFAULT_STARTUP_LOCK_RETRY_INTERVAL;
+    /** Receipt/catalog-backed mapping wired to unpooled privileged startup connections (never runtime Hikari). */
     private final CabinetTenantSchemaMapper mapper;
 
-    TenantStartupMigrations(CabinetProvisioningProperties properties, PlatformProperties platform)
+    TenantStartupMigrations(
+        ProvisioningLockSession lockSession,
+        CabinetProvisioningProperties properties,
+        PlatformProperties platform,
+        Clock clock)
     {
-        this.properties = properties;
-        this.platform = '"' + new PlatformProperties(platform.schema()).schema() + '"';
-        this.source = new DriverManagerDataSource(properties.url(), properties.username(), properties.password());
-        var connectionProperties = new java.util.Properties();
-        connectionProperties.setProperty("connectTimeout", String.valueOf(properties.connectTimeout().toSeconds()));
-        connectionProperties.setProperty("socketTimeout", String.valueOf(properties.networkTimeout().toSeconds()));
-        source.setConnectionProperties(connectionProperties);
-        // The privileged startup datasource is intentionally separate from runtime persistence.
-        this.mapper = new CabinetTenantSchemaMapper(new JdbcTemplate(source), platform.schema());
+        this.lockSession = Objects.requireNonNull(lockSession, "Provisioning lock session is required");
+        this.properties = Objects.requireNonNull(properties, "Provisioning properties are required");
+        String schema = Objects.requireNonNull(platform, "Platform properties are required").schema();
+        this.platform = '"' + schema + '"';
+        this.clock = Objects.requireNonNull(clock, "Clock is required");
+        // Lazy unpooled adapter opens a privileged connection only during schema resolution, never at bean creation.
+        this.mapper = new CabinetTenantSchemaMapper(
+            new JdbcTemplate(new StartupMigrationDataSource(lockSession)), schema);
+    }
+
+    static TenantStartupMigrations withLockWaitPolicy(
+        ProvisioningLockSession lockSession,
+        CabinetProvisioningProperties properties,
+        PlatformProperties platform,
+        Clock clock,
+        Duration lockWaitTimeout,
+        Duration lockRetryInterval)
+    {
+        Objects.requireNonNull(lockWaitTimeout, "Startup lock wait timeout is required");
+        Objects.requireNonNull(lockRetryInterval, "Startup lock retry interval is required");
+        if (lockWaitTimeout.isNegative() || lockWaitTimeout.isZero()
+            || lockRetryInterval.isNegative() || lockRetryInterval.isZero())
+        {
+            throw new IllegalArgumentException("Startup lock wait timeout and retry interval must be positive");
+        }
+        TenantStartupMigrations instance = new TenantStartupMigrations(lockSession, properties, platform, clock);
+        instance.lockWaitTimeout = lockWaitTimeout;
+        instance.lockRetryInterval = lockRetryInterval;
+        return instance;
     }
 
     void migrate() throws SQLException
     {
         List<UUID> cabinets = new ArrayList<>();
         // Failure to establish the complete eligible registry is a global startup failure.
-        try (Connection connection = source.getConnection();
+        try (Connection connection = lockSession.openStartupMigrationConnection();
              PreparedStatement query = connection.prepareStatement(
                  "SELECT id, migration_status FROM " + platform + ".cabinets WHERE " + ELIGIBLE + " ORDER BY id");
              ResultSet rows = query.executeQuery())
@@ -78,12 +116,22 @@ final class TenantStartupMigrations
     private void migrate(UUID cabinetId) throws SQLException
     {
         // Same physical-session lock/key as CabinetProvisioningService; close always releases it.
-        try (Connection lock = source.getConnection())
+        try (Connection lock = lockSession.openStartupMigrationConnection())
         {
-            try (PreparedStatement query = lock.prepareStatement("SELECT pg_catalog.pg_advisory_lock(?)"))
+            boolean lockAcquired;
+            try
             {
-                query.setLong(1, ProvisioningLockSession.advisoryLockKey(cabinetId));
-                query.execute();
+                lockAcquired = lockSession.acquireStartupAdvisoryLock(
+                    lock, cabinetId, lockWaitTimeout, lockRetryInterval);
+            } catch (InterruptedException interrupted)
+            {
+                throw new IllegalStateException("Tenant startup migration interrupted while waiting for cabinet lock",
+                    interrupted);
+            }
+            if (!lockAcquired)
+            {
+                recordLockWaitTimeout(lock, cabinetId);
+                return;
             }
             Cabinet cabinet = readCabinet(lock, cabinetId);
             if (cabinet == null)
@@ -91,7 +139,7 @@ final class TenantStartupMigrations
                 return;
             }
             UUID attempt = UUID.randomUUID();
-            Instant startedAt = Instant.now();
+            Instant startedAt = clock.instant();
             // Commit the closed state before touching tenant DDL; a failed claim aborts startup.
             claim(lock, cabinetId, attempt, startedAt);
             LOG.debug("event=TENANT_MIGRATION_STARTED phase=CLAIM outcome=MIGRATING");
@@ -111,21 +159,23 @@ final class TenantStartupMigrations
                 }
                 resolvedSchema = schema;
                 phase = "TENANT_FLYWAY";
-                var flyway = TenantFlyway.configure(properties, schema).callbacks(progress).load();
-                var info = flyway.info();
-                if (info.current() != null)
+                Flyway flyway = openTenantFlyway(schema, progress);
+                MigrationInfoService preInfo = flyway.info();
+                if (preInfo.current() != null)
                 {
-                    progress.currentVersion = version(info.current());
+                    progress.currentVersion = version(preInfo.current());
                 }
-                for (MigrationInfo migration : info.all())
+                for (MigrationInfo migration : preInfo.all())
                 {
                     if (migration.getVersion() != null && migration.getState().isResolved())
                     {
                         progress.latestVersion = version(migration);
                     }
                 }
+                TenantFlyway.validateDiscoveredInventory(preInfo);
                 flyway.migrate();
-                String resultingVersion = version(flyway.info().current());
+                String resultingVersion = TenantFlyway.verifyCurrentAtLatest(flyway.info());
+                TenantFlyway.validateAppliedHistory(lock, schema);
                 phase = "RUNTIME_GRANTS";
                 DatabaseRoleVerifier.verifyTenantAccess(lock, schema);
                 phase = "PUBLISH_READY";
@@ -155,17 +205,55 @@ final class TenantStartupMigrations
         }
     }
 
+    /**
+     * Package-private seam allowing focused unit/integration coverage of Flyway current-version and
+     * discovered-inventory completeness edge cases without modifying production tenant SQL migrations.
+     *
+     * @param schema   resolved trusted tenant schema name
+     * @param progress callback tracking attempted scripts
+     * @return configured tenant {@link Flyway} instance
+     */
+    Flyway openTenantFlyway(String schema, MigrationProgress progress)
+    {
+        return TenantFlyway.configure(properties, schema).callbacks(progress).load();
+    }
+
+    private void recordLockWaitTimeout(Connection connection, UUID cabinetId) throws SQLException
+    {
+        Cabinet cabinet = readCabinet(connection, cabinetId);
+        if (cabinet == null)
+        {
+            return;
+        }
+        Instant observedAt = clock.instant();
+        CabinetProvisioningException timeout = new CabinetProvisioningException("TENANT_MIGRATION_LOCK_TIMEOUT");
+        try
+        {
+            INTERNAL.error("event=TENANT_MIGRATION_FAILED phase=LOCK_WAIT code=TENANT_MIGRATION_LOCK_TIMEOUT "
+                + "cabinet={} name={} schema=null provisioningStatus={} administrativeStatus={} "
+                + "migrationStatus={} waitMillis={} observedAt={} exceptionClass={} exceptionMessage={}",
+                cabinet.id(), cabinet.name(), cabinet.provisioningStatus(), cabinet.administrativeStatus(),
+                cabinet.migrationStatus(), lockWaitTimeout.toMillis(), observedAt,
+                timeout.getClass().getName(), timeout.getMessage(), timeout);
+        } catch (RuntimeException diagnosticFailure)
+        {
+            timeout.addSuppressed(diagnosticFailure);
+        }
+        LOG.error("event=TENANT_MIGRATION_FAILED phase=LOCK_WAIT outcome=UNAVAILABLE "
+            + "code=TENANT_MIGRATION_LOCK_TIMEOUT");
+    }
+
     private Cabinet readCabinet(Connection connection, UUID cabinetId) throws SQLException
     {
         try (PreparedStatement query = connection.prepareStatement(
-            "SELECT name, schema_name, provisioning_status, administrative_status FROM " + platform
+            "SELECT name, schema_name, provisioning_status, administrative_status, migration_status FROM " + platform
                 + ".cabinets WHERE id = ? AND " + ELIGIBLE))
         {
             query.setObject(1, cabinetId);
             try (ResultSet row = query.executeQuery())
             {
                 return row.next() ? new Cabinet(cabinetId, row.getString(1), row.getString(2),
-                    row.getString(3), row.getString(4)) : null;
+                    row.getString(3), row.getString(4), row.getString(5)) : null;
             }
         }
     }
@@ -246,6 +334,12 @@ final class TenantStartupMigrations
         {
             return "TENANT_SCHEMA_IDENTITY_INVALID";
         }
+        if ("TENANT_FLYWAY".equals(phase)
+            && failure instanceof CabinetProvisioningException provisioning
+            && "TENANT_MIGRATIONS_INCOMPLETE".equals(provisioning.code()))
+        {
+            return "TENANT_MIGRATIONS_INCOMPLETE";
+        }
         if ("RUNTIME_GRANTS".equals(phase) && "DATABASE_TENANT_RUNTIME_GRANTS_MISSING".equals(failure.getMessage()))
         {
             return "DATABASE_TENANT_RUNTIME_GRANTS_MISSING";
@@ -272,20 +366,27 @@ final class TenantStartupMigrations
     }
 
     /**
-     * Registry snapshot taken under the stable cabinet session lock.
+     * Registry snapshot taken under the stable cabinet session lock (or post-timeout observation).
      *
-     * @param id cabinet UUID
-     * @param name display identifier
-     * @param schema allocated namespace
-     * @param provisioningStatus actual provisioning lifecycle
+     * @param id                   cabinet UUID
+     * @param name                 display identifier
+     * @param schema               allocated namespace
+     * @param provisioningStatus   actual provisioning lifecycle
      * @param administrativeStatus independent administrative availability
+     * @param migrationStatus      observed migration status
      */
-    private record Cabinet(UUID id, String name, String schema, String provisioningStatus, String administrativeStatus)
+    private record Cabinet(
+        UUID id,
+        String name,
+        String schema,
+        String provisioningStatus,
+        String administrativeStatus,
+        String migrationStatus)
     {
     }
 
     /** Captures the exact attempted script, including a failure after earlier pending scripts succeeded. */
-    private static final class MigrationProgress extends BaseCallback
+    static final class MigrationProgress extends BaseCallback
     {
         /** Original history version, before this attempt. */
         private String currentVersion = "UNKNOWN";
@@ -304,6 +405,30 @@ final class TenantStartupMigrations
         public void handle(Event event, Context context)
         {
             attempted = version(context.getMigrationInfo()) + ":" + context.getMigrationInfo().getScript();
+        }
+    }
+
+    /** Unpooled adapter delegating directly to {@link ProvisioningLockSession#openStartupMigrationConnection()}. */
+    private static final class StartupMigrationDataSource extends AbstractDataSource
+    {
+        /** Shared privileged startup connection factory. */
+        private final ProvisioningLockSession lockSession;
+
+        private StartupMigrationDataSource(ProvisioningLockSession lockSession)
+        {
+            this.lockSession = lockSession;
+        }
+
+        @Override
+        public Connection getConnection() throws SQLException
+        {
+            return lockSession.openStartupMigrationConnection();
+        }
+
+        @Override
+        public Connection getConnection(String username, String password) throws SQLException
+        {
+            throw new UnsupportedOperationException("Explicit startup migration credentials are fixed");
         }
     }
 }

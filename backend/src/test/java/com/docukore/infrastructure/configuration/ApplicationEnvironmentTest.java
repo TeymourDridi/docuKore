@@ -123,6 +123,33 @@ class ApplicationEnvironmentTest
     }
 
     @Test
+    void bindsPlatformSchemaFromEnvWhenPresentAndResolvesDefaultPublicWhenAbsentOrBlank()
+    {
+        var omitted = ApplicationEnvironment.resolve(Map.of(), new String[0], "local", null);
+        assertNull(omitted.environment().getProperty("docukore.platform.schema"));
+        assertEquals("public", Binder.get(omitted.environment())
+            .bind("docukore.platform", PlatformProperties.class)
+            .orElseGet(() -> new PlatformProperties(null))
+            .schema());
+
+        var blank = ApplicationEnvironment.resolve(Map.of("DOCUKORE_PLATFORM_SCHEMA", "   "),
+            new String[0], "local", null);
+        assertNull(blank.environment().getProperty("docukore.platform.schema"));
+        assertEquals("public", new PlatformProperties(null).schema());
+
+        var custom = ApplicationEnvironment.resolve(Map.of("DOCUKORE_PLATFORM_SCHEMA", "docukore_platform"),
+            new String[0], "local", null);
+        assertEquals("docukore_platform", custom.values().get("DOCUKORE_PLATFORM_SCHEMA"));
+        assertEquals("docukore_platform", custom.environment().getProperty("docukore.platform.schema"));
+        assertEquals("docukore_platform", Binder.get(custom.environment())
+            .bind("docukore.platform", PlatformProperties.class).get().schema());
+
+        assertThrows(IllegalArgumentException.class, () -> new PlatformProperties("pg_catalog"));
+        assertThrows(IllegalArgumentException.class, () -> new PlatformProperties("information_schema"));
+        assertThrows(IllegalArgumentException.class, () -> new PlatformProperties("Public"));
+    }
+
+    @Test
     void explicitAbsoluteInstalledFileDoesNotDependOnWorkingDirectory() throws Exception
     {
         Path directory = Files.createTempDirectory(Path.of("target").toAbsolutePath(), "env-location-");

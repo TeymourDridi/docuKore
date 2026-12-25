@@ -128,4 +128,39 @@ class BootstrapConfigurationTest
         assertThrows(BootstrapFailure.class,
             () -> BootstrapConfiguration.fromEnvironment(values, BootstrapMode.RESET_DEVELOPMENT));
     }
+
+    @Test
+    void resolvesPlatformSchemaToPublicWhenOmittedOrBlankAndAcceptsValidCustomSchema()
+    {
+        Map<String, String> values = fixture();
+        assertEquals("public",
+            BootstrapConfiguration.fromEnvironment(values, BootstrapMode.DEVELOPMENT).platformSchema());
+        values.put("DOCUKORE_PLATFORM_SCHEMA", "");
+        assertEquals("public",
+            BootstrapConfiguration.fromEnvironment(values, BootstrapMode.DEVELOPMENT).platformSchema());
+        values.put("DOCUKORE_PLATFORM_SCHEMA", "   ");
+        assertEquals("public",
+            BootstrapConfiguration.fromEnvironment(values, BootstrapMode.DEVELOPMENT).platformSchema());
+        values.put("DOCUKORE_PLATFORM_SCHEMA", "docukore_platform");
+        assertEquals("docukore_platform",
+            BootstrapConfiguration.fromEnvironment(values, BootstrapMode.DEVELOPMENT).platformSchema());
+        values.put("DOCUKORE_PLATFORM_SCHEMA", "public");
+        assertEquals("public",
+            BootstrapConfiguration.fromEnvironment(values, BootstrapMode.DEVELOPMENT).platformSchema());
+    }
+
+    @Test
+    void rejectsInvalidOrSystemPlatformSchemaIdentifiers()
+    {
+        for (String invalid : Set.of("Public", "DOCUKORE_PLATFORM", "1platform", "docukore-platform",
+            "docukore.platform", "docukore\"platform", "docukore; DROP SCHEMA public", "pg_catalog",
+            "pg_temp_1", "information_schema", "a".repeat(64)))
+        {
+            Map<String, String> values = fixture();
+            values.put("DOCUKORE_PLATFORM_SCHEMA", invalid);
+            BootstrapFailure failure = assertThrows(BootstrapFailure.class,
+                () -> BootstrapConfiguration.fromEnvironment(values, BootstrapMode.DEVELOPMENT));
+            assertEquals("BOOTSTRAP_PLATFORM_SCHEMA_INVALID", failure.getMessage());
+        }
+    }
 }

@@ -56,10 +56,6 @@ public abstract class SharedSpringBootTest
     protected static void registerPlatform(DynamicPropertyRegistry registry, TestFixtures.OwnedPlatform platform)
     {
         registry.add("docukore.platform.schema", platform::schema);
-        registry.add("spring.datasource.hikari.schema", platform::schema);
-        registry.add("spring.flyway.schemas", platform::schema);
-        registry.add("spring.flyway.default-schema", platform::schema);
-        registry.add("spring.session.jdbc.table-name", () -> platform.schema() + ".spring_session");
     }
 
     /** Context-local fallback for subclasses that do not supply their own isolated platform. */

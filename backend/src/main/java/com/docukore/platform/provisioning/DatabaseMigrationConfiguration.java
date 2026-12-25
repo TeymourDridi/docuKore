@@ -1,8 +1,8 @@
 package com.docukore.platform.provisioning;
 
-import com.docukore.platform.DatabaseRoleVerifier;
 import com.docukore.infrastructure.configuration.PlatformProperties;
 import com.docukore.infrastructure.diagnostics.PrivateDiagnostics;
+import com.docukore.platform.DatabaseRoleVerifier;
 import org.flywaydb.core.api.FlywayException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,10 +18,11 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Objects;
+import java.util.Properties;
 
 /** Explicit migration credentials are validated before Flyway can adopt runtime datasource defaults. */
 @Configuration(proxyBeanMethods = false)
-public class DatabaseMigrationConfiguration
+class DatabaseMigrationConfiguration
 {
     /** Ordinary class-local summaries never include connection configuration, SQL, credentials or throwables. */
     private static final Logger LOG = LoggerFactory.getLogger(DatabaseMigrationConfiguration.class);
@@ -30,36 +31,59 @@ public class DatabaseMigrationConfiguration
 
     @Bean
     FlywayConfigurationCustomizer explicitMigrationCredentials(FlywayProperties flyway,
-            DataSourceProperties runtime, CabinetProvisioningProperties provisioning)
+            DataSourceProperties runtime, CabinetProvisioningProperties provisioning,
+            PlatformProperties platform)
     {
         validateConfiguration(flyway, runtime, provisioning);
-        return configuration -> configuration.cleanDisabled(true);
+        Objects.requireNonNull(platform, "Platform properties are required");
+        String schema = platform.schema();
+        return configuration -> configuration
+            .schemas(schema)
+            .defaultSchema(schema)
+            .createSchemas(false)
+            .cleanDisabled(true);
     }
 
     @Bean
     FlywayMigrationStrategy verifiedPlatformMigration(FlywayProperties flyway, DataSourceProperties runtime,
-            CabinetProvisioningProperties provisioning, PlatformProperties platform)
+            CabinetProvisioningProperties provisioning, PlatformProperties platform,
+            TenantStartupMigrations tenantStartupMigrations)
     {
         validateConfiguration(flyway, runtime, provisioning);
+        Objects.requireNonNull(platform, "Platform properties are required");
+        Objects.requireNonNull(tenantStartupMigrations, "Tenant startup migrations are required");
         return migrations ->
         {
             String stage = "MIGRATION_ROLE";
-            try (Connection migration = DriverManager.getConnection(
-                    flyway.getUrl(), flyway.getUser(), flyway.getPassword());
-                 Connection application = DriverManager.getConnection(
-                    runtime.getUrl(), runtime.getUsername(), runtime.getPassword()))
+            try
             {
                 stage = "MIGRATION_ROLE";
-                DatabaseRoleVerifier.verifyMigration(migration);
+                try (Connection migration = openBoundedConnection(
+                    flyway.getUrl(), flyway.getUser(), flyway.getPassword(), provisioning))
+                {
+                    DatabaseRoleVerifier.verifyMigration(migration);
+                }
+
                 stage = "RUNTIME_ROLE";
-                DatabaseRoleVerifier.verifyRuntime(application);
+                try (Connection application = openBoundedConnection(
+                    runtime.getUrl(), runtime.getUsername(), runtime.getPassword(), provisioning))
+                {
+                    DatabaseRoleVerifier.verifyRuntime(application);
+                }
+
                 stage = "PLATFORM_FLYWAY";
                 migrations.migrate();
+
                 stage = "PLATFORM_GRANTS";
-                DatabaseRoleVerifier.verifyPlatformAccess(application, platform.schema());
+                try (Connection postMigrationRuntime = openBoundedConnection(
+                    runtime.getUrl(), runtime.getUsername(), runtime.getPassword(), provisioning))
+                {
+                    DatabaseRoleVerifier.verifyPlatformAccess(postMigrationRuntime, platform.schema());
+                }
+
                 stage = "TENANT_STARTUP";
                 // The initializer cannot finish (or publish application readiness) until every tenant attempt ends.
-                new TenantStartupMigrations(provisioning, platform).migrate();
+                tenantStartupMigrations.migrate();
             } catch (SQLException | RuntimeException failure)
             {
                 recordStartupFailure(stage, failure);
@@ -67,6 +91,17 @@ public class DatabaseMigrationConfiguration
                 throw new IllegalStateException("DATABASE_MIGRATION_STARTUP_FAILED");
             }
         };
+    }
+
+    private static Connection openBoundedConnection(String url, String username, String password,
+            CabinetProvisioningProperties bounds) throws SQLException
+    {
+        Properties driverProperties = new Properties();
+        driverProperties.setProperty("user", username);
+        driverProperties.setProperty("password", password);
+        driverProperties.setProperty("connectTimeout", String.valueOf(bounds.connectTimeout().toSeconds()));
+        driverProperties.setProperty("socketTimeout", String.valueOf(bounds.networkTimeout().toSeconds()));
+        return DriverManager.getConnection(url, driverProperties);
     }
 
     private static void recordStartupFailure(String stage, Exception failure)

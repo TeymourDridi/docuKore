@@ -232,10 +232,48 @@ class CabinetSchemaProvisionerTest
         assertEquals("ACTIVE", jdbc.queryForObject(
             "SELECT provisioning_status FROM " + quotedPlatform + ".cabinets WHERE id = ?",
             String.class, allocation.cabinetId()));
+        assertEquals(TenantFlyway.LATEST_VERSION, jdbc.queryForObject(
+            "SELECT migration_version FROM " + quotedPlatform + ".cabinets WHERE id = ?",
+            String.class, allocation.cabinetId()));
         assertEquals(1, jdbc.queryForObject(
             "SELECT count(*) FROM " + quotedPlatform + ".cabinet_memberships WHERE cabinet_id = ?",
             Integer.class, allocation.cabinetId()));
         assertEquals(allocation, repository.allocate(registrationId));
+    }
+
+    @Test
+    void validateTenantMigrationsRejectsFailedOrUnexpectedHistoryEntries() throws Exception
+    {
+        UUID accountId = UUID.randomUUID();
+        UUID registrationId = seedRegistration(accountId);
+        var allocation = repository.allocate(registrationId);
+
+        try (Connection conn = lockSession.openConnection())
+        {
+            conn.setAutoCommit(false);
+            schemaProvisioner.createSchemaWithReceipt(
+                conn, allocation.cabinetId(), allocation.schemaName(), allocation.reservationId());
+            conn.commit();
+        }
+        schemaProvisioner.applyTenantMigrations(allocation.schemaName());
+
+        try (Connection conn = lockSession.openConnection())
+        {
+            schemaProvisioner.validateTenantMigrations(conn, allocation.schemaName());
+        }
+
+        // Inject a failed history row alongside the 12 applied rows; canonical completeness check must reject it.
+        String quotedSchema = OwnedTestDatabase.identifier(allocation.schemaName());
+        jdbc.update("INSERT INTO " + quotedSchema + ".flyway_schema_history_tenant "
+            + "(installed_rank, version, description, type, script, checksum, installed_by, execution_time, success) "
+            + "VALUES (99, '99', 'unexpected failed row', 'SQL', 'V99__bad.sql', 0, 'docukore_test_runner', 1, false)");
+
+        try (Connection conn = lockSession.openConnection())
+        {
+            CabinetProvisioningException failure = assertThrows(CabinetProvisioningException.class,
+                () -> schemaProvisioner.validateTenantMigrations(conn, allocation.schemaName()));
+            assertEquals("TENANT_MIGRATIONS_INCOMPLETE", failure.code());
+        }
     }
 
     private UUID seedRegistration(UUID accountId)
